@@ -32,4 +32,4 @@ In `bonmis1.map`, this draws all 7,306 saved scenery objects, including numbered
 
 The `battle1.map` visual run drew 5,821 saved units and 4,295 scenery objects on its 384×384 terrain. The five-second fixed-view sample measured 4.87 ms average frame time on an Apple M4 at 1920×1080; this is a scene check, not the 10,000-unit benchmark exit test.
 
-Open: exact terrain UV variation, overlays and decals, morph animation on scenery, a proper water material, and random-map generation. The current sea-level plane is a visual placeholder.
+Open: exact terrain UV variation, overlays and decals, morph animation on scenery, water presets, and random-map generation. Sea level is a fixed plane at y = -0.25 (the real level source is unknown), shaded by depth over the terrain.

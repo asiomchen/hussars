@@ -1,0 +1,118 @@
+#nullable enable
+using Hussars.Game.Cameras;
+using UnityEngine;
+
+namespace Hussars.Game.Rendering
+{
+    /// <summary>
+    /// Corner minimap: a top-down orthographic render of the whole map (so terrain, scenery and fog look the same as the
+    /// main view), refreshed a few times a second. Click or drag in it to move the RTS camera. Put it on the RTS camera.
+    /// </summary>
+    [RequireComponent(typeof(RtsCameraController))]
+    public sealed class Minimap : MonoBehaviour
+    {
+        private const float Margin = 10, Size = 220; // pixels
+        public readonly System.Collections.Generic.List<Vector3> Units = new System.Collections.Generic.List<Vector3>();
+        private RtsCameraController _rig = null!;
+        private Camera _camera = null!;
+        private RenderTexture _texture = null!;
+        private float _width, _height, _next;
+        private bool _dragging;
+
+        public void Init(float mapWidth, float mapHeight)
+        {
+            _width = mapWidth; _height = mapHeight;
+            _rig = GetComponent<RtsCameraController>();
+            _texture = new RenderTexture(256, 256, 16) { name = "Minimap" };
+            var go = new GameObject("Minimap camera");
+            go.transform.SetParent(transform.parent, false);
+            _camera = go.AddComponent<Camera>();
+            _camera.enabled = false; // rendered by hand, a few times a second
+            _camera.orthographic = true;
+            _camera.orthographicSize = Mathf.Max(mapWidth, mapHeight) * 0.5f;
+            _camera.transform.SetPositionAndRotation(new Vector3(0, 300, 0), Quaternion.Euler(90, 0, 0)); // up = +Z, right = +X
+            _camera.nearClipPlane = 1;
+            _camera.farClipPlane = 600;
+            _camera.clearFlags = CameraClearFlags.SolidColor;
+            _camera.backgroundColor = Color.black;
+            _camera.targetTexture = _texture;
+        }
+
+        /// <summary>The minimap square in screen pixels, origin bottom-left.</summary>
+        public static Rect ScreenRect => new Rect(Margin, Margin, Size, Size);
+
+        public static bool Contains(Vector2 pixel) => ScreenRect.Contains(pixel);
+
+        private Vector2 ToWorld(Vector2 pixel)
+        {
+            var r = ScreenRect;
+            var side = Mathf.Max(_width, _height);
+            return new Vector2(((pixel.x - r.x) / r.width - 0.5f) * side, ((pixel.y - r.y) / r.height - 0.5f) * side);
+        }
+
+        private Vector2 ToPixel(Vector3 world)
+        {
+            var r = ScreenRect;
+            var side = Mathf.Max(_width, _height);
+            return new Vector2(r.x + (world.x / side + 0.5f) * r.width, r.y + (world.z / side + 0.5f) * r.height);
+        }
+
+        private void Update()
+        {
+            if (Time.realtimeSinceStartup >= _next)
+            {
+                _next = Time.realtimeSinceStartup + 0.25f;
+                _camera.Render();
+            }
+            var mouse = (Vector2)Input.mousePosition;
+            if (Input.GetMouseButtonDown(0) && Contains(mouse)) _dragging = true;
+            if (!Input.GetMouseButton(0)) _dragging = false;
+            if (_dragging) MoveCameraTo(ToWorld(mouse));
+        }
+
+        /// <summary>Centres the RTS camera on a world position (x, z), clamped to the map by the camera model.</summary>
+        public void MoveCameraTo(Vector2 world)
+        {
+            var model = _rig.Model;
+            model.X = model.TargetX = Mathf.Clamp(world.x, model.S.MinX, model.S.MaxX);
+            model.Z = model.TargetZ = Mathf.Clamp(world.y, model.S.MinZ, model.S.MaxZ);
+            _rig.Apply(default, 0);
+        }
+
+        private void OnGUI()
+        {
+            if (Event.current.type != EventType.Repaint) return;
+            var r = ScreenRect;
+            var height = Screen.height;
+            GUI.DrawTexture(new Rect(r.x, height - r.yMax, r.width, r.height), _texture, ScaleMode.StretchToFill, false);
+            var color = GUI.color;
+            GUI.color = new Color(0.3f, 1, 0.3f);
+            foreach (var unit in Units)
+            {
+                var p = ToPixel(unit);
+                GUI.DrawTexture(new Rect(p.x - 1, height - p.y - 1, 2, 2), Texture2D.whiteTexture);
+            }
+            // The camera's focus and roughly how much ground it covers.
+            var focus = ToPixel(new Vector3(_rig.Model.X, 0, _rig.Model.Z));
+            var half = Mathf.Max(3, _rig.Model.Distance * 0.8f / Mathf.Max(_width, _height) * r.width);
+            GUI.color = Color.white;
+            DrawFrame(new Rect(focus.x - half, height - focus.y - half, half * 2, half * 2));
+            DrawFrame(new Rect(r.x - 1, height - r.yMax - 1, r.width + 2, r.height + 2));
+            GUI.color = color;
+        }
+
+        private static void DrawFrame(Rect b)
+        {
+            var white = Texture2D.whiteTexture;
+            GUI.DrawTexture(new Rect(b.xMin, b.yMin, b.width, 1), white);
+            GUI.DrawTexture(new Rect(b.xMin, b.yMax - 1, b.width, 1), white);
+            GUI.DrawTexture(new Rect(b.xMin, b.yMin, 1, b.height), white);
+            GUI.DrawTexture(new Rect(b.xMax - 1, b.yMin, 1, b.height), white);
+        }
+
+        private void OnDestroy()
+        {
+            if (_texture != null) _texture.Release();
+        }
+    }
+}

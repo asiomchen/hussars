@@ -40,6 +40,7 @@ namespace Hussars.Game.Rendering
         private RtsCameraController _rig = null!;
         private FogOfWar _fog = null!;
         private UnitSelection _selection = null!;
+        private Minimap _minimap = null!;
         private string? _shots;
         private float _next;
         private int _shot;
@@ -69,6 +70,8 @@ namespace Hussars.Game.Rendering
             _fog = gameObject.AddComponent<FogOfWar>();
             _fog.Init(map.Width, map.Height);
             _selection = _rig.gameObject.AddComponent<UnitSelection>();
+            _minimap = _rig.gameObject.AddComponent<Minimap>();
+            _minimap.Init(map.Width, map.Height);
             var (units, scenery, buildings, meshes) = SpawnObjects(objects, builder);
             _fog.Refresh();
             Debug.Log($"[Hussars] fog: {_fog.Sources.Count} sources, {_selection.Units.Count} selectable units, {_fog.VisibleTiles} visible tiles");
@@ -81,16 +84,32 @@ namespace Hussars.Game.Rendering
 
         private static void BuildWater(MapTerrain map)
         {
+            const float seaLevel = -0.25f;
+            // Terrain height per map corner, so the water shader can tell how deep it is at every pixel.
+            var heights = new Texture2D(map.Width + 1, map.Height + 1, TextureFormat.RFloat, false, linear: true)
+            {
+                name = "Terrain heights", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear,
+            };
+            var data = new float[(map.Width + 1) * (map.Height + 1)];
+            for (var z = 0; z <= map.Height; z++)
+                for (var x = 0; x <= map.Width; x++)
+                    data[z * (map.Width + 1) + x] = map.CornerHeight(x, z);
+            heights.SetPixelData(data, 0);
+            heights.Apply(false, true);
+
             var water = GameObject.CreatePrimitive(PrimitiveType.Plane);
             water.name = "Sea level";
             UnityEngine.Object.Destroy(water.GetComponent<Collider>());
-            water.transform.position = new Vector3(0, -0.25f, 0);
+            water.transform.position = new Vector3(0, seaLevel, 0);
             water.transform.localScale = new Vector3(map.Width / 10f, 1, map.Height / 10f);
             var shader = Shader.Find("Hussars/Water")
                 ?? throw new InvalidOperationException("Hussars/Water shader is missing from the player");
             var material = new Material(shader);
-            material.SetColor("_BaseColor", new Color(0.08f, 0.26f, 0.35f));
+            material.SetTexture("_HeightTex", heights);
+            material.SetFloat("_SeaLevel", seaLevel);
+            material.SetVector("_MapRect", new Vector4(map.Width * 0.5f, map.Height * 0.5f, map.Width + 1, map.Height + 1));
             water.GetComponent<MeshRenderer>().sharedMaterial = material;
+            water.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         }
 
         private (int Units, int Scenery, int Buildings, int Meshes) SpawnObjects(IReadOnlyList<MapObject> objects, ModelBuilder builder)
@@ -118,7 +137,7 @@ namespace Hussars.Game.Rendering
                     if (item.Category == "units")
                     {
                         renderedUnits++;
-                        if (mine) { _selection.Units.Add(position); _fog.Sources.Add((position, UnitSight)); }
+                        if (mine) { _selection.Units.Add(position); _minimap.Units.Add(position); _fog.Sources.Add((position, UnitSight)); }
                     }
                     else if (item.Category == "env") renderedScenery++;
                     else

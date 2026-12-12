@@ -38,7 +38,7 @@ namespace Hussars.Game.Rendering
         {
             var alt = Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt);
             var mouse = (Vector2)Input.mousePosition;
-            if (Input.GetMouseButtonDown(0) && !alt) { _start = mouse; _dragging = true; }
+            if (Input.GetMouseButtonDown(0) && !alt && !Minimap.Contains(mouse)) { _start = mouse; _dragging = true; }
             if (!_dragging || !Input.GetMouseButtonUp(0)) return;
             _dragging = false;
             var shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
