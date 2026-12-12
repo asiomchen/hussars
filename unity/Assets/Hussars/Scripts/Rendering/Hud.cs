@@ -1,0 +1,99 @@
+#nullable enable
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine;
+
+namespace Hussars.Game.Rendering
+{
+    /// <summary>
+    /// The in-game overlay, laid out like the original's: resource bar at the top centre, population at the top left, a menu button at
+    /// the top right, the selection panel at the bottom left, and match time above the minimap. Drawn with IMGUI and flat colours;
+    /// the original's art (<c>data/hud/textures/ui/*.bmp</c>) is atlases whose layout is not mapped yet.
+    /// The numbers are placeholders until the simulation exists: only the unit count and the selection come from the scene.
+    /// </summary>
+    public sealed class Hud : MonoBehaviour
+    {
+        // Wood, food, stone, gold, iron, coal: the order of the original's bar.
+        public readonly int[] Resources = { 5000, 5000, 5000, 5000, 5000, 5000 };
+        public int PopulationCap = 450;
+        public UnitSelection Selection = null!;
+        public int Population;
+        private static readonly Color[] ResourceColours =
+        {
+            new Color(0.75f, 0.55f, 0.3f), new Color(0.85f, 0.35f, 0.3f), new Color(0.7f, 0.7f, 0.72f),
+            new Color(0.95f, 0.78f, 0.2f), new Color(0.45f, 0.55f, 0.7f), new Color(0.25f, 0.25f, 0.27f),
+        };
+        private static readonly Color Panel = new Color(0.1f, 0.075f, 0.05f, 0.88f);
+        private static readonly Color Edge = new Color(0.45f, 0.36f, 0.24f, 1);
+        private GUIStyle _text = null!;
+        private GUIStyle _small = null!;
+
+        private void OnGUI()
+        {
+            if (Event.current.type != EventType.Repaint) return;
+            var s = Screen.height / 1080f;
+            _text ??= new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleLeft, normal = { textColor = new Color(0.93f, 0.9f, 0.82f) } };
+            _small ??= new GUIStyle(_text) { alignment = TextAnchor.MiddleRight };
+            _text.fontSize = Mathf.RoundToInt(15 * s);
+            _small.fontSize = Mathf.RoundToInt(14 * s);
+
+            // Resource bar.
+            var bar = new Rect(Screen.width / 2f - 540 * s, 0, 1080 * s, 32 * s);
+            Box(bar);
+            var cell = bar.width / Resources.Length;
+            for (var i = 0; i < Resources.Length; i++)
+            {
+                var x = bar.x + i * cell;
+                Fill(new Rect(x + 14 * s, 7 * s, 18 * s, 18 * s), ResourceColours[i]);
+                GUI.Label(new Rect(x + 40 * s, 0, cell - 44 * s, bar.height), Resources[i].ToString(), _text);
+            }
+
+            // Population, top left.
+            var pop = new Rect(8 * s, 8 * s, 190 * s, 30 * s);
+            Box(pop);
+            Fill(new Rect(pop.x + 8 * s, pop.y + 6 * s, 18 * s, 18 * s), new Color(0.9f, 0.5f, 0.2f));
+            GUI.Label(new Rect(pop.x + 34 * s, pop.y, pop.width - 36 * s, pop.height), $"{Population} out of {PopulationCap}", _text);
+
+            // Menu button, top right.
+            var menu = new Rect(Screen.width - 190 * s, 0, 180 * s, 32 * s);
+            Box(menu);
+            GUI.Label(menu, "Game Menu", new GUIStyle(_text) { alignment = TextAnchor.MiddleCenter, fontSize = _text.fontSize });
+
+            // Match time, above the minimap.
+            var map = Minimap.ScreenRect;
+            var time = Mathf.FloorToInt(Time.timeSinceLevelLoad);
+            GUI.Label(new Rect(map.x - 120, Screen.height - map.yMax - 28 * s, map.width + 120, 24 * s), $"Game time {time / 60}:{time % 60:00}", _small);
+
+            DrawSelectionPanel(s);
+        }
+
+        private void DrawSelectionPanel(float s)
+        {
+            if (Selection == null || Selection.Selected.Count == 0) return;
+            var rows = Selection.Selected.GroupBy(i => Selection.Types[i]).OrderByDescending(g => g.Count()).Take(6).ToList();
+            var panel = new Rect(0, Screen.height - (40 + 24 * rows.Count) * s - 8 * s, 330 * s, (40 + 24 * rows.Count) * s);
+            Box(panel);
+            GUI.Label(new Rect(panel.x + 12 * s, panel.y + 4 * s, panel.width - 24 * s, 28 * s), $"{Selection.Selected.Count} selected", _text);
+            for (var r = 0; r < rows.Count; r++)
+            {
+                var y = panel.y + (34 + 24 * r) * s;
+                GUI.Label(new Rect(panel.x + 12 * s, y, 60 * s, 24 * s), rows[r].Count().ToString(), _text);
+                GUI.Label(new Rect(panel.x + 72 * s, y, panel.width - 84 * s, 24 * s), rows[r].Key, _text);
+            }
+        }
+
+        private static void Box(Rect r)
+        {
+            Fill(r, Edge);
+            Fill(new Rect(r.x + 2, r.y + 2, r.width - 4, r.height - 4), Panel);
+        }
+
+        private static void Fill(Rect r, Color c)
+        {
+            var old = GUI.color;
+            GUI.color = c;
+            GUI.DrawTexture(r, Texture2D.whiteTexture);
+            GUI.color = old;
+        }
+    }
+}

@@ -201,7 +201,7 @@ namespace Hussars.Game.Models
             return material;
         }
 
-        private Texture2D? Texture(string path)
+        internal Texture2D? Texture(string path)
         {
             if (_textures.TryGetValue(path, out var cached)) return cached;
             Texture2D? texture = null;

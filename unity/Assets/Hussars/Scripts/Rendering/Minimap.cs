@@ -39,7 +39,7 @@ namespace Hussars.Game.Rendering
         }
 
         /// <summary>The minimap square in screen pixels, origin bottom-left.</summary>
-        public static Rect ScreenRect => new Rect(Margin, Margin, Size, Size);
+        public static Rect ScreenRect => new Rect(Screen.width - Margin - Size, Margin, Size, Size);
 
         public static bool Contains(Vector2 pixel) => ScreenRect.Contains(pixel);
 
@@ -92,13 +92,33 @@ namespace Hussars.Game.Rendering
                 var p = ToPixel(unit);
                 GUI.DrawTexture(new Rect(p.x - 1, height - p.y - 1, 2, 2), Texture2D.whiteTexture);
             }
-            // The camera's focus and roughly how much ground it covers.
-            var focus = ToPixel(new Vector3(_rig.Model.X, 0, _rig.Model.Z));
-            var half = Mathf.Max(3, _rig.Model.Distance * 0.8f / Mathf.Max(_width, _height) * r.width);
+            // The ground the camera sees: its four screen corners cast onto the sea-level plane, a trapezoid like the original's.
+            var view = Camera.main;
             GUI.color = Color.white;
-            DrawFrame(new Rect(focus.x - half, height - focus.y - half, half * 2, half * 2));
+            if (view != null)
+            {
+                var plane = new Plane(Vector3.up, Vector3.zero);
+                var corners = new Vector2[4];
+                var k = 0;
+                foreach (var c in new[] { new Vector2(0, 0), new Vector2(0, 1), new Vector2(1, 1), new Vector2(1, 0) })
+                {
+                    var ray = view.ViewportPointToRay(c);
+                    var hit = plane.Raycast(ray, out var d) ? ray.GetPoint(d) : ray.GetPoint(Mathf.Max(_width, _height));
+                    var px = ToPixel(hit);
+                    corners[k++] = new Vector2(Mathf.Clamp(px.x, r.xMin, r.xMax), height - Mathf.Clamp(px.y, r.yMin, r.yMax));
+                }
+                for (var i = 0; i < 4; i++) DrawLine(corners[i], corners[(i + 1) % 4]);
+            }
             DrawFrame(new Rect(r.x - 1, height - r.yMax - 1, r.width + 2, r.height + 2));
             GUI.color = color;
+        }
+
+        private static void DrawLine(Vector2 a, Vector2 b)
+        {
+            var saved = GUI.matrix;
+            GUIUtility.RotateAroundPivot(Mathf.Atan2(b.y - a.y, b.x - a.x) * Mathf.Rad2Deg, a);
+            GUI.DrawTexture(new Rect(a.x, a.y - 0.5f, (b - a).magnitude, 1.5f), Texture2D.whiteTexture);
+            GUI.matrix = saved;
         }
 
         private static void DrawFrame(Rect b)

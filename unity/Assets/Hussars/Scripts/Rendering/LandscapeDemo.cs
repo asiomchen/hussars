@@ -42,6 +42,10 @@ namespace Hussars.Game.Rendering
         private UnitSelection _selection = null!;
         private Minimap _minimap = null!;
         private bool _winter;
+        private BattleEffects _effects = null!;
+        private Hud _hud = null!;
+        private readonly List<Vector3> _enemies = new List<Vector3>();
+        private float _nextVolley;
         private readonly string? _focusType = Environment.GetEnvironmentVariable("HUSSARS_LANDSCAPE_FOCUS"); // debug: extra close-up of this object type
         private Vector3? _focus;
         private string? _shots;
@@ -71,14 +75,19 @@ namespace Hussars.Game.Rendering
             MapLandscape.Build(map, install, winter ? "Winter" : "Summer");
             BuildWater(map);
             var builder = new ModelBuilder(ActorCatalog.Load(install, new List<string>())) { Winter = winter };
+            _effects = new GameObject("Battle effects").AddComponent<BattleEffects>();
+            _effects.Init(builder.Texture(Path.Combine(install.DataDir, "pfx", "textures", "musketflash.dds")));
             SetupCamera(map);
             _fog = gameObject.AddComponent<FogOfWar>();
             _fog.Init(map.Width, map.Height);
             _selection = _rig.gameObject.AddComponent<UnitSelection>();
             _minimap = _rig.gameObject.AddComponent<Minimap>();
             _minimap.Init(map.Width, map.Height);
+            _hud = _rig.gameObject.AddComponent<Hud>();
+            _hud.Selection = _selection;
             var (units, scenery, buildings, meshes) = SpawnObjects(objects, builder);
             _fog.Refresh();
+            _hud.Population = _selection.Units.Count;
             Debug.Log($"[Hussars] fog: {_fog.Sources.Count} sources, {_selection.Units.Count} selectable units, {_fog.VisibleTiles} visible tiles");
             Debug.Log($"[Hussars] landscape {_mapName}: {map.Width}x{map.Height}, {objects.Count} saved objects; rendered {units} units, {scenery} scenery, {buildings} buildings, {meshes} meshes");
             foreach (var problem in builder.Problems.Take(15)) Debug.LogWarning("[Hussars] " + problem);
@@ -148,7 +157,8 @@ namespace Hussars.Game.Rendering
                     if (item.Category == "units")
                     {
                         renderedUnits++;
-                        if (mine) { _selection.Units.Add(position); _minimap.Units.Add(position); _fog.Sources.Add((position, UnitSight)); }
+                        if (!mine) _enemies.Add(position);
+                        if (mine) { _selection.Units.Add(position); _selection.Types.Add(item.Type); _minimap.Units.Add(position); _fog.Sources.Add((position, UnitSight)); }
                     }
                     else if (item.Category == "env") renderedScenery++;
                     else
@@ -220,8 +230,26 @@ namespace Hussars.Game.Rendering
             return ("own", centre.x, centre.z, distance);
         }
 
+        /// <summary>Demo only: a few of the player's units fire toward the enemy now and then, so the effects can be seen.</summary>
+        private void Volley(bool all = false)
+        {
+            if (!all && Time.time < _nextVolley || _selection.Units.Count == 0) return;
+            _nextVolley = Time.time + 0.3f;
+            var enemy = Vector3.zero;
+            foreach (var e in _enemies) enemy += e;
+            if (_enemies.Count > 0) enemy /= _enemies.Count;
+            for (var i = 0; i < (all ? _selection.Units.Count : 8); i++)
+            {
+                var unit = _selection.Units[all ? i : UnityEngine.Random.Range(0, _selection.Units.Count)];
+                var toward = _enemies.Count > 0 ? enemy - unit : Vector3.forward;
+                toward += new Vector3(UnityEngine.Random.Range(-8f, 8f), 0, UnityEngine.Random.Range(-8f, 8f));
+                _effects.Fire(unit + Vector3.up * 1.1f, toward);
+            }
+        }
+
         private void Update()
         {
+            Volley();
             if (string.IsNullOrEmpty(_shots) || Time.realtimeSinceStartup < _next) return;
             if (_phase == 0)
             {
@@ -248,6 +276,7 @@ namespace Hussars.Game.Rendering
             _shot++;
             if (extra >= 0) { _fog.Refresh(); _fog.Enabled = extra < 2; }
             if (extra == 1) _selection.SelectInRect(new Rect(0, 0, Screen.width, Screen.height), false);
+            if (extra == 1) Volley(all: true); // the flashes last about a tenth of a second, so fire right before the capture
             var model = _rig.Model;
             model.X = model.TargetX = view.X;
             model.Z = model.TargetZ = view.Z;
