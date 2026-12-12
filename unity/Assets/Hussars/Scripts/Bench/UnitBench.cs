@@ -46,7 +46,8 @@ namespace Hussars.Game.Bench
     /// <summary>
     /// P3 exit benchmark: 10,000 animated units (mixed types, riders with horses) on a plane, RTS camera, frame times
     /// logged to a file, screenshots, then quit. Built and run by tools/bench_units.sh. Settings by environment:
-    /// HUSSARS_BENCH_UNITS (10000), HUSSARS_BENCH_SECONDS (10), HUSSARS_BENCH_SHADOWS (0 = sun shadows off), HUSSARS_BENCH_OUT (result file), HUSSARS_BENCH_SHOTS (dir).
+    /// HUSSARS_BENCH_UNITS (10000), HUSSARS_BENCH_BUILDINGS (300; a synthetic city of real building types on a lattice across the army's field, 0 = none),
+    /// HUSSARS_BENCH_SECONDS (10), HUSSARS_BENCH_SHADOWS (0 = sun shadows off), HUSSARS_BENCH_OUT (result file), HUSSARS_BENCH_SHOTS (dir).
     /// </summary>
     public sealed class UnitBench : MonoBehaviour
     {
@@ -60,6 +61,7 @@ namespace Hussars.Game.Bench
             new Color(0.15f, 0.35f, 0.95f), new Color(0.9f, 0.15f, 0.15f), new Color(0.95f, 0.8f, 0.1f), new Color(0.2f, 0.75f, 0.3f),
         };
         private const float Spacing = 2.2f;
+        private const float BuildingScale = 0.5f; // buildings' default scale in their .prop files is about 0.48 (polcen)
         private const float WarmupSeconds = 4f;
 
         // Views: an RTS camera that sees roughly the middle half of the army, the whole army at once, and a close-up (not timed).
@@ -75,7 +77,8 @@ namespace Hussars.Game.Bench
         private Camera _camera = null!;
         private Light _sun = null!;
         private float _seconds = 10f;
-        private int _units, _instances;
+        private int _units, _instances, _buildings, _buildingInstances;
+        private IReadOnlyDictionary<string, ObjectVisual> _catalog = null!;
         private float _start, _viewStart, _nextShot;
         private string _shots = "";
         private int _view = -1; // -1 warm up
@@ -88,14 +91,17 @@ namespace Hussars.Game.Bench
             Application.targetFrameRate = -1;
             _seconds = float.Parse(Environment.GetEnvironmentVariable("HUSSARS_BENCH_SECONDS") ?? "10");
             _units = int.Parse(Environment.GetEnvironmentVariable("HUSSARS_BENCH_UNITS") ?? "10000");
+            _buildings = int.Parse(Environment.GetEnvironmentVariable("HUSSARS_BENCH_BUILDINGS") ?? "300");
             _shots = Environment.GetEnvironmentVariable("HUSSARS_BENCH_SHOTS") ?? Path.Combine(Application.persistentDataPath, "shots");
             Directory.CreateDirectory(_shots);
 
             var install = InstallLocator.Find() ?? throw new InvalidOperationException("Cossacks 3 install not found (set COSSACKS3_PATH)");
             var problems = new List<string>();
-            var builder = new ModelBuilder(ActorCatalog.Load(install, problems));
+            _catalog = ActorCatalog.Load(install, problems);
+            var builder = new ModelBuilder(_catalog);
             SetUpScene(builder);
             Spawn(builder);
+            SpawnCity(builder);
             foreach (var p in builder.Problems) Log("problem: " + p);
             _start = Time.realtimeSinceStartup;
         }
@@ -196,6 +202,61 @@ namespace Hussars.Game.Bench
             Log($"spawned {_units} units, {_instances} instances, {cols}x{cols} grid");
         }
 
+        /// <summary>
+        /// A synthetic city: <see cref="_buildings"/> finished buildings, cycling through every real building type the catalog has
+        /// (attach children come along), on a square lattice over the army's field with random facing and player colour.
+        /// Units walk through them: there is no collision, this only loads the renderer like a built-up base does.
+        /// </summary>
+        private void SpawnCity(ModelBuilder builder)
+        {
+            if (_buildings <= 0) return;
+            var em = World.DefaultGameObjectInjectionWorld.EntityManager;
+            var types = new List<GpuActor>();
+            // Main building actors only: 7 mesh slots (base, 4 stages, 2 death), not the 'a' scaffold children, walls or helpers.
+            foreach (var visual in _catalog.Values.Where(v => v.Category == "buildings" && v.Meshes.Count == 7)
+                         .Where(v => !(v.Sid.EndsWith("a") && _catalog.ContainsKey(v.Sid.Substring(0, v.Sid.Length - 1)))).OrderBy(v => v.Sid, StringComparer.Ordinal))
+            {
+                var actor = builder.BuildGpu(visual.Sid);
+                if (actor != null) types.Add(actor);
+            }
+            if (types.Count == 0) { Log("city: no building types could be built"); return; }
+
+            var rng = new Unity.Mathematics.Random(777);
+            var cols = (int)math.ceil(math.sqrt(_buildings));
+            var cell = math.sqrt((float)_units) * Spacing / cols; // the lattice covers the army's field
+            var perType = new int[types.Count];
+            for (var i = 0; i < _buildings; i++) perType[i % types.Count]++;
+            var cursor = new int[types.Count];
+            for (var t = 0; t < types.Count; t++)
+            {
+                if (perType[t] == 0) continue;
+                var meshes = new[] { types[t] }.Concat(types[t].Attached).ToArray();
+                var entities = new NativeArray<Entity>[meshes.Length];
+                for (var m = 0; m < meshes.Length; m++)
+                {
+                    var proto = UnitInstancing.CreatePrototype(em, meshes[m]);
+                    entities[m] = new NativeArray<Entity>(perType[t], Allocator.Temp);
+                    em.Instantiate(proto, entities[m]);
+                    em.DestroyEntity(proto);
+                    _buildingInstances += perType[t];
+                }
+                for (var i = t; i < _buildings; i += types.Count)
+                {
+                    var k = cursor[t]++;
+                    var pos = new float3((i % cols - cols * 0.5f + 0.5f) * cell, 0, (i / cols - cols * 0.5f + 0.5f) * cell);
+                    var rotation = quaternion.RotateY(math.radians(90f * rng.NextInt(4)));
+                    var color = Players[rng.NextInt(Players.Length)];
+                    for (var m = 0; m < meshes.Length; m++)
+                    {
+                        em.SetComponentData(entities[m][k], new LocalToWorld { Value = float4x4.TRS(pos, rotation, BuildingScale) });
+                        em.SetComponentData(entities[m][k], new PlayerColorParam { Value = new float4(color.r, color.g, color.b, meshes[m].Material.GetColor("_PlayerColor").a) });
+                    }
+                }
+                foreach (var a in entities) a.Dispose();
+            }
+            Log($"spawned city: {_buildings} buildings of {types.Count} types, {_buildingInstances} instances, {cols}x{cols} lattice, cell {cell:F1}");
+        }
+
         private void Update()
         {
             var now = Time.realtimeSinceStartup;
@@ -247,7 +308,7 @@ namespace Hussars.Game.Bench
         private void Finish()
         {
             Log($"machine: {SystemInfo.deviceModel}, {SystemInfo.processorType}, {SystemInfo.graphicsDeviceName} ({SystemInfo.graphicsDeviceType})");
-            Log($"resolution: {Screen.width}x{Screen.height}, units {_units}, instances {_instances}, MSAA {QualitySettings.antiAliasing}, shadows {_sun.shadows}");
+            Log($"resolution: {Screen.width}x{Screen.height}, units {_units}, instances {_instances}, buildings {_buildings} ({_buildingInstances} instances), MSAA {QualitySettings.antiAliasing}, shadows {_sun.shadows}");
             File.WriteAllText(Environment.GetEnvironmentVariable("HUSSARS_BENCH_OUT") ?? Path.Combine(Application.persistentDataPath, "bench.txt"), _log.ToString());
             Application.Quit();
         }
