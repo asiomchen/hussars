@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 
 namespace Hussars.Importer
 {
@@ -10,6 +11,11 @@ namespace Hussars.Importer
     {
         /// <summary>Environment variable that overrides the search (same as Hussars AI).</summary>
         public const string EnvironmentVariable = "COSSACKS3_PATH";
+
+        /// <summary>Cossacks 3 on Steam.</summary>
+        public const string SteamAppId = "333420";
+
+        private const string SteamFolderName = "Cossacks 3";
 
         /// <summary>Files that must exist for a folder to count as an install.</summary>
         private static readonly string[] MarkerFiles =
@@ -57,30 +63,56 @@ namespace Hussars.Importer
                 yield return (fromEnv!, InstallSource.EnvironmentVariable);
 
             var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+            foreach (var (steamRoot, source) in SteamRoots(home))
+            {
+                // the default library first, then every library listed in libraryfolders.vdf (other drives)
+                var libraries = new List<string> { steamRoot };
+                var vdf = Path.Combine(steamRoot, "steamapps", "libraryfolders.vdf");
+                if (File.Exists(vdf))
+                    libraries.AddRange(ParseLibraryFolders(File.ReadAllText(vdf)));
+                foreach (var library in libraries)
+                {
+                    var path = Path.Combine(library, "steamapps", "common", SteamFolderName);
+                    if (seen.Add(Path.GetFullPath(path)))
+                        yield return (path, source);
+                }
+            }
+
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+            {
+                var programFilesX86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+                yield return (Path.Combine(programFilesX86, "GOG Galaxy", "Games", "Cossacks 3"), InstallSource.Gog);
+                yield return (@"C:\GOG Games\Cossacks 3", InstallSource.Gog);
+            }
+        }
+
+        private static IEnumerable<(string Root, InstallSource Source)> SteamRoots(string home)
+        {
             if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
             {
-                yield return (Path.Combine(home, "Library", "Application Support", "Steam",
-                    "steamapps", "common", "Cossacks 3"), InstallSource.SteamMac);
+                yield return (Path.Combine(home, "Library", "Application Support", "Steam"), InstallSource.SteamMac);
             }
             else if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
             {
                 var programFilesX86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
-                yield return (Path.Combine(programFilesX86, "Steam", "steamapps", "common", "Cossacks 3"),
-                    InstallSource.SteamWindows);
-                yield return (Path.Combine(programFilesX86, "GOG Galaxy", "Games", "Cossacks 3"),
-                    InstallSource.Gog);
-                yield return (@"C:\GOG Games\Cossacks 3", InstallSource.Gog);
+                yield return (Path.Combine(programFilesX86, "Steam"), InstallSource.SteamWindows);
             }
             else
             {
-                yield return (Path.Combine(home, ".local", "share", "Steam", "steamapps", "common", "Cossacks 3"),
-                    InstallSource.SteamLinux);
-                yield return (Path.Combine(home, ".steam", "steam", "steamapps", "common", "Cossacks 3"),
-                    InstallSource.SteamLinux);
+                yield return (Path.Combine(home, ".local", "share", "Steam"), InstallSource.SteamLinux);
+                yield return (Path.Combine(home, ".steam", "steam"), InstallSource.SteamLinux);
             }
+        }
 
-            // TODO (P1): read Steam's libraryfolders.vdf for installs on other drives.
+        /// <summary>Library paths from Steam's libraryfolders.vdf ("path" "D:\\SteamLibrary").</summary>
+        public static List<string> ParseLibraryFolders(string vdf)
+        {
+            var paths = new List<string>();
+            foreach (Match m in Regex.Matches(vdf, "\"path\"\\s+\"((?:[^\"\\\\]|\\\\.)*)\""))
+                paths.Add(m.Groups[1].Value.Replace("\\\\", "\\"));
+            return paths;
         }
     }
 }

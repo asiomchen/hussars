@@ -11,6 +11,6 @@
     <!-- Keep bin/obj out of the source tree (and out of the Unity project). -->
     <ArtifactsPath>$(MSBuildThisFileDirectory).artifacts</ArtifactsPath>
     <Authors>Hussars Engine contributors</Authors>
-    <Version>0.0.1</Version>
+    <Version>0.1.0</Version>
   </PropertyGroup>
 </Project>

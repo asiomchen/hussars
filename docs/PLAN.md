@@ -159,9 +159,10 @@ One person, part-time, with AI coding help. Each phase has an exit check.
 **Exit:** an empty signed arm64 `.app` opens on your Mac.
 
 ### P1 — Importer + game data (3–5 weeks)
-- [ ] Find installs; fingerprint the game version; import units, nations, upgrades, locale, animations.
+- [x] Find installs; fingerprint the game version; import units, nations, upgrades, locale, animations.
 
 **Exit:** imported data matches the almanac's `data.json` for every base-game unit.
+**Done:** 714/714 units match; the remaining differences are almanac misreadings of the scripts, listed in [formats/scripts.md](formats/scripts.md). The scripts are run by a small DWScript interpreter rather than parsed as text.
 
 ### P2 — 3D formats (6–10 weeks, highest risk)
 - [ ] Document `.lib`, `.actor`/`.tlf`, `.mat`; Python exporter to glTF for Blender; C# loader into Unity; skeletal animation tied to `.aaf`.

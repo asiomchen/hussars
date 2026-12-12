@@ -4,7 +4,7 @@ A from-scratch, open-source engine that plays **Cossacks 3** natively on macOS (
 
 > Not affiliated with or endorsed by GSC Game World. "Cossacks" is a trademark of its owner. You need a legally installed copy of Cossacks 3 (Steam or GOG) to use this.
 
-**Status:** Phase 0 (foundations). The full roadmap is in [docs/PLAN.md](docs/PLAN.md). The current focus is **single player**.
+**Status:** Phase 1 done (importer + game data). The full roadmap is in [docs/PLAN.md](docs/PLAN.md). The current focus is **single player**.
 
 ## Layout
 
@@ -14,8 +14,8 @@ hussars/
 ├── Directory.Build.props    ← shared C# settings (C# 9, nullable, output to .artifacts/)
 ├── Directory.Build.targets  ← copies engine DLLs into the Unity project
 ├── src/
-│   ├── Hussars.Formats/      ← readers for the original file formats (P1+)
-│   ├── Hussars.Importer/     ← finds your Cossacks 3 install, builds the cache
+│   ├── Hussars.Formats/      ← readers for the original formats, incl. a DWScript interpreter for the game scripts
+│   ├── Hussars.Importer/     ← finds your Cossacks 3 install, imports its data
 │   ├── Hussars.Sim/          ← game rules (plain C#, no Unity)
 │   ├── Hussars.AI/           ← AI players
 │   └── Hussars.Headless/     ← command-line runner (no graphics)
@@ -24,7 +24,7 @@ hussars/
 ├── tools/
 │   ├── build_mac.sh         ← builds, signs and checks the macOS app
 │   └── research/            ← Python (uv) scripts for reverse-engineering formats
-└── docs/                    ← plan, legal notes, format docs
+└── docs/                    ← plan, legal notes, format docs (docs/formats/)
 ```
 
 Engine libraries target **.NET Standard 2.1** so Unity can load them; they're built with `dotnet` and copied to `unity/Assets/Plugins/Hussars/` automatically.
@@ -54,7 +54,7 @@ dotnet run --project src/Hussars.Headless -- info  # 2. should print arm64 and f
    open build/mac/Hussars.app
    ```
 
-**Phase 0 is done when** `Hussars.app` opens, shows "Hussars Engine 0.0.1 · P0", the architecture **Arm64**, and the path of your Cossacks 3 install, and `build_mac.sh` reports `arm64` and a valid signature.
+**Phase 0 is done when** `Hussars.app` opens, shows the engine title (e.g. "Hussars Engine 0.1.0 · P1"), the architecture **Arm64**, and the path of your Cossacks 3 install, and `build_mac.sh` reports `arm64` and a valid signature.
 
 ### About signing
 
@@ -68,12 +68,30 @@ The GitHub Actions workflow is in `tools/ci/ci.yml` (it couldn't be written into
 mkdir -p .github/workflows && git mv -f tools/ci/ci.yml .github/workflows/ci.yml 2>/dev/null || mv tools/ci/ci.yml .github/workflows/ci.yml
 ```
 
+## Importing your game data (P1)
+
+```bash
+dotnet run -c Release --project src/Hussars.Headless -- import   # ~2 s
+```
+
+This runs the game's own setup scripts (unit stats, nations, upgrades), reads the locale and animation tracks, and writes the import cache to `~/Library/Application Support/Hussars/cache/gamedata.json`. It stays on your machine. `info` tells you if the cache is out of date after a game update. How it works: [docs/formats/scripts.md](docs/formats/scripts.md).
+
+**Checking it against the Cossacks 3 Almanac** (the P1 exit test): download the almanac's `data.json` from https://github.com/Avatarchik/cossacks-3-almanac (keep it outside this repo), then
+
+```bash
+dotnet run -c Release --project src/Hussars.Headless -- parity ~/Downloads/data.json
+```
+
+It should end with `PARITY OK` (714/714 units). Known places where the almanac misreads the scripts are listed with their reasons.
+
 ## Commands
 
 ```bash
 dotnet build Hussars.slnx                            # build engine libs (+ copy into Unity)
 dotnet test Hussars.slnx                             # run tests
-dotnet run --project src/Hussars.Headless -- info    # environment + install detection
+dotnet run --project src/Hussars.Headless -- info    # environment, install detection, cache status
+dotnet run --project src/Hussars.Headless -- import  # build the import cache (add --out file.json to write elsewhere)
+dotnet run --project src/Hussars.Headless -- parity <almanac data.json>   # P1 exit check
 bash tools/setup_unity.sh                           # one-time Unity setup (packages, boot scene)
 bash tools/build_mac.sh                             # full macOS app build
 cd tools/research && uv run inventory.py            # list file types in your game data

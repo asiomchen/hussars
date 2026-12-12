@@ -4,8 +4,8 @@ namespace Hussars.Sim
     public static class EngineInfo
     {
         public const string Name = "Hussars Engine";
-        public const string Version = "0.0.1";
-        public const string Phase = "P0";
+        public const string Version = "0.1.0";
+        public const string Phase = "P1";
 
         /// <summary>
         /// Simulation ticks per game-second. Matches the original's animation
