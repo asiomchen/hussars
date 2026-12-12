@@ -3,7 +3,7 @@
 # 4 s warm-up, then 10 s timed per view (RTS camera, whole army), then a close-up. Prints avg / p95 frame time; screenshots go to build/bench/shots.
 # Needs the Cossacks 3 install (loaded at run time). Close the project in Unity first.
 #
-#   bash tools/bench_units.sh            (HUSSARS_BENCH_UNITS=10000 HUSSARS_BENCH_BUILDINGS=300 HUSSARS_BENCH_SECONDS=10 to change;
+#   bash tools/bench_units.sh            (HUSSARS_BENCH_UNITS=10000 HUSSARS_BENCH_BUILDINGS=300 HUSSARS_BENCH_SECONDS=10 to change; HUSSARS_BENCH_VSYNC=1 for vsync on;
 #                                         the buildings are a synthetic city of real building types across the army's field)
 #   SKIP_BUILD=1 bash tools/bench_units.sh   re-run the last build
 #

@@ -47,7 +47,7 @@ namespace Hussars.Game.Bench
     /// P3 exit benchmark: 10,000 animated units (mixed types, riders with horses) on a plane, RTS camera, frame times
     /// logged to a file, screenshots, then quit. Built and run by tools/bench_units.sh. Settings by environment:
     /// HUSSARS_BENCH_UNITS (10000), HUSSARS_BENCH_BUILDINGS (300; a synthetic city of real building types on a lattice across the army's field, 0 = none),
-    /// HUSSARS_BENCH_SECONDS (10), HUSSARS_BENCH_SHADOWS (0 = sun shadows off), HUSSARS_BENCH_OUT (result file), HUSSARS_BENCH_SHOTS (dir).
+    /// HUSSARS_BENCH_SECONDS (10), HUSSARS_BENCH_VSYNC (1 = vsync on), HUSSARS_BENCH_SHADOWS (0 = sun shadows off), HUSSARS_BENCH_OUT (result file), HUSSARS_BENCH_SHOTS (dir).
     /// </summary>
     public sealed class UnitBench : MonoBehaviour
     {
@@ -73,6 +73,9 @@ namespace Hussars.Game.Bench
         };
 
         private readonly List<float> _frames = new List<float>();
+        // Per frame: total, CPU main thread, CPU render thread, GPU (ms), from FrameTimingManager; used to tell what the slow frames wait on.
+        private readonly List<(float Total, float Main, float Render, float Gpu)> _timings = new List<(float, float, float, float)>();
+        private readonly FrameTiming[] _latest = new FrameTiming[1];
         private readonly StringBuilder _log = new StringBuilder();
         private Camera _camera = null!;
         private Light _sun = null!;
@@ -87,7 +90,7 @@ namespace Hussars.Game.Bench
         private void Start()
         {
             Screen.SetResolution(1920, 1080, FullScreenMode.Windowed);
-            QualitySettings.vSyncCount = 0;
+            QualitySettings.vSyncCount = Environment.GetEnvironmentVariable("HUSSARS_BENCH_VSYNC") == "1" ? 1 : 0; // vsync on shows what a player sees at the display's refresh rate
             Application.targetFrameRate = -1;
             _seconds = float.Parse(Environment.GetEnvironmentVariable("HUSSARS_BENCH_SECONDS") ?? "10");
             _units = int.Parse(Environment.GetEnvironmentVariable("HUSSARS_BENCH_UNITS") ?? "10000");
@@ -271,6 +274,9 @@ namespace Hussars.Game.Bench
             if (view.Timed && now - _viewStart < _seconds)
             {
                 _frames.Add(Time.unscaledDeltaTime * 1000f);
+                FrameTimingManager.CaptureFrameTimings();
+                if (FrameTimingManager.GetLatestTimings(1, _latest) == 1)
+                    _timings.Add(((float)Time.unscaledDeltaTime * 1000f, (float)_latest[0].cpuMainThreadFrameTime, (float)_latest[0].cpuRenderThreadFrameTime, (float)_latest[0].gpuFrameTime));
                 _nextShot = now + 0.3f;
                 return;
             }
@@ -292,6 +298,7 @@ namespace Hussars.Game.Bench
             _camera.transform.position = v.Position;
             _camera.transform.LookAt(v.Target);
             _frames.Clear();
+            _timings.Clear();
             _viewStart = now;
             _nextShot = now;
             _shotCount = 0;
@@ -299,10 +306,30 @@ namespace Hussars.Game.Bench
 
         private void Report(string view)
         {
+            ReportTimings(view);
             _frames.Sort();
             var avg = _frames.Average();
             Log($"{view}: {_frames.Count} frames in {_seconds}s; frame ms avg {avg:F2} ({1000f / avg:F1} fps), p95 {_frames[(int)(_frames.Count * 0.95f)]:F2}, " +
                 $"p99 {_frames[(int)(_frames.Count * 0.99f)]:F2}, max {_frames[_frames.Count - 1]:F2}; over 16.7 ms: {_frames.Count(f => f > 16.7f)}, over 33.4 ms: {_frames.Count(f => f > 33.4f)}");
+        }
+
+        /// <summary>Average CPU main, CPU render and GPU time of the slow frames (over 20 ms) next to the normal ones, and how many slow frames cluster at 2 refreshes (33 ms).</summary>
+        private void ReportTimings(string view)
+        {
+            if (_timings.Count == 0) { Log($"{view}: no frame timings (FrameTimingManager gave nothing)"); return; }
+            string Mean(IEnumerable<(float Total, float Main, float Render, float Gpu)> set)
+            {
+                var list = set.ToList();
+                return list.Count == 0 ? "none" : $"n={list.Count} total {list.Average(t => t.Total):F1} main {list.Average(t => t.Main):F1} render {list.Average(t => t.Render):F1} gpu {list.Average(t => t.Gpu):F1}";
+            }
+            Log($"{view} timings, normal frames (<=20 ms): {Mean(_timings.Where(t => t.Total <= 20))}");
+            Log($"{view} timings, slow frames (>20 ms): {Mean(_timings.Where(t => t.Total > 20))}");
+            var gaps = new List<int>();
+            var last = -1;
+            for (var i = 0; i < _timings.Count; i++)
+                if (_timings[i].Total > 20) { if (last >= 0) gaps.Add(i - last); last = i; }
+            Log($"{view} frames between consecutive slow frames (first 40): {string.Join(" ", gaps.Take(40))}");
+            Log($"{view} slow frames between 30 and 37 ms: {_frames.Count(f => f > 30 && f < 37)} of {_frames.Count(f => f > 20)}");
         }
 
         private void Finish()

@@ -32,6 +32,7 @@ namespace Hussars.EditorTools
         public static void BuildBench()
         {
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            PlayerSettings.enableFrameTimingStats = true; // the bench attributes slow frames to CPU or GPU
             new GameObject("Unit Bench").AddComponent<Hussars.Game.Bench.UnitBench>();
             EditorSceneManager.SaveScene(scene, BenchScenePath);
             Build(BenchScenePath, BenchOutputPath);
