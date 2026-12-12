@@ -41,7 +41,11 @@ namespace Hussars.Game.Rendering
             var tone = profile.Add<Tonemapping>();
             tone.mode.Override(TonemappingMode.Neutral);
             var adjust = profile.Add<ColorAdjustments>();
-            adjust.contrast.Override(winter ? -20f : -5f); // game: 0.95 around mid-grey, 0.8 for the "winter" item
+            adjust.contrast.Override(winter ? -20f : 5f); // game: 0.95 around mid-grey, 0.8 for the "winter" item
+            // Measured against the reference frames (ffmpeg signalstats of whole frames): ours was ~15% more saturated (19.5 vs 16.5)
+            // and its brightest tenth of pixels was lower (Y 92 vs 100 to 113); hue of the grass already matched.
+            adjust.saturation.Override(winter ? 0f : -9f);
+            adjust.postExposure.Override(0.9f);
             var vignette = profile.Add<Vignette>();
             vignette.intensity.Override(0.25f);
             vignette.smoothness.Override(0.6f);

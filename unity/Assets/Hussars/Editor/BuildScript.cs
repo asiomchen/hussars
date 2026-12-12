@@ -48,6 +48,7 @@ namespace Hussars.EditorTools
 
         private static void Build(string scenePath, string outputPath)
         {
+            HussarsSetup.EnsureSsao();
             PlayerSettings.productName = "Hussars";
             PlayerSettings.companyName = "Hussars Engine contributors";
             PlayerSettings.bundleVersion = Hussars.Sim.EngineInfo.Version;

@@ -176,6 +176,48 @@ namespace Hussars.EditorTools
             Debug.Log("[Hussars] URP configured: " + UrpAssetPath);
         }
 
+        /// <summary>
+        /// Adds URP's screen-space ambient occlusion to the renderer (idempotent) and sets it on or off: env HUSSARS_SSAO=1 turns it on (default off).
+        /// After-opaque mode multiplies the occlusion over the finished image, so our custom shaders need nothing for it.
+        /// </summary>
+        public static void EnsureSsao()
+        {
+            var renderer = AssetDatabase.LoadAssetAtPath<UniversalRendererData>(Path.ChangeExtension(UrpAssetPath, null) + "_Renderer.asset");
+            if (renderer == null) return;
+            // A renderer made with CreateInstance has no post-processing resources, so every Volume effect (bloom, tonemapping,
+            // contrast, vignette) was silently skipped until this was set.
+            if (renderer.postProcessData == null)
+                renderer.postProcessData = AssetDatabase.LoadAssetAtPath<PostProcessData>("Packages/com.unity.render-pipelines.universal/Runtime/Data/PostProcessData.asset");
+            var ssao = renderer.rendererFeatures.OfType<ScreenSpaceAmbientOcclusion>().FirstOrDefault();
+            if (ssao == null)
+            {
+                ssao = ScriptableObject.CreateInstance<ScreenSpaceAmbientOcclusion>();
+                ssao.name = "Screen Space Ambient Occlusion";
+                AssetDatabase.AddObjectToAsset(ssao, renderer);
+                renderer.rendererFeatures.Add(ssao);
+            }
+            // The settings class is internal, so go through the serialized fields.
+            var so = new SerializedObject(ssao);
+            var settings = so.FindProperty("m_Settings");
+            void Set(string name, System.Action<SerializedProperty> apply)
+            {
+                var property = settings.FindPropertyRelative(name);
+                if (property == null) Debug.LogWarning("[Hussars] SSAO setting not found: " + name); else apply(property);
+            }
+            Set("AfterOpaque", p => p.boolValue = true);
+            Set("Source", p => p.intValue = 0); // depth only: our shaders have no normals pass
+            Set("Intensity", p => p.floatValue = 1.2f);
+            Set("Radius", p => p.floatValue = 0.8f);
+            Set("DirectLightingStrength", p => p.floatValue = 0.1f);
+            so.ApplyModifiedPropertiesWithoutUndo();
+            ssao.SetActive(System.Environment.GetEnvironmentVariable("HUSSARS_SSAO") == "1"); // off by default: it changed no pixel in tests, see docs/PLAN.md
+            // Rebuilds the renderer's feature map (it was empty, so features were not registered); the method is internal.
+            typeof(ScriptableRendererData).GetMethod("OnValidate", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)?.Invoke(renderer, null);
+            EditorUtility.SetDirty(ssao);
+            EditorUtility.SetDirty(renderer);
+            AssetDatabase.SaveAssets();
+        }
+
         /// <summary>Headless: synchronous, safe with -quit.</summary>
         public static void ConfigureUrpBatch()
         {
