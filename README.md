@@ -91,6 +91,7 @@ dotnet run --project src/Hussars.Headless -- parity <almanac data.json>   # P1 e
 bash tools/preview_models.sh                          # P2 check: Unity renders units + town centre to build/preview/
 bash tools/bench_units.sh                              # P3 check: 10,000 animated units, frame times and screenshots
 bash tools/camera_demo.sh                              # P3 camera movement checks and screenshots
+bash tools/landscape_demo.sh                           # P3: original mission terrain and saved armies, screenshots and frame times
 bash tools/setup_unity.sh                           # one-time Unity setup (packages, boot scene)
 bash tools/build_mac.sh                             # full macOS app build
 cd tools/research && uv run inventory.py            # list file types in your game data

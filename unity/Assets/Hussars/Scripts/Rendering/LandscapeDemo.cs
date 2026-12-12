@@ -1,0 +1,206 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Hussars.Formats;
+using Hussars.Game.Cameras;
+using Hussars.Game.Models;
+using Hussars.Importer;
+using Unity.Collections;
+using Unity.Entities;
+using Unity.Mathematics;
+using Unity.Transforms;
+using UnityEngine;
+
+namespace Hussars.Game.Rendering
+{
+    /// <summary>Displays a saved mission's original terrain and unit formations. An output path makes it capture and quit.</summary>
+    public sealed class LandscapeDemo : MonoBehaviour
+    {
+        private static readonly (string Name, float X, float Z, float Distance)[] DesertViews =
+        {
+            ("overview", 20, -20, 240),
+            ("coast", -80, -120, 100),
+            ("west_army", -90, -20, 100),
+            ("east_army", 140, -120, 100),
+            ("west_close", -90, -80, 35),
+        };
+        private static readonly (string Name, float X, float Z, float Distance)[] GreenViews =
+        {
+            ("overview", 0, 0, 230),
+            ("west_army", -130, -120, 85),
+            ("east_army", 110, -130, 85),
+            ("mines", -120, 80, 65),
+            ("forest_close", 80, 80, 35),
+        };
+
+        private RtsCameraController _rig = null!;
+        private string? _shots;
+        private float _next;
+        private int _shot;
+        private readonly List<float> _frames = new List<float>();
+        private int _phase; // 0 warm-up, 1 measure, 2 capture
+        private string _mapName = "";
+        private (string Name, float X, float Z, float Distance)[] _views = DesertViews;
+
+        private void Start()
+        {
+            Application.runInBackground = true;
+            Screen.SetResolution(1920, 1080, FullScreenMode.Windowed);
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = -1;
+            var install = InstallLocator.Find() ?? throw new InvalidOperationException("Cossacks 3 install not found");
+            var path = Environment.GetEnvironmentVariable("HUSSARS_LANDSCAPE_MAP")
+                ?? Path.Combine(install.DataDir, "maps", "missions", "bonmis1.map");
+            _mapName = Path.GetFileName(path);
+            if (_mapName.Equals("bonmis1.map", StringComparison.OrdinalIgnoreCase)) _views = GreenViews;
+            var bytes = File.ReadAllBytes(path);
+            var map = MapTerrainReader.Read(bytes, Path.GetFileName(path));
+            var objects = MapTerrainReader.ReadObjects(bytes, Path.GetFileName(path));
+            MapLandscape.Build(map, install);
+            BuildWater(map);
+            var builder = new ModelBuilder(ActorCatalog.Load(install, new List<string>()));
+            var (units, scenery, buildings, meshes) = SpawnObjects(objects, builder);
+            SetupCamera(map);
+            Debug.Log($"[Hussars] landscape {_mapName}: {map.Width}x{map.Height}, {objects.Count} saved objects; rendered {units} units, {scenery} scenery, {buildings} buildings, {meshes} meshes");
+            foreach (var problem in builder.Problems.Take(15)) Debug.LogWarning("[Hussars] " + problem);
+            _shots = Environment.GetEnvironmentVariable("HUSSARS_LANDSCAPE_OUT");
+            if (!string.IsNullOrEmpty(_shots)) Directory.CreateDirectory(_shots);
+            _next = Time.realtimeSinceStartup + 4;
+        }
+
+        private static void BuildWater(MapTerrain map)
+        {
+            var water = GameObject.CreatePrimitive(PrimitiveType.Plane);
+            water.name = "Sea level";
+            UnityEngine.Object.Destroy(water.GetComponent<Collider>());
+            water.transform.position = new Vector3(0, -0.25f, 0);
+            water.transform.localScale = new Vector3(map.Width / 10f, 1, map.Height / 10f);
+            var shader = Shader.Find("Hussars/Water")
+                ?? throw new InvalidOperationException("Hussars/Water shader is missing from the player");
+            var material = new Material(shader);
+            material.SetColor("_BaseColor", new Color(0.08f, 0.26f, 0.35f));
+            water.GetComponent<MeshRenderer>().sharedMaterial = material;
+        }
+
+        private static (int Units, int Scenery, int Buildings, int Meshes) SpawnObjects(IReadOnlyList<MapObject> objects, ModelBuilder builder)
+        {
+            var em = World.DefaultGameObjectInjectionWorld.EntityManager;
+            var renderedUnits = 0;
+            var renderedScenery = 0;
+            var renderedBuildings = 0;
+            var renderedMeshes = 0;
+            var skipped = new List<string>();
+            var rng = new Unity.Mathematics.Random(42);
+            foreach (var group in objects.Where(o => o.Category == "units" || o.Category == "env" || o.Category == "buildings").GroupBy(o => o.Type))
+            {
+                var actor = builder.BuildGpu(group.Key);
+                if (actor == null)
+                {
+                    skipped.Add($"{group.Key} ({group.Count()})");
+                    continue;
+                }
+                var placed = group.ToArray();
+                foreach (var item in placed)
+                {
+                    if (item.Category == "units") renderedUnits++;
+                    else if (item.Category == "env") renderedScenery++;
+                    else renderedBuildings++;
+                }
+                foreach (var mesh in new[] { actor }.Concat(actor.Attached))
+                {
+                    var prototype = UnitInstancing.CreatePrototype(em, mesh);
+                    var entities = new NativeArray<Entity>(placed.Length, Allocator.Temp);
+                    em.Instantiate(prototype, entities);
+                    em.DestroyEntity(prototype);
+                    for (var i = 0; i < placed.Length; i++)
+                    {
+                        var item = placed[i];
+                        var color = item.Category == "env" ? new float4(1, 1, 1, 1)
+                            : item.Owner == "player0" ? new float4(0.2f, 0.4f, 0.95f, 1)
+                            : new float4(0.95f, 0.2f, 0.15f, 1);
+                        var position = new float3(item.X, item.Y, item.Z);
+                        var rotation = math.normalizesafe(new quaternion(0, item.RotationY, 0, item.RotationW));
+                        var scale = math.max(0.01f, item.ScaleX);
+                        em.SetComponentData(entities[i], new LocalToWorld { Value = float4x4.TRS(position, rotation, scale) });
+                        em.SetComponentData(entities[i], new AnimParams { Value = UnitInstancing.Anim(mesh, "idle", rng.NextFloat(0, mesh.FrameCount)) });
+                        color.w = mesh.Material.GetColor("_PlayerColor").a;
+                        em.SetComponentData(entities[i], new PlayerColorParam { Value = color });
+                    }
+                    entities.Dispose();
+                    renderedMeshes += placed.Length;
+                }
+            }
+            if (skipped.Count > 0)
+                Debug.LogWarning($"[Hussars] skipped {skipped.Count} object types: {string.Join(", ", skipped)}");
+            return (renderedUnits, renderedScenery, renderedBuildings, renderedMeshes);
+        }
+
+        private void SetupCamera(MapTerrain map)
+        {
+            var go = new GameObject("RTS Camera", typeof(Camera), typeof(AudioListener));
+            go.tag = "MainCamera";
+            var cam = go.GetComponent<Camera>();
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.backgroundColor = new Color(0.58f, 0.69f, 0.78f);
+            cam.nearClipPlane = 0.5f;
+            cam.farClipPlane = 700;
+            _rig = go.AddComponent<RtsCameraController>();
+            _rig.UseGameConfig = false;
+            _rig.Settings.MinDistance = 15;
+            _rig.Settings.MaxDistance = 280;
+            _rig.Settings.MinX = -map.Width * 0.5f;
+            _rig.Settings.MaxX = map.Width * 0.5f;
+            _rig.Settings.MinZ = -map.Height * 0.5f;
+            _rig.Settings.MaxZ = map.Height * 0.5f;
+            _rig.StartFocus = new Vector2(_views[0].X, _views[0].Z);
+            _rig.StartDistance = _views[0].Distance;
+            _rig.Init();
+
+            var sun = new GameObject("Sun").AddComponent<Light>();
+            sun.type = LightType.Directional;
+            sun.shadows = LightShadows.Hard;
+            sun.transform.rotation = Quaternion.Euler(50, -30, 0);
+            RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
+            RenderSettings.ambientLight = new Color(0.45f, 0.47f, 0.5f);
+        }
+
+        private void Update()
+        {
+            if (string.IsNullOrEmpty(_shots) || Time.realtimeSinceStartup < _next) return;
+            if (_phase == 0)
+            {
+                _phase = 1;
+                _next = Time.realtimeSinceStartup + 5;
+                return;
+            }
+            if (_phase == 1)
+            {
+                _frames.Sort();
+                var avg = _frames.Average();
+                var result = $"{_mapName} landscape: {_frames.Count} frames in 5s; avg {avg:F2} ms ({1000f / avg:F1} fps), p95 {_frames[(int)(_frames.Count * 0.95f)]:F2} ms, p99 {_frames[(int)(_frames.Count * 0.99f)]:F2} ms; {Screen.width}x{Screen.height}, {SystemInfo.graphicsDeviceName}";
+                File.WriteAllText(Path.Combine(_shots, "result.txt"), result + Environment.NewLine);
+                Debug.Log("[Hussars] " + result);
+                _phase = 2;
+                _next = Time.realtimeSinceStartup + 0.2f;
+                return;
+            }
+            if (_shot >= _views.Length) { Application.Quit(); return; }
+            var view = _views[_shot++];
+            var model = _rig.Model;
+            model.X = model.TargetX = view.X;
+            model.Z = model.TargetZ = view.Z;
+            model.LogDist = model.TargetLogDist = math.log(view.Distance);
+            _rig.Apply(default, 0);
+            ScreenCapture.CaptureScreenshot(Path.Combine(_shots, view.Name + ".png"));
+            _next = Time.realtimeSinceStartup + 0.9f;
+        }
+
+        private void LateUpdate()
+        {
+            if (_phase == 1 && Time.realtimeSinceStartup < _next)
+                _frames.Add(Time.unscaledDeltaTime * 1000f);
+        }
+    }
+}

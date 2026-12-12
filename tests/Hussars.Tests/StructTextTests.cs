@@ -211,8 +211,12 @@ section.begin
    // test
    ObjectItems[*].PropertiesFileName=.\data\objects\units\archer.prop
    ObjectItems[*].PropertiesFileName=.\data\objects\units\box.prop
+   ObjectItems[*].PropertiesFileName=.\data\objects\units\firsmall.prop
+   ObjectItems[*].PropertiesFileName=.\data\objects\units\firsmall1.prop
 section.end
 ");
+            Write("data/objects/units/firsmall.prop", "mainproperty : section.begin\n CustomName = firsmall1\nsection.end\n");
+            Write("data/objects/units/firsmall1.prop", "mainproperty : section.begin\n CustomName = firsmall1.1\nsection.end\n");
             Write("data/objects/ref/refunit.prop", @"
 actorproperty : section.begin
    DefaultMeshName =
@@ -220,8 +224,12 @@ section.end
 ");
             Write("data/objects/units/archer.prop", @"
 {refurl=.\data\objects\ref\refunit.prop}
+mainproperty : section.begin
+   CustomName = archer.1
+section.end
 actorproperty : section.begin {refurl=.\data\objects\ref\refunit.prop; refkey=actorproperty}
    LODActorName = archer
+   DefaultMeshName = archer_b.mesh
 section.end
 materialproperty : section.begin
    Mesh[0].DefaultMaterialName = tex
@@ -296,12 +304,16 @@ section.end
             var problems = new List<string>();
             var catalog = ActorCatalog.Load(new GameInstall(_root, InstallSource.Manual), problems);
 
-            Assert.Equal(new[] { "archer", "box" }, catalog.Keys.OrderBy(k => k));
+            Assert.Equal(new[] { "archer", "archer.1", "box", "firsmall", "firsmall1", "firsmall1.1" }, catalog.Keys.OrderBy(k => k));
+            Assert.Equal("firsmall", catalog["firsmall1"].Sid);
+            Assert.Equal("firsmall1", catalog["firsmall1.1"].Sid);
             var box = catalog["box"];
             Assert.Null(box.ActorName);
             Assert.Empty(box.Meshes);
 
             var archer = catalog["archer"];
+            Assert.Same(archer, catalog["archer.1"]);
+            Assert.Equal("archer_b.mesh", archer.DefaultMeshName);
             Assert.Equal("units", archer.Category);
             Assert.Equal("units", archer.MaterialLibrary);
             Assert.Equal(Path.Combine(_root, "data", "actors", "units", "archer.actor"), archer.ActorFile);

@@ -16,7 +16,9 @@ namespace Hussars.EditorTools
     {
         private const string OutputPath = "../build/mac/Hussars.app";
         private const string BenchOutputPath = "../build/bench/HussarsBench.app";
+        private const string LandscapeOutputPath = "../build/landscape/HussarsLandscape.app";
         public const string BenchScenePath = "Assets/Hussars/Scenes/Bench.unity";
+        public const string LandscapeScenePath = "Assets/Hussars/Scenes/Landscape.unity";
 
         [MenuItem("Hussars/4. Build macOS app (Apple silicon)")]
         public static void BuildMac()
@@ -33,6 +35,15 @@ namespace Hussars.EditorTools
             new GameObject("Unit Bench").AddComponent<Hussars.Game.Bench.UnitBench>();
             EditorSceneManager.SaveScene(scene, BenchScenePath);
             Build(BenchScenePath, BenchOutputPath);
+        }
+
+        /// <summary>Builds a player that displays original mission terrain and placed armies.</summary>
+        public static void BuildLandscape()
+        {
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            new GameObject("Landscape demo").AddComponent<Hussars.Game.Rendering.LandscapeDemo>();
+            EditorSceneManager.SaveScene(scene, LandscapeScenePath);
+            Build(LandscapeScenePath, LandscapeOutputPath);
         }
 
         private static void Build(string scenePath, string outputPath)

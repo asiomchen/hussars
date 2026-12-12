@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.RegularExpressions;
 using Hussars.Formats;
 
@@ -73,6 +74,8 @@ namespace Hussars.Importer
         public string Category { get; internal set; } = "";
         public string PropFile { get; internal set; } = "";
         public string? ActorName { get; internal set; }
+        /// <summary>The mesh selected by this object's actor property (used by fixed scenery variants).</summary>
+        public string? DefaultMeshName { get; internal set; }
         public string? ActorFile { get; internal set; }
         public string? MaterialLibrary { get; internal set; }
         public string? AnimationsFile { get; internal set; }
@@ -217,6 +220,7 @@ namespace Hussars.Importer
                 return a;
             }
 
+            var customNames = new List<(string Name, ObjectVisual Visual)>();
             foreach (var coll in st.Sections(@".\data\objects\objects.lib"))
             {
                 var category = coll.Get("Name") ?? "";
@@ -229,9 +233,15 @@ namespace Hussars.Importer
                         var propGame = objects.Get(key)!;
                         var sid = Path.GetFileNameWithoutExtension(propGame.Replace('\\', '/'));
                         if (result.ContainsKey(sid)) { problems?.Add($"catalog: duplicate object sid '{sid}' ({propGame})"); continue; }
-                        result[sid] = BuildObject(sid, category, propGame);
+                        var visual = BuildObject(sid, category, propGame);
+                        result[sid] = visual;
+                        var customName = st.Sections(propGame).FirstOrDefault(s => s.Name == "mainproperty")?.Get("CustomName");
+                        if (!string.IsNullOrEmpty(customName)) customNames.Add((customName!, visual));
                     }
             }
+            // Maps use CustomName. Apply these after file stems because an unsuffixed
+            // random actor and a numbered fixed variant can otherwise have the same key.
+            foreach (var (name, visual) in customNames) result[name] = visual;
             return result;
 
             ObjectVisual BuildObject(string sid, string category, string propGame)
@@ -245,6 +255,7 @@ namespace Hussars.Importer
                     else if (s.Name == "autochildrenproperty") childrenProp = s;
                 }
                 var actorName = actorProp?.Get("LODActorName");
+                v.DefaultMeshName = actorProp?.Get("DefaultMeshName");
                 if (string.IsNullOrEmpty(actorName)) return v;
                 v.ActorName = actorName;
                 if (!actorLib.TryGetValue(actorName!, out var lib))
