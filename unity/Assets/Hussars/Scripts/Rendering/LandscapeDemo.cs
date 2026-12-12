@@ -41,6 +41,8 @@ namespace Hussars.Game.Rendering
         private FogOfWar _fog = null!;
         private UnitSelection _selection = null!;
         private Minimap _minimap = null!;
+        private readonly string? _focusType = Environment.GetEnvironmentVariable("HUSSARS_LANDSCAPE_FOCUS"); // debug: extra close-up of this object type
+        private Vector3? _focus;
         private string? _shots;
         private float _next;
         private int _shot;
@@ -130,8 +132,14 @@ namespace Hussars.Game.Rendering
                     continue;
                 }
                 var placed = group.ToArray();
+                if (Environment.GetEnvironmentVariable("HUSSARS_LANDSCAPE_DEBUG") != null && (group.First().Category == "buildings" || placed.Length > 100))
+                {
+                    var t = actor.Material.mainTexture as Texture2D;
+                    Debug.Log($"[Hussars] type {group.Key} x{placed.Length}: material {actor.Material.name} texture {(t == null ? "none" : $"{t.name} {t.width}x{t.height} mips {t.mipmapCount} fmt {t.format}")} alphaTest {actor.Material.GetFloat("_AlphaTest")} cull {actor.Material.GetFloat("_Cull")}; mesh {actor.Mesh.name} {actor.Mesh.vertexCount}v; attached [{string.Join(", ", actor.Attached.Select(a => $"{a.Sid}/{a.Material.name}/{a.Mesh.vertexCount}v"))}]");
+                }
                 foreach (var item in placed)
                 {
+                    if (item.Type == _focusType && _focus == null) _focus = new Vector3(item.X, item.Y, item.Z);
                     var mine = item.Owner == "player0";
                     var position = new Vector3(item.X, item.Y, item.Z);
                     if (item.Category == "units")
@@ -231,11 +239,11 @@ namespace Hussars.Game.Rendering
                 return;
             }
             var extra = _shot - _views.Length; // 0 = fog overview, 1 = selected army under fog
-            if (extra >= 2) { Application.Quit(); return; }
-            var view = extra < 0 ? _views[_shot] : OwnArmyView(extra == 0 ? 200 : 45);
-            var name = extra < 0 ? view.Name : extra == 0 ? "fog" : "selection";
+            if (extra >= (_focus == null ? 2 : 3)) { Application.Quit(); return; }
+            var view = extra < 0 ? _views[_shot] : extra == 2 ? ("focus", _focus!.Value.x, _focus.Value.z, 18) : OwnArmyView(extra == 0 ? 200 : 45);
+            var name = extra < 0 ? view.Name : extra == 0 ? "fog" : extra == 1 ? "selection" : "focus";
             _shot++;
-            if (extra >= 0) { _fog.Refresh(); _fog.Enabled = true; }
+            if (extra >= 0) { _fog.Refresh(); _fog.Enabled = extra < 2; }
             if (extra == 1) _selection.SelectInRect(new Rect(0, 0, Screen.width, Screen.height), false);
             var model = _rig.Model;
             model.X = model.TargetX = view.X;

@@ -14,7 +14,7 @@ namespace Hussars.Game.Rendering
     public static class MapLandscape
     {
         private const int ChunkSize = 32;
-        private const int TextureSize = 256; // source DDS mip 2; one array format for all tile materials
+        private const int TextureSize = 512; // source DDS mip 1; one array format for all tile materials
 
         public static GameObject Build(MapTerrain map, GameInstall install)
         {
@@ -74,7 +74,7 @@ namespace Hussars.Game.Rendering
                 var firstMip = 0;
                 for (var size = dds.Width; size > TextureSize; size >>= 1) firstMip++;
                 if (dds.Width >> firstMip != TextureSize || firstMip + array.mipmapCount > dds.MipCount)
-                    throw new InvalidDataException($"Terrain texture {Path.GetFileName(path)} lacks 256px mip chain");
+                    throw new InvalidDataException($"Terrain texture {Path.GetFileName(path)} lacks 512px mip chain");
                 for (var mip = 0; mip < array.mipmapCount; mip++)
                 {
                     var sourceMip = firstMip + mip;

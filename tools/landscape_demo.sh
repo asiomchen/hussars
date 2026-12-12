@@ -1,6 +1,8 @@
 #!/bin/bash
 # Builds and runs a visual check with bonmis1.map terrain, armies, scenery and buildings.
 # The map and textures are read from the user's game install at runtime; none are copied into the repo.
+# Debug: HUSSARS_LANDSCAPE_FOCUS=<object type, e.g. polcen> adds a close-up shot named focus.png;
+#        HUSSARS_LANDSCAPE_DEBUG=1 logs texture and mesh details of buildings and dense scenery types.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

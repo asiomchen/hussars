@@ -123,8 +123,11 @@ Shader "Hussars/Actor"
             {
                 half4 tex = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv);
             #ifdef _ALPHATEST_ON
-                clip(tex.a - _Cutoff);
-                half3 albedo = tex.rgb;
+                // Cut-out textures have black RGB under their transparent texels, so mip levels darken (the crops went black at
+                // distance) and lose coverage (sprites thin out). Undo the darkening and boost alpha as the mip level rises.
+                half lod = max(0, CALCULATE_TEXTURE2D_LOD(_BaseMap, sampler_BaseMap, i.uv));
+                clip(saturate(tex.a * (1 + 0.3h * lod)) - _Cutoff);
+                half3 albedo = lerp(tex.rgb, saturate(tex.rgb / max(tex.a, 0.1h)), saturate(lod));
             #else
                 half3 albedo = lerp(tex.rgb, tex.rgb * i.playerColor.rgb, tex.a * i.playerColor.a);
             #endif

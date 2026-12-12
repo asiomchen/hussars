@@ -1,6 +1,10 @@
 Shader "Hussars/TerrainBlend"
 {
-    Properties { _TileTex("Game terrain tiles", 2DArray) = "" {} }
+    Properties
+    {
+        _TileTex("Game terrain tiles", 2DArray) = "" {}
+        _TileSpan("Map tiles per texture repeat", Float) = 8
+    }
     SubShader
     {
         Tags { "RenderType" = "Opaque" "RenderPipeline" = "UniversalPipeline" "Queue" = "Geometry" }
@@ -19,6 +23,9 @@ Shader "Hussars/TerrainBlend"
             #include "HussarsFog.hlsl"
 
             TEXTURE2D_ARRAY(_TileTex); SAMPLER(sampler_TileTex);
+            CBUFFER_START(UnityPerMaterial)
+                float _TileSpan;
+            CBUFFER_END
 
             struct Attributes
             {
@@ -49,12 +56,14 @@ Shader "Hussars/TerrainBlend"
 
             half4 frag(Varyings i) : SV_Target
             {
-                float2 uv = i.uv;
+                // The texture is sampled in world space, many tiles per repeat: mapping the whole texture onto every tile made its
+                // blotches repeat at tile spacing, a visible lattice. i.uv (0..1 inside the tile) only weighs the four corner textures.
+                float2 uv = i.positionWS.xz / _TileSpan;
                 half3 a = SAMPLE_TEXTURE2D_ARRAY(_TileTex, sampler_TileTex, uv, i.layers.x).rgb;
                 half3 b = SAMPLE_TEXTURE2D_ARRAY(_TileTex, sampler_TileTex, uv, i.layers.y).rgb;
                 half3 c = SAMPLE_TEXTURE2D_ARRAY(_TileTex, sampler_TileTex, uv, i.layers.z).rgb;
                 half3 d = SAMPLE_TEXTURE2D_ARRAY(_TileTex, sampler_TileTex, uv, i.layers.w).rgb;
-                half3 albedo = lerp(lerp(a, c, uv.x), lerp(b, d, uv.x), uv.y);
+                half3 albedo = lerp(lerp(a, c, i.uv.x), lerp(b, d, i.uv.x), i.uv.y);
                 Light light = GetMainLight(TransformWorldToShadowCoord(i.positionWS));
                 half diffuse = saturate(dot(normalize(i.normalWS), light.direction)) * light.shadowAttenuation;
                 return half4(albedo * (unity_AmbientSky.rgb + light.color * diffuse) * HussarsFog(i.positionWS), 1);
