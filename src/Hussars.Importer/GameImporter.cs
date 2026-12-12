@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
@@ -107,9 +108,74 @@ namespace Hussars.Importer
                 }
             }
 
+            // 5. animation cycles and unit speed
+            ImportMotion(install, data);
+
             data.Fingerprint = Fingerprint(install);
             return data;
         }
+
+        /// <summary>
+        /// objects.lib -> .objects -> .prop (frameanimationproperty.FrameAnimationCyclesLibName) -> acl*.lib -> .acl,
+        /// and the walk loop's move step per unit object (docs/formats/acl.md).
+        /// </summary>
+        private static void ImportMotion(GameInstall install, GameData data)
+        {
+            var st = new StructText(install.Root); // dangling refs in shipped props are known; not import problems
+            if (st.MapPath(ObjectsLib) == null) return;
+
+            var propOf = new Dictionary<string, string>(); // sid -> prop game path
+            foreach (var coll in st.Sections(ObjectsLib))
+            {
+                var list = coll.Get("ObjectCollection.LoadFromFile");
+                if (string.IsNullOrEmpty(list) || st.MapPath(list!) == null) continue;
+                foreach (var objects in st.Sections(list!))
+                    foreach (var key in objects.Keys)
+                        if (key.EndsWith(".PropertiesFileName", StringComparison.Ordinal) && !string.IsNullOrEmpty(objects.Get(key)))
+                            propOf.TryAdd(Path.GetFileNameWithoutExtension(objects.Get(key)!.Replace('\\', '/')), objects.Get(key)!);
+            }
+
+            var aclDir = Path.Combine(install.DataDir, "animations", "acl");
+            var libFiles = new Dictionary<string, string>(); // lib name -> .acl game path; acl.lib first, DLC libs re-list the same names
+            if (Directory.Exists(aclDir))
+                foreach (var lib in Directory.GetFiles(aclDir, "*.lib").OrderBy(f => f, StringComparer.Ordinal))
+                    foreach (var s in st.Sections(@".\data\animations\acl\" + Path.GetFileName(lib)))
+                        if (s.Get("Name") is string n && s.Get("FileName") is string f) libFiles.TryAdd(n, f);
+
+            foreach (var obj in data.Nations.SelectMany(n => n.Objects).Where(o => !o.IsBuilding))
+            {
+                if (!propOf.TryGetValue(obj.Sid, out var propGame)) continue;
+                StructSection? anim = null, move = null;
+                foreach (var s in st.Sections(propGame))
+                {
+                    if (s.Name == "frameanimationproperty") anim = s;
+                    else if (s.Name == "moveproperty") move = s;
+                }
+                var lib = anim?.Get("FrameAnimationCyclesLibName");
+                if (string.IsNullOrEmpty(lib) || !libFiles.TryGetValue(lib!, out var aclGame)) continue;
+                var file = Path.GetFileNameWithoutExtension(aclGame.Replace('\\', '/'));
+                if (!data.Cycles.TryGetValue(file, out var cycles))
+                {
+                    if (st.MapPath(aclGame) == null) { data.Problems.Add($"acl: {obj.Sid}: file not found: {aclGame}"); continue; }
+                    data.Cycles[file] = cycles = AclReader.Read(st, aclGame);
+                }
+                var walk = AclReader.WalkLoop(cycles);
+                var interval = double.TryParse(move?.Get("MoveStepInterval"), NumberStyles.Float, CultureInfo.InvariantCulture, out var iv) && iv > 0 ? iv : DefaultMoveStepIntervalMs;
+                var step = walk?.MoveStep ?? 0;
+                obj.Motion = new MotionData
+                {
+                    AclLib = lib!,
+                    AclFile = file,
+                    WalkClip = walk?.Items.FirstOrDefault(i => i.Action == "actAnimation")?.AnimationName,
+                    WalkMoveStep = step,
+                    MoveStepIntervalMs = interval,
+                    WalkUnitsPerSecond = step * 1000 / interval,
+                };
+            }
+        }
+
+        private const string ObjectsLib = @".\data\objects\objects.lib";
+        private const double DefaultMoveStepIntervalMs = 25; // refunit.prop
 
         /// <summary>
         /// Hash of every file the importer reads, without running anything: a cheap check for
@@ -133,6 +199,14 @@ namespace Hussars.Importer
                     }
             var aafDir = Path.Combine(install.DataDir, "animations", "aaf");
             if (Directory.Exists(aafDir)) files.AddRange(Directory.GetFiles(aafDir, "*.aaf"));
+            var aclDir = Path.Combine(install.DataDir, "animations", "acl");
+            if (Directory.Exists(aclDir)) files.AddRange(Directory.GetFiles(aclDir).Where(f => f.EndsWith(".acl") || f.EndsWith(".lib")));
+            var refDir = Path.Combine(install.DataDir, "animations", "ref");
+            if (Directory.Exists(refDir)) files.AddRange(Directory.GetFiles(refDir, "*.acl"));
+            var objectsDir = Path.Combine(install.DataDir, "objects");
+            if (Directory.Exists(objectsDir))
+                files.AddRange(Directory.GetFiles(objectsDir, "*.*", SearchOption.AllDirectories)
+                    .Where(f => f.EndsWith(".lib") || f.EndsWith(".objects") || f.EndsWith(".prop")));
             return Fingerprint(install, files);
         }
 

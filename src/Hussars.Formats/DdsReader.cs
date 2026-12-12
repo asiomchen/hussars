@@ -82,5 +82,57 @@ namespace Hussars.Formats
             if (DdsTexture.MipChainSize(width, height, mips, format) > available) throw r.Error("truncated pixel data");
             return new DdsTexture(width, height, mips, format, data, HeaderSize);
         }
+
+        /// <summary>
+        /// Decodes a DXT3 texture, all mips, to RGBA32 (4 bytes per pixel, mips back to back). Rows keep the file's
+        /// order (file row 0 first), exactly like the raw block data, so both upload paths land the same way in Unity.
+        /// For GPUs with no DXT3 format (Unity has none).
+        /// </summary>
+        public static byte[] DecodeDxt3(DdsTexture t)
+        {
+            if (t.Format != DdsFormat.Dxt3) throw new ArgumentException("not a DXT3 texture", nameof(t));
+            long total = 0;
+            for (int i = 0, w = t.Width, h = t.Height; i < t.MipCount; i++, w = Math.Max(1, w / 2), h = Math.Max(1, h / 2)) total += 4L * w * h;
+            var rgba = new byte[total];
+            var d = t.Data;
+            var src = t.DataOffset;
+            var dst = 0;
+            var c = new byte[16]; // the block's four colours, RGBA
+            for (int mip = 0, w = t.Width, h = t.Height; mip < t.MipCount; mip++, w = Math.Max(1, w / 2), h = Math.Max(1, h / 2))
+            {
+                for (var by = 0; by < (h + 3) / 4; by++)
+                    for (var bx = 0; bx < (w + 3) / 4; bx++, src += 16)
+                    {
+                        Rgb565(d[src + 8] | d[src + 9] << 8, c, 0);
+                        Rgb565(d[src + 10] | d[src + 11] << 8, c, 4);
+                        for (var k = 0; k < 3; k++) // DXT3 colour is always the four-colour mode, whatever c0 and c1 compare as
+                        {
+                            c[8 + k] = (byte)((2 * c[k] + c[4 + k]) / 3);
+                            c[12 + k] = (byte)((c[k] + 2 * c[4 + k]) / 3);
+                        }
+                        c[11] = c[15] = 255;
+                        var bits = (uint)(d[src + 12] | d[src + 13] << 8 | d[src + 14] << 16 | d[src + 15] << 24);
+                        for (var py = 0; py < 4 && by * 4 + py < h; py++)
+                            for (var px = 0; px < 4 && bx * 4 + px < w; px++)
+                            {
+                                var sel = (int)(bits >> (2 * (py * 4 + px))) & 3;
+                                var o = dst + 4 * ((by * 4 + py) * w + bx * 4 + px);
+                                Buffer.BlockCopy(c, sel * 4, rgba, o, 3);
+                                rgba[o + 3] = (byte)((d[src + py * 2 + px / 2] >> (px % 2 * 4) & 0xF) * 17);
+                            }
+                    }
+                dst += 4 * w * h;
+            }
+            return rgba;
+        }
+
+        private static void Rgb565(int v, byte[] to, int at)
+        {
+            int r = v >> 11 & 31, g = v >> 5 & 63, b = v & 31;
+            to[at] = (byte)(r << 3 | r >> 2);
+            to[at + 1] = (byte)(g << 2 | g >> 4);
+            to[at + 2] = (byte)(b << 3 | b >> 2);
+            to[at + 3] = 255;
+        }
     }
 }

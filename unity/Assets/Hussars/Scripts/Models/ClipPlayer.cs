@@ -60,25 +60,27 @@ namespace Hussars.Game.Models
             Pose();
         }
 
+        /// <summary>
+        /// The two frames to blend and the blend weight at <paramref name="time"/> seconds into the clip, looping
+        /// (the last frame blends back into the first). A null clip is frame 0. Shared with <see cref="MorphPlayer"/>.
+        /// </summary>
+        public static (int f0, int f1, float k) Sample(AafClip? clip, int frameCount, float time)
+        {
+            if (clip == null || frameCount <= 0) return (0, 0, 0);
+            // Clip ranges are inclusive and may run past the file's frame count; clamp to what exists.
+            var start = Mathf.Clamp(clip.Start, 0, frameCount - 1);
+            var end = Mathf.Clamp(clip.End, start, frameCount - 1);
+            var frame = start + Mathf.Repeat(time * FramesPerSecond, end - start + 1); // shortcut: 32 fps; units scale it by walkintervalfactor in-game
+            if (frame > end) frame = end;
+            var f0 = (int)frame;
+            return (f0, f0 >= end ? start : f0 + 1, frame - f0);
+        }
+
         /// <summary>Applies the pose for <see cref="Time"/> (looping the clip).</summary>
         public void Pose()
         {
             if (_bones.Length == 0) return;
-            float frame = 0;
-            int loopStart = 0, loopEnd = 0;
-            if (_clip != null)
-            {
-                // Clip ranges are inclusive and may run past the file's frame count; clamp to what exists.
-                var start = Mathf.Clamp(_clip.Start, 0, _frameCount - 1);
-                var end = Mathf.Clamp(_clip.End, start, _frameCount - 1);
-                var length = end - start + 1;
-                (loopStart, loopEnd) = (start, end);
-                frame = start + Mathf.Repeat(Time * FramesPerSecond, length); // shortcut: 32 fps; units scale it by walkintervalfactor in-game
-                if (frame > end) frame = end;
-            }
-            var f0 = (int)frame;
-            var f1 = f0 >= loopEnd ? loopStart : f0 + 1; // the last frame blends back into the first
-            var k = frame - f0;
+            var (f0, f1, k) = Sample(_clip, _frameCount, Time);
             for (var b = 0; b < _bones.Length; b++)
             {
                 _bones[b].localPosition = Vector3.Lerp(_positions[b, f0], _positions[b, f1], k);

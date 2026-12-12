@@ -1,6 +1,6 @@
 # Animation cycles (`data/animations/acl/*.acl`) and unit speed
 
-**Status:** reverse-engineered (P2). Tool: `tools/research/acl.py` (`--scan`, `--unit <sid>`, `--unit <sid> --foot`). Syntax: `structtext.md`; clip tables: `aaf.md`; skinned meshes: `oss.md`. All 28 `.acl` files (738 cycle entries) and the 5 libs parse. Not imported into the engine yet.
+**Status:** reverse-engineered (P2). Tool: `tools/research/acl.py` (`--scan`, `--unit <sid>`, `--unit <sid> --foot`). Syntax: `structtext.md`; clip tables: `aaf.md`; skinned meshes: `oss.md`. All 28 `.acl` files (738 cycle entries) and the 5 libs parse. **Imported** (P2): `AclReader` (`src/Hussars.Formats/AclReader.cs`) reads the cycles; `GameImporter` resolves each unit's `.acl` and stores `GameData.Cycles` (every `.acl` a unit uses) and `ObjectData.Motion` (see "Import" below).
 
 An `.aaf` clip is a frame range of a mesh. An `.acl` file is the layer above it: **named cycles** that chain clips, and for walking cycles say how far the unit moves per tick. The unit's state machine (scripts) asks for a cycle by name and the engine plays it.
 
@@ -69,6 +69,24 @@ Struct-text (`structtext.md`): a file is one anonymous section holding an array 
 | `items[n].TrackPointMoveStep/TurnStep/Mode/IdleName` | an `actTrackPoint` item changes the movement mid-cycle | confirmed |
 
 How items compose: `walk` from `idle` is "play `prepare0`, then start moving with the walk step" (one `actTrackPoint` item with step 0 and mode none before the clip, the moving item after it). The unit does not move during the prepare/unprepare clips; the loop entry `walk` from `walk` has the step in `global` and just plays `walk`. For archers an attack is split into `attack0before`, an `OnAclAnimationReachedAttack` item (the release point), `attack0after`, then `OnAclAnimationReachedAttackEnd`; other infantry have the two exec items around one clip. Timing of the exec items relative to the clip frames is not verified.
+
+## Import
+
+`GameImporter` follows the chain above for every non-building nation object: objects.lib -> `.objects` -> the unit's `.prop` -> `frameanimationproperty.FrameAnimationCyclesLibName` -> `acl*.lib` (all libs in the folder, `acl.lib` first, first entry for a name wins) -> `.acl`. `ObjectData.Motion` (`MotionData`) holds:
+
+| Field | Meaning | Confidence |
+|---|---|---|
+| `AclLib`, `AclFile` | lib name and the `.acl` it resolves to (no extension) | confirmed |
+| `WalkClip` | `AnimationName` of the first clip item of the `walk` from `walk` loop | confirmed |
+| `WalkMoveStep` | that loop's `global.TrackPointMoveStep` (world units per move interval) | confirmed (it is the file's number); that it is the speed: likely |
+| `MoveStepIntervalMs` | `moveproperty.MoveStepInterval` of the prop (25 everywhere; default 25) | value confirmed, unit ms likely |
+| `WalkUnitsPerSecond` | `WalkMoveStep * 1000 / MoveStepIntervalMs` (infantry 1.2) | **likely** |
+
+`GameData.Cycles` maps the `.acl` file name to its cycle list (`AclCycle`: Name, From, Options, global move/turn step, mode, idle name, and `AclItem`s with Action, AnimationName, NumberCycle, ExecuteStateName and the track-point values). `GameData.CurrentFormatVersion` is 2.
+
+Coverage on the shipped game (Steam build 3154226): of 798 unit objects (24 nations), **752 have a walk step** and 46 have none: `unitbox` (23, static; the prop keeps the default lib name `unit`, which has no `acl*.lib` entry) and `field` (23, its prop has no cycles lib name). Every walk loop found names the clip `walk`. No import problems.
+
+Almanac check: the almanac's `speed` is the old `gc_obj_speed_*` constant, our value is `WalkMoveStep / 0.0009375`. They agree for every unit except 105 values (83 retuned, 21 `unitbox`, 1 `tatar`): `cannon`, `framegun`, `howitzer`, `multicannon`, `ferry`, `chaika` and `swordsmansco` (retuned in the `.acl`, see above), `tatar` (the script block sets no speed, the `.acl` is the hard-horse step) and `unitbox` (static). These are listed in `Parity.cs` as known almanac errors.
 
 ## Cycle names and unit states
 

@@ -18,6 +18,7 @@ namespace Hussars.EditorTools
     {
         private static readonly string[] Units = { "peaaus", "musketeeraus", "hussar" };
         private const string Building = "auscen";
+        private const string Banner = "ausbla"; // the blacksmith, with a script-attached ausblaanim morph (the town centre has none)
         private static readonly int[] Frames = { 0, 6, 12, 18 }; // clip frames into "walk"
 
         [MenuItem("Hussars/Preview models (P2)")]
@@ -51,6 +52,7 @@ namespace Hussars.EditorTools
             var install = InstallLocator.Find() ?? throw new InvalidOperationException("Cossacks 3 install not found (set COSSACKS3_PATH)");
             var catalogProblems = new List<string>();
             var builder = new ModelBuilder(ActorCatalog.Load(install, catalogProblems));
+            builder.PlayerColor = new Color(0.15f, 0.35f, 0.95f); // blue, to make player-colour areas obvious
 
             EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single);
             var camera = Camera.main!;
@@ -87,9 +89,37 @@ namespace Hussars.EditorTools
                 Shoot(camera, new Vector3(40 - 28, 18, -38), new Vector3(40, 8, 0), Path.Combine(dir, "auscen.png"));
             }
 
+            // Morph animation (ship sail, blacksmith) at two times, and a pine with a DXT3 texture.
+            var extras = true;
+            extras &= ShootMorph(builder, camera, "battleship", new Vector3(80, 0, 0), new Vector3(-20, 14, -26), new Vector3(0, 5, 0), dir, 0.9f);
+            extras &= ShootMorph(builder, camera, Banner, new Vector3(120, 0, 0), new Vector3(-9, 7, -13), new Vector3(1, 2.5f, 0), dir, 1.2f);
+            extras &= ShootMorph(builder, camera, "pine1", new Vector3(160, 0, 0), new Vector3(-10, 6, -16), new Vector3(0, 4, 0), dir, 0);
+            if (!extras) Debug.LogWarning("[Hussars] a morph or pine preview object was not built");
+
             foreach (var p in builder.Problems) Debug.LogWarning("[Hussars] " + p);
             Debug.Log($"[Hussars] Preview written to {dir} ({builder.Problems.Count} problems)");
-            return building != null && players.Count >= 4; // peasant, musketeer, hussar, horse
+            return building != null && players.Count >= 4 && extras; // peasant, musketeer, hussar, horse
+        }
+
+        /// <summary>
+        /// Builds <paramref name="sid"/> at <paramref name="at"/> and shoots it to {sid}_t0.png; if it has morph players
+        /// (and <paramref name="later"/> > 0), also at that many seconds into the clip, to {sid}_t1.png.
+        /// </summary>
+        private static bool ShootMorph(ModelBuilder builder, Camera camera, string sid, Vector3 at, Vector3 eye, Vector3 look, string dir, float later)
+        {
+            var go = builder.Build(sid);
+            if (go == null) return false;
+            go.transform.position = at;
+            var morphs = go.GetComponentsInChildren<MorphPlayer>();
+            foreach (var m in morphs) Debug.Log($"[Hussars] {m.gameObject.name}: morph clip {m.ClipName ?? "(none)"} of [{string.Join(", ", System.Linq.Enumerable.Select(m.Clips, c => c.Name))}]");
+            foreach (var t in new[] { 0f, later })
+            {
+                if (t > 0 && morphs.Length == 0) break;
+                foreach (var m in morphs) { m.Time = t; m.Pose(); }
+                if (morphs.Length > 0) Debug.Log($"[Hussars] {sid} t={t}: {morphs[0].gameObject.name} bounds {morphs[0].GetComponent<MeshFilter>().sharedMesh.bounds.size.ToString("F3")}");
+                Shoot(camera, at + eye, at + look, Path.Combine(dir, $"{sid}_t{(t > 0 ? 1 : 0)}.png"));
+            }
+            return true;
         }
 
         private static void Shoot(Camera camera, Vector3 from, Vector3 at, string path)

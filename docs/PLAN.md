@@ -169,7 +169,7 @@ One person, part-time, with AI coding help. Each phase has an exit check.
 - [ ] Placeholders if stuck, so other phases continue.
 
 **Exit:** a peasant, a musketeer, a horse and a town centre animate correctly in Unity.
-**Status:** `tools/preview_models.sh` renders all four from the user's install, with textures and the walk cycle (rider and horse in sync). Not done yet: morph-animated `.osm` (sails, banners), build/damage mesh variants, DXT3 textures (6 pines), nation colour. Formats: [formats/](formats/).
+**Status:** `tools/preview_models.sh` renders all four from the user's install, with textures and the walk cycle (rider and horse in sync). Since then: morph-animated `.osm` play, building construction/death stages are classified (`docs/formats/buildings.md`), DXT3 decodes, player colour and alpha cutout render via `Hussars/Actor`, and the real unit speed is imported from the `.acl`. Open: the sail texture, using stages in a game view, and the render pipeline choice (P3). Formats: [formats/](formats/).
 
 ### P3 — Rendering (6–8 weeks)
 - [ ] Terrain and seasons, DDS textures (confirm BCn on Apple silicon; transcode if not), instanced skinned units, RTS camera with **trackpad gestures**, selection, fog, minimap, water.

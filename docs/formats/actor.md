@@ -52,10 +52,10 @@ Inherits `ref/ref<kind>.actor` (unit, building, buildingattach, buildingattachsh
 | `TransformationFrameList.LoadFromFile` | `.tlf` (19 actors, see below) | confirmed |
 | `Reference` | animation kind: `aarNone` (647), `aarMorph` (298, vertex animation `.osm`), `aarTransform` (19, `.tlf`) | likely |
 | `AnimationMode` | `aamNone` (674) or `aamLoop` (290) | likely |
-| `ShaderLODList.List[0].ShaderID` / `ShaderIDNoBones` / `ShaderIDIM` | engine shader selector (e.g. 19, 8, 12 for archers); mapping to `data/shaders` unknown | unknown |
+| `ShaderLODList.List[0].ShaderID` / `ShaderIDNoBones` / `ShaderIDIM` | engine shader selector (e.g. 19, 8, 12 for archers): the number in the `data/shaders/obj` program file names; see `materials.md` (7 = buildings, 8 and 16 to 28 = units, 6 = foliage) | likely |
 | `Direction`, `Up`, `Position`, `Scale` | default transform (base has direction (0,1,0), up (1,0,0)); axis convention not confirmed | unknown |
 
-Mesh variants per actor: buildings typically have 7 (`name`, `name1..4`, `name_death1`, `name_death2`; 371 of the building actors); these are most likely construction stages and destruction states. Ships have the same 7. Units have one `.oss`.
+Mesh variants per actor: buildings typically have 7 (`name`, `name1..4`, `name_death1`, `name_death2`; 371 of the building actors); these are construction stages (1..4) and destruction states (see `buildings.md` for the confirmed rule). Ships have the same 7. Units have one `.oss`.
 
 ## Traced examples
 
@@ -106,7 +106,5 @@ qx qy qz qw          # unit quaternion (norm 1.0000 in every row)
 
 ## Open questions
 
-- What `ShaderID` values select (needs `data/shaders`).
-- How the game picks among the mesh variants (construction progress vs. damage).
 - How `.oss` materials and sub-meshes map onto `Mesh[i]` (units have a single `Mesh[0]`).
 - The 23 unresolved material names and 7 props without an actor.

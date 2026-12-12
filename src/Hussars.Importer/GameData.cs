@@ -14,7 +14,7 @@ namespace Hussars.Importer
     public sealed class GameData
     {
         /// <summary>Bump when the shape of this data changes, so old caches are rebuilt.</summary>
-        public const int CurrentFormatVersion = 1;
+        public const int CurrentFormatVersion = 2;
 
         public int FormatVersion { get; set; } = CurrentFormatVersion;
         public GameFingerprint Fingerprint { get; set; } = new GameFingerprint();
@@ -28,6 +28,8 @@ namespace Hussars.Importer
             new SortedDictionary<string, Dictionary<string, Dictionary<string, string>>>();
         /// <summary>.aaf file name without extension -> clips.</summary>
         public SortedDictionary<string, List<AnimationClip>> Animations { get; set; } = new SortedDictionary<string, List<AnimationClip>>();
+        /// <summary>.acl file name without extension -> animation cycles (docs/formats/acl.md).</summary>
+        public SortedDictionary<string, List<AclCycle>> Cycles { get; set; } = new SortedDictionary<string, List<AclCycle>>();
         /// <summary>Anything the importer could not read. Empty for the game version this was built against.</summary>
         public List<string> Problems { get; set; } = new List<string>();
     }
@@ -64,5 +66,27 @@ namespace Hussars.Importer
         public bool IsBuilding { get; set; }
         public Dictionary<string, object?> Base { get; set; } = new Dictionary<string, object?>();
         public Dictionary<string, object?> Prop { get; set; } = new Dictionary<string, object?>();
+        /// <summary>Walk speed from the unit's animation cycles; null for buildings and units whose .prop has no resolvable cycles library.</summary>
+        public MotionData? Motion { get; set; }
+    }
+
+    /// <summary>
+    /// A unit's movement as the .acl holds it: the walk loop's <c>TrackPointMoveStep</c> (docs/formats/acl.md).
+    /// Confirmed: the step and which cycle it comes from. Likely: that a step happens every <see cref="MoveStepIntervalMs"/> ms.
+    /// </summary>
+    public sealed class MotionData
+    {
+        /// <summary><c>FrameAnimationCyclesLibName</c> of the prop.</summary>
+        public string AclLib { get; set; } = "";
+        /// <summary>The .acl file name without extension the lib name resolves to.</summary>
+        public string AclFile { get; set; } = "";
+        /// <summary>Clip played by the walk loop (key of the unit's .aaf), or null if the file has no walk loop.</summary>
+        public string? WalkClip { get; set; }
+        /// <summary>World units moved per move interval by the walk loop (0: no walk loop or it does not move).</summary>
+        public double WalkMoveStep { get; set; }
+        /// <summary><c>moveproperty.MoveStepInterval</c> of the prop (refunit.prop: 25). Unit unstated; milliseconds is the best fit (likely).</summary>
+        public double MoveStepIntervalMs { get; set; }
+        /// <summary>LIKELY: world units per second = <see cref="WalkMoveStep"/> * 1000 / <see cref="MoveStepIntervalMs"/> (infantry 1.2).</summary>
+        public double WalkUnitsPerSecond { get; set; }
     }
 }

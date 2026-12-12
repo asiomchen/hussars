@@ -27,10 +27,17 @@ namespace Hussars.Game.Models
 
         public List<string> Problems { get; } = new List<string>();
 
+        /// <summary>
+        /// Colour for player-colour masked materials built from now on.
+        /// shortcut: one colour per builder; per-object colours (a MaterialPropertyBlock) come with the game view.
+        /// </summary>
+        public Color PlayerColor { get; set; } = Color.white;
+
         public ModelBuilder(IReadOnlyDictionary<string, ObjectVisual> catalog)
         {
             _catalog = catalog;
-            _shader = Shader.Find(GraphicsSettings.currentRenderPipeline != null ? "Universal Render Pipeline/Lit" : "Standard");
+            _shader = Shader.Find("Hussars/Actor")
+                ?? Shader.Find(GraphicsSettings.currentRenderPipeline != null ? "Universal Render Pipeline/Lit" : "Standard");
         }
 
         public static Vector3 ToUnity(System.Numerics.Vector3 v) => new Vector3(v.X, v.Z, v.Y);
@@ -48,8 +55,8 @@ namespace Hussars.Game.Models
                 Problems.Add($"{sid}: no actor or mesh in the catalog");
                 return null;
             }
-            // shortcut: only mesh 0 (the finished object) at LOD 0; build stages, death meshes and LODs come with the game view.
-            var mesh = visual.Meshes[0];
+            // shortcut: the finished mesh at LOD 0; construction/death stages (MeshRole) and LODs come with the game view.
+            var mesh = visual.Meshes.FirstOrDefault(m => m.Role == MeshRole.Finished) ?? visual.Meshes[0];
             var file = mesh.Lods.FirstOrDefault()?.File;
             if (file == null || !File.Exists(file))
             {
@@ -60,23 +67,30 @@ namespace Hussars.Game.Models
             var go = new GameObject(sid);
             var material = MaterialFor(materialOverride ?? mesh.Material);
             if (file.EndsWith(".oss", StringComparison.OrdinalIgnoreCase)) BuildSkinned(go, OssReader.Read(file), material, visual);
-            else BuildStatic(go, OsmReader.Read(file), material);
+            else BuildStatic(go, OsmReader.Read(file), material, visual);
 
-            foreach (var child in visual.Children.Where(c => c.ParentMesh == 0))
+            // Children from autochildrenproperty, plus the ones the game's scripts attach by name (building banners and
+            // ship sails; unit.script / building.inc). The scripts set no matrix for these: they sit at the parent's origin.
+            var attached = visual.Children.Where(c => c.ParentMesh == 0).Select(c => (c.Sid, c.Material)).ToList();
+            var actor = visual.ActorName ?? sid;
+            if (visual.Category == "buildings") attached.AddRange(new[] { actor + "anim", actor + "anim2" }.Where(_catalog.ContainsKey).Select(n => (n, (MaterialRef?)null)));
+            else if (visual.Category == "units" && _catalog.ContainsKey(actor + "_sail")) attached.Add((actor + "_sail", null));
+            foreach (var (childSid, childMaterial) in attached)
             {
-                var c = Build(child.Sid, child.Material);
+                var c = Build(childSid, childMaterial);
                 if (c != null) c.transform.SetParent(go.transform, worldPositionStays: false);
             }
             return go;
         }
 
-        private static void BuildStatic(GameObject go, OsmMesh osm, Material material)
+        private static void BuildStatic(GameObject go, OsmMesh osm, Material material, ObjectVisual visual)
         {
             var corners = MeshCorners.Build(osm.TrianglePositions, osm.TriangleUvs);
-            // shortcut: frame 0 only; the 29 morph-animated .osm (sails, banners) stay still for now.
             var mesh = NewMesh(go.name, corners, i => ToUnity(osm.Frames[0][corners.PositionOf[i]]), osm.Uvs, flipWinding: false);
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             go.AddComponent<MeshRenderer>().sharedMaterial = material;
+            // More than one frame: a vertex-morph mesh (sail, banner, balloon); the clips come from the object's .aaf.
+            if (osm.Frames.Length > 1) go.AddComponent<MorphPlayer>().Init(osm, corners, mesh, LoadClips(visual));
         }
 
         private static void BuildSkinned(GameObject go, OssMesh oss, Material material, ObjectVisual visual)
@@ -151,9 +165,18 @@ namespace Hussars.Game.Models
 
         private Material MaterialFor(MaterialRef? reference)
         {
-            var key = reference?.Texture ?? "";
+            var key = (reference?.Name ?? "") + "|" + (reference?.Texture ?? "") + "|" + PlayerColor;
             if (_materials.TryGetValue(key, out var cached)) return cached;
             var material = new Material(_shader) { name = reference?.Name ?? "untextured" };
+            if (material.HasProperty("_PlayerColor"))
+            {
+                // docs/formats/materials.md: alpha is a player-colour mask on tfRGBA opaque materials, opacity on bmAlphaTest50.
+                var c = PlayerColor;
+                material.SetColor("_PlayerColor", new Color(c.r, c.g, c.b, reference?.PlayerColorMask == true ? 1 : 0));
+                material.SetFloat("_AlphaTest", reference?.AlphaTest == true ? 1 : 0);
+                if (reference?.AlphaTest == true) material.EnableKeyword("_ALPHATEST_ON");
+                material.SetFloat("_Cull", reference?.DoubleSided == true ? (float)CullMode.Off : (float)CullMode.Back);
+            }
             var texture = reference?.Texture != null ? Texture(reference.Texture) : null;
             if (texture != null)
             {
@@ -172,22 +195,23 @@ namespace Hussars.Game.Models
             try
             {
                 var dds = DdsReader.Read(path);
-                TextureFormat? format = dds.Format switch
+                byte[] data;
+                TextureFormat format;
+                if (dds.Format == DdsFormat.Dxt3)
                 {
-                    DdsFormat.Dxt1 => TextureFormat.DXT1,
-                    DdsFormat.Dxt5 => TextureFormat.DXT5,
-                    _ => null, // shortcut: Unity has no DXT3 (6 pine textures); decode to RGBA32 when trees are drawn.
-                };
-                if (format == null) Problems.Add($"{Path.GetFileName(path)}: {dds.Format} not supported yet");
+                    // Unity has no DXT3 (6 pine textures): decode to RGBA32. Both paths keep the file's row order.
+                    data = DdsReader.DecodeDxt3(dds);
+                    format = TextureFormat.RGBA32;
+                }
                 else
                 {
-                    var size = (int)DdsTexture.MipChainSize(dds.Width, dds.Height, dds.MipCount, dds.Format);
-                    var data = new byte[size];
-                    Buffer.BlockCopy(dds.Data, dds.DataOffset, data, 0, size);
-                    texture = new Texture2D(dds.Width, dds.Height, format.Value, dds.MipCount, linear: false) { name = Path.GetFileName(path) };
-                    texture.LoadRawTextureData(data);
-                    texture.Apply(updateMipmaps: false, makeNoLongerReadable: true);
+                    format = dds.Format == DdsFormat.Dxt1 ? TextureFormat.DXT1 : TextureFormat.DXT5;
+                    data = new byte[(int)DdsTexture.MipChainSize(dds.Width, dds.Height, dds.MipCount, dds.Format)];
+                    Buffer.BlockCopy(dds.Data, dds.DataOffset, data, 0, data.Length);
                 }
+                texture = new Texture2D(dds.Width, dds.Height, format, dds.MipCount, linear: false) { name = Path.GetFileName(path) };
+                texture.LoadRawTextureData(data);
+                texture.Apply(updateMipmaps: false, makeNoLongerReadable: true);
             }
             catch (Exception e)
             {

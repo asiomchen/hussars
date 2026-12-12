@@ -126,6 +126,14 @@ section.end
             Write("data/locale/ru/table.lib", "id = units\nfilename = .\\data\\locale\\ru\\units.lng\n");
             Write("data/locale/ru/units.txt", "\t@pikeman\nПикинёр\n", CodePages1251());
             Write("data/animations/aaf/pikeman.aaf", "AAF\n2\n\"walk\",1,24,morph\n//\"old\",1,2,morph\n\"idle\",28,78,morph\n");
+            // unit -> prop -> acl.lib -> .acl walk step (pikeman); 'stat' has no cycles link
+            Write("data/objects/objects.lib", "section.begin\n   Name=units\n   ObjectCollection.LoadFromFile=.\\data\\objects\\units\\units.objects\nsection.end\n");
+            Write("data/objects/units/units.objects", "section.begin\n   ObjectItems[*].PropertiesFileName=.\\data\\objects\\units\\pikeman.prop\n   ObjectItems[*].PropertiesFileName=.\\data\\objects\\units\\pikemanbbb.prop\nsection.end\n");
+            Write("data/objects/units/pikeman.prop", "frameanimationproperty : section.begin\n   FrameAnimationCyclesLibName = pikeman\nsection.end\nmoveproperty : section.begin\n   MoveStepInterval = 20\nsection.end\n");
+            Write("data/objects/units/pikemanbbb.prop", "frameanimationproperty : section.begin\n   FrameAnimationCyclesLibName = \nsection.end\n");
+            Write("data/animations/acl/acl.lib", "section.begin\n   Name = pikeman\n   FileName = .\\data\\animations\\acl\\infantry.acl\nsection.end\n");
+            Write("data/animations/acl/infantry.acl", AclReaderTests.Acl);
+            Write("data/animations/ref/speed.acl", AclReaderTests.Speed);
             return new GameInstall(_root, InstallSource.Manual);
         }
 
@@ -178,6 +186,15 @@ section.end
             Assert.Equal("Пикинёр", data.Locale["ru"]["units"]["pikeman"]); // Windows-1251 decoded
             Assert.Equal(new[] { "walk", "idle" }, data.Animations["pikeman"].Select(c => c.Name));
             Assert.Equal("SHOT", data.Weapons.Single()["sid"]);
+
+            var motion = pikeman.Motion!;
+            Assert.Equal(("pikeman", "infantry", "walkclip"), (motion.AclLib, motion.AclFile, motion.WalkClip));
+            Assert.Equal(0.03, motion.WalkMoveStep);
+            Assert.Equal(20, motion.MoveStepIntervalMs);
+            Assert.Equal(1.5, motion.WalkUnitsPerSecond, 9);
+            Assert.Equal(new[] { "walk", "idle" }, data.Cycles["infantry"].Select(c => c.Name));
+            Assert.Null(aaa.Objects[1].Motion);                // building
+            Assert.Null(bbb.Motion);                           // prop with an empty cycles lib name
             Assert.Equal(64, data.Fingerprint.Sha256.Length);
         }
 

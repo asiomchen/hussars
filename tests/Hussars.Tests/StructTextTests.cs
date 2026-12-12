@@ -175,6 +175,25 @@ section.end
             Assert.Null(st.MapPath(@".\data\sub\nope.dds"));
         }
 
+        [Theory]
+        [InlineData("buildings", "auscen", "auscen.mesh", MeshRole.Finished, 0)]
+        [InlineData("buildings", "auscen", "AUSCEN3.mesh", MeshRole.Construction, 3)]
+        [InlineData("buildings", "auscen", "auscen_death2.mesh", MeshRole.Death, 2)]
+        [InlineData("buildings", "auscen", "auscen5.mesh", MeshRole.Other, 0)]
+        [InlineData("buildings", "auscen", "auscen_death3.mesh", MeshRole.Other, 0)]
+        [InlineData("units", "battleship", "battleship_death1.mesh", MeshRole.Death, 1)]
+        [InlineData("buildings", "auscena", "auscena.mesh", MeshRole.Finished, 0)]    // scaffold child
+        [InlineData("buildings", "auscena", "auscen4a.mesh", MeshRole.Construction, 4)]
+        [InlineData("buildings", "auscena", "auscen_death1a.mesh", MeshRole.Death, 1)]
+        [InlineData("buildings", "eurcoa", "eurcoa2.mesh", MeshRole.Construction, 2)]   // actor itself ends in 'a'
+        [InlineData("env", "burchstump", "burchstump1.mesh", MeshRole.Other, 0)]       // random variant, not a stage
+        [InlineData("env", "bags1", "bags1.mesh", MeshRole.Finished, 0)]
+        public void ClassifyMeshFollowsTheScriptNamingRule(string category, string actor, string mesh, MeshRole role, int stage)
+        {
+            Assert.Equal(role, ActorCatalog.ClassifyMesh(category, actor, mesh, out var s));
+            Assert.Equal(stage, s);
+        }
+
         [Fact]
         public void CatalogResolvesObjectToMeshesMaterialsAndTextures()
         {
@@ -257,7 +276,7 @@ section.begin
    MaterialLibraryInterfaceFileName= .\data\materials\units\units.mat
 section.end
 ");
-            Write("data/materials/ref/refunit.mat", "section.begin\n Material.BlendingMode = bmOpaque\nsection.end\n");
+            Write("data/materials/ref/refunit.mat", "section.begin\n Material.BlendingMode = bmOpaque\n Material.Texture.textureformat = tfRGBA\nsection.end\n");
             Write("data/materials/units/units.mat", @"
 section.begin {refurl=.\data\materials\ref\refunit.mat}
    Material.Name = tex
@@ -266,6 +285,8 @@ section.end
 section.begin {refurl=.\data\materials\ref\refunit.mat}
    Material.Name = texw
    Material.Texture.image = .\data\materials\units\texw.dds
+   Material.BlendingMode = w bmAlphaTest50
+   Material.FaceCulling = fcNoCull
 section.end
 ");
             foreach (var f in new[] { "animations/aaf/archer.aaf", "actors/units/archer.tlf", "actors/units/archer.oss", "actors/units/archer_lo.oss",
@@ -290,9 +311,14 @@ section.end
 
             var m0 = archer.Meshes[0];
             Assert.Equal("archer.mesh", m0.Name);
+            Assert.Equal(MeshRole.Finished, m0.Role);
+            Assert.Equal(MeshRole.Other, archer.Meshes[1].Role);
             Assert.Equal(new[] { 0, 1 }, m0.Lods.Select(l => l.Level));
             Assert.Equal(new[] { "archer.oss", "archer_lo.oss" }, m0.Lods.Select(l => Path.GetFileName(l.File)));
             Assert.Equal("tex", m0.Material!.Name);
+            Assert.True(m0.Material.PlayerColorMask);                 // inherited tfRGBA + bmOpaque
+            var winter = m0.WinterMaterials.Single();
+            Assert.True(winter.AlphaTest && winter.DoubleSided && !winter.PlayerColorMask); // typo'd blend mode still read
             Assert.Equal(Path.Combine(_root, "data", "materials", "units", "tex.dds"), m0.Material.Texture);
             Assert.Equal(new[] { "tex" }, m0.SummerMaterials.Select(m => m.Name));
             Assert.Equal(Path.Combine(_root, "data", "materials", "units", "texw.dds"), m0.WinterMaterials.Single().Texture);

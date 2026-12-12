@@ -24,7 +24,7 @@ The records are stored as they are (field names and units from the script) in `G
 - distances are in **tiles** (`gc_pixels_to_tile` = 53.33 px);
 - arrays are indexed by the script's constants (`price[gc_resource_type_food = 1]`, `protection[gc_obj_weapon_kind_pike = 1]`, ...); trailing empty entries are dropped.
 
-Movement speed isn't here. `TObjBase.speed` is only a multiplier (1, changed by upgrades), and the per-unit speed lines in the script are commented out. Actual speed comes from the animation cycles (`data/animations/acl/*.acl`, `TrackPointMoveStep`), to be imported with the models (P2).
+Movement speed isn't here. `TObjBase.speed` is only a multiplier (1, changed by upgrades), and the per-unit speed lines in the script are commented out. Actual speed comes from the animation cycles (`data/animations/acl/*.acl`, `TrackPointMoveStep`). The importer reads it into `ObjectData.Motion` (`acl.md`, "Import").
 
 ## The DWScript subset
 
@@ -52,7 +52,7 @@ Semantics that matter:
 
 | Count | Field | Why the almanac differs |
 |---:|---|---|
-| 714 | speed | The almanac reads commented-out `gc_obj_speed_*` lines; the script only sets a multiplier (see above). |
+| 105 | speed | Retuned in the `.acl` (83 values: cannon, framegun, howitzer, multicannon, ferry, chaika, swordsmansco): the almanac reads the commented-out `gc_obj_speed_*` design value. Also `tatar` (1; no speed line in its script block; its `.acl` walks at the hard-horse step) and the static `unitbox` (21; no `.acl`). The other 609 units' speeds now match: almanac `speed` = our `.acl` walk step / 0.0009375. |
 | 299 | weapon minimum range | `dmscript.source` turns on `gbool_use_nomeleeminradius`, which zeroes minimum ranges below `gc_unit_meleeattackradius` (3.5 tiles). The almanac ignores it. |
 | 59 | costpercent, consume, weaponsid | The almanac reads commented-out assignments (howitzer cost, dragoon gold upkeep, mortar projectile). |
 | 39 | aiforce | Set in an `else` branch without `begin/end`, which the almanac's text walker skips. |

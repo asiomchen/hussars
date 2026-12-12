@@ -98,6 +98,8 @@ namespace Hussars.Headless
             Console.WriteLine($"  constants    {data.Constants.Count}");
             Console.WriteLine($"  locale       {string.Join(", ", data.Locale.Keys)}");
             Console.WriteLine($"  animations   {data.Animations.Count} tracks");
+            var units = objects.Where(o => !o.IsBuilding).ToList();
+            Console.WriteLine($"  unit speed   {units.Count(o => o.Motion?.WalkMoveStep > 0)} with a walk step from the .acl, {units.Count(o => o.Motion != null && !(o.Motion.WalkMoveStep > 0))} with an .acl but no moving walk loop, {units.Count(o => o.Motion == null)} without cycles (no link or no prop)");
             Console.WriteLine($"  problems     {data.Problems.Count}");
             foreach (var p in data.Problems.Take(20)) Console.WriteLine($"    {p}");
             Console.WriteLine($"Wrote {output} in {sw.Elapsed.TotalSeconds:0.0}s");

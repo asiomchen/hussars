@@ -50,7 +50,9 @@ namespace Hussars.Headless
         private const string SidSuffix = "per-nation overrides are chosen by the last 3 letters of the unit id, not by the country; the almanac applies the country's override";
         private static readonly (string Units, string Fields, string Reason)[] KnownAlmanacErrors =
         {
-            ("*", "speed", "the script sets only a speed multiplier (1); every per-unit gc_obj_speed_* line is commented out. Movement speed comes from the animation cycles (.acl), not the scripts"),
+            ("cannon framegun howitzer multicannon ferry chaika swordsmansco", "speed", "retuned in .acl: the almanac reads the commented-out gc_obj_speed_* design value; the walk cycle's TrackPointMoveStep (what the engine moves by) was changed afterwards"),
+            ("tur/tatar", "speed", "the script block names no speed (the almanac falls back to the default 32); its .acl (hardhorsetatar) walks at the hard-horse step, with walkintervalfactor set to the hard-horse value"),
+            ("unitbox", "speed", "a static object: its prop leaves the animation cycles library at the default 'unit', which has no .acl, so it has no walk speed; the almanac lists the script default"),
             ("howitzer", "costpercent", Commented),
             ("dragoon18 dragoon18fra dragoon18net dragoon18pie lightcavalry", "consume", Commented + " (gold upkeep)"),
             ("mortar", "weapons", Commented + " (weaponsid)"),
@@ -169,7 +171,7 @@ namespace Hussars.Headless
                 ["aiforce"] = p["aiforce"],
                 ["walkintervalfactor"] = p["walkintervalfactor"],
                 ["shield"] = b["shield"],
-                ["speed"] = b["speed"],
+                ["speed"] = MotionSpeed(o), // not in the script (it only holds a multiplier): the .acl walk step in the almanac's units
                 ["peasantabsorber"] = p["peasantabsorber"],
                 ["name_en"] = o.Name,
             };
@@ -212,6 +214,10 @@ namespace Hussars.Headless
                 .Where(s => s.Length > 0).Distinct().ToList();
             return d;
         }
+
+        // gc_obj_speed_* x 0.0009375 (= 0.03 / 32) = TrackPointMoveStep for 12 of the 17 design constants (docs/formats/acl.md).
+        private const double MoveStepPerSpeedUnit = 0.0009375;
+        private static double? MotionSpeed(ObjectData o) => o.Motion == null ? (double?)null : Math.Round(o.Motion.WalkMoveStep / MoveStepPerSpeedUnit, 6);
 
         private static List<object?> List(object? v) => v as List<object?> ?? new List<object?>();
         private static object? At(object? list, int i) => list is List<object?> l && i < l.Count ? l[i] : null; // trimmed tail = default
