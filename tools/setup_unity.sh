@@ -1,6 +1,6 @@
 #!/bin/bash
 # One-time Unity setup, headless: builds the engine DLLs, installs the DOTS/URP
-# packages, and creates the boot scene. Close the project in Unity first.
+# packages, creates the URP pipeline asset and the boot scene. Close the project in Unity first.
 #
 #   bash tools/setup_unity.sh
 #
@@ -37,10 +37,10 @@ if [[ "$VERSION" == 6000.7.* ]]; then
   printf 'm_EditorVersion: %s\n' "$VERSION" > "$PROJECT/ProjectSettings/ProjectVersion.txt"
 fi
 
-echo "== 1/3 Engine libraries (dotnet)"
+echo "== 1/4 Engine libraries (dotnet)"
 dotnet build "$ROOT/Hussars.slnx" -c Release
 
-echo "== 2/3 Installing packages (first run downloads a lot; can take several minutes)"
+echo "== 2/4 Installing packages (first run downloads a lot; can take several minutes)"
 # No -quit: package installs are asynchronous; the method exits the editor itself.
 if ! "$UNITY" -batchmode -nographics -projectPath "$PROJECT" \
       -executeMethod Hussars.EditorTools.HussarsSetup.InstallPackagesBatch \
@@ -51,7 +51,17 @@ if ! "$UNITY" -batchmode -nographics -projectPath "$PROJECT" \
 fi
 grep "\[Hussars\]" "$ROOT/build/unity-setup-packages.log" || true
 
-echo "== 3/3 Creating the boot scene"
+echo "== 3/4 Configuring the URP render pipeline"
+if ! "$UNITY" -batchmode -nographics -quit -projectPath "$PROJECT" \
+      -executeMethod Hussars.EditorTools.HussarsSetup.ConfigureUrpBatch \
+      -logFile "$ROOT/build/unity-setup-urp.log"; then
+  echo "URP setup failed. Last lines of build/unity-setup-urp.log:" >&2
+  tail -40 "$ROOT/build/unity-setup-urp.log" >&2
+  exit 1
+fi
+grep "\[Hussars\]" "$ROOT/build/unity-setup-urp.log" || true
+
+echo "== 4/4 Creating the boot scene"
 if ! "$UNITY" -batchmode -nographics -quit -projectPath "$PROJECT" \
       -executeMethod Hussars.EditorTools.HussarsSetup.CreateBootSceneBatch \
       -logFile "$ROOT/build/unity-setup-scene.log"; then

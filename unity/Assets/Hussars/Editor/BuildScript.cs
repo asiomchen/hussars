@@ -3,6 +3,7 @@ using System.IO;
 using UnityEditor;
 using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 
 namespace Hussars.EditorTools
@@ -14,13 +15,28 @@ namespace Hussars.EditorTools
     public static class BuildScript
     {
         private const string OutputPath = "../build/mac/Hussars.app";
+        private const string BenchOutputPath = "../build/bench/HussarsBench.app";
+        public const string BenchScenePath = "Assets/Hussars/Scenes/Bench.unity";
 
-        [MenuItem("Hussars/3. Build macOS app (Apple silicon)")]
+        [MenuItem("Hussars/4. Build macOS app (Apple silicon)")]
         public static void BuildMac()
         {
             if (!File.Exists(HussarsSetup.BootScenePath))
                 HussarsSetup.CreateBootScene();
+            Build(HussarsSetup.BootScenePath, OutputPath);
+        }
 
+        /// <summary>Headless: the unit benchmark player (tools/bench_units.sh), .</summary>
+        public static void BuildBench()
+        {
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            new GameObject("Unit Bench").AddComponent<Hussars.Game.Bench.UnitBench>();
+            EditorSceneManager.SaveScene(scene, BenchScenePath);
+            Build(BenchScenePath, BenchOutputPath);
+        }
+
+        private static void Build(string scenePath, string outputPath)
+        {
             PlayerSettings.productName = "Hussars";
             PlayerSettings.companyName = "Hussars Engine contributors";
             PlayerSettings.bundleVersion = Hussars.Sim.EngineInfo.Version;
@@ -38,8 +54,8 @@ namespace Hussars.EditorTools
 
             var options = new BuildPlayerOptions
             {
-                scenes = new[] { HussarsSetup.BootScenePath },
-                locationPathName = OutputPath,
+                scenes = new[] { scenePath },
+                locationPathName = outputPath,
                 target = BuildTarget.StandaloneOSX,
                 options = BuildOptions.None,
             };
@@ -47,7 +63,7 @@ namespace Hussars.EditorTools
             var report = BuildPipeline.BuildPlayer(options);
             var ok = report.summary.result == BuildResult.Succeeded;
             Debug.Log(ok
-                ? $"[Hussars] Build succeeded: {Path.GetFullPath(OutputPath)} ({report.summary.totalSize / (1024 * 1024)} MB)"
+                ? $"[Hussars] Build succeeded: {Path.GetFullPath(outputPath)} ({report.summary.totalSize / (1024 * 1024)} MB)"
                 : $"[Hussars] Build FAILED: {report.summary.result}, {report.summary.totalErrors} error(s)");
 
             if (Application.isBatchMode)

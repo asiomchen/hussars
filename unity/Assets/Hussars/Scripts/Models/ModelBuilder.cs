@@ -18,7 +18,7 @@ namespace Hussars.Game.Models
     /// triangle winding: .oss meshes then need their triangles reversed, .osm meshes already wind the other way
     /// (measured by signed volume over the shipped files; see docs/formats/oss.md and osm.md).
     /// </summary>
-    public sealed class ModelBuilder
+    public sealed partial class ModelBuilder
     {
         private readonly IReadOnlyDictionary<string, ObjectVisual> _catalog;
         private readonly Dictionary<string, Texture2D?> _textures = new Dictionary<string, Texture2D?>(StringComparer.OrdinalIgnoreCase);
@@ -132,13 +132,13 @@ namespace Hussars.Game.Models
             player.Init(oss, bones, LoadClips(visual));
         }
 
-        private static List<AafClip> LoadClips(ObjectVisual visual)
+        internal static List<AafClip> LoadClips(ObjectVisual visual)
         {
             if (visual.AnimationsFile == null || !File.Exists(visual.AnimationsFile)) return new List<AafClip>();
             return AafReader.Parse(GameEncoding.ReadText(visual.AnimationsFile), visual.AnimationsFile, new List<string>());
         }
 
-        private static Mesh NewMesh(string name, MeshCorners corners, Func<int, Vector3> position, System.Numerics.Vector2[] uvs, bool flipWinding)
+        internal static Mesh NewMesh(string name, MeshCorners corners, Func<int, Vector3> position, System.Numerics.Vector2[] uvs, bool flipWinding)
         {
             var n = corners.PositionOf.Length;
             var vertices = new Vector3[n];
@@ -163,7 +163,7 @@ namespace Hussars.Game.Models
             return mesh;
         }
 
-        private Material MaterialFor(MaterialRef? reference)
+        internal Material MaterialFor(MaterialRef? reference)
         {
             var key = (reference?.Name ?? "") + "|" + (reference?.Texture ?? "") + "|" + PlayerColor;
             if (_materials.TryGetValue(key, out var cached)) return cached;

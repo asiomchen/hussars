@@ -9,7 +9,7 @@ jobs:
     name: Engine libraries (dotnet)
     strategy:
       matrix:
-        os: [macos-latest, ubuntu-latest]   # macos-latest runs on Apple silicon
+        os: [macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -18,8 +18,6 @@ jobs:
           dotnet-version: '10.0.x'
       - run: dotnet build Hussars.slnx -c Release
       - run: dotnet test Hussars.slnx -c Release --no-build
-      - run: dotnet run --project src/Hussars.Headless -c Release --no-build -- info || true
-
   # The Unity app build needs a Unity licence in CI (GameCI: UNITY_LICENSE /
   # UNITY_EMAIL / UNITY_PASSWORD secrets). Until those are set up, build the app
   # locally with tools/build_mac.sh.

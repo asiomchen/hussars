@@ -7,6 +7,8 @@ using UnityEditor.PackageManager.Requests;
 using UnityEditor.SceneManagement;
 using Unity.Scripting.LifecycleManagement;
 using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 
 namespace Hussars.EditorTools
 {
@@ -114,6 +116,70 @@ namespace Hussars.EditorTools
         public static void CreateBootSceneBatch()
         {
             CreateBootScene();
+            EditorApplication.Exit(0);
+        }
+
+        // ---------------------------------------------------------------- render pipeline
+
+        public const string UrpAssetPath = "Assets/Hussars/Settings/HussarsURP.asset";
+
+        /// <summary>
+        /// Creates (once) a URP asset tuned for an RTS and makes it the pipeline for every quality level.
+        /// Entities Graphics needs an SRP; the built-in pipeline cannot draw 10k instanced units.
+        /// </summary>
+        [MenuItem("Hussars/3. Configure URP")]
+        public static void ConfigureUrp()
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(UrpAssetPath)!);
+            var asset = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>(UrpAssetPath);
+            if (asset == null)
+            {
+                var renderer = ScriptableObject.CreateInstance<UniversalRendererData>();
+                AssetDatabase.CreateAsset(renderer, Path.ChangeExtension(UrpAssetPath, null) + "_Renderer.asset");
+                asset = UniversalRenderPipelineAsset.Create(renderer);
+                AssetDatabase.CreateAsset(asset, UrpAssetPath);
+            }
+
+            asset.msaaSampleCount = 4;
+            asset.supportsHDR = false;                 // LDR is enough for this art style
+            asset.supportsCameraDepthTexture = false;  // no soft particles/SSAO yet
+            asset.supportsCameraOpaqueTexture = false;
+            asset.mainLightShadowmapResolution = 2048;
+            asset.shadowDistance = 150;                // RTS camera is 40-110 m above the ground; units beyond that are a few pixels
+            asset.shadowCascadeCount = 2;
+            asset.useSRPBatcher = true;
+            // Internal setters: one sun and nothing else, no per-pixel extra lights, hard shadows (cheaper).
+            var so = new SerializedObject(asset);
+            so.FindProperty("m_AdditionalLightsRenderingMode").intValue = (int)LightRenderingMode.Disabled;
+            so.FindProperty("m_SoftShadowsSupported").boolValue = false;
+            so.ApplyModifiedPropertiesWithoutUndo();
+            EditorUtility.SetDirty(asset);
+
+            GraphicsSettings.defaultRenderPipeline = asset;
+            var current = QualitySettings.GetQualityLevel();
+            for (var i = 0; i < QualitySettings.names.Length; i++)
+            {
+                QualitySettings.SetQualityLevel(i, applyExpensiveChanges: false);
+                QualitySettings.renderPipeline = asset;
+            }
+            QualitySettings.SetQualityLevel(current, applyExpensiveChanges: false);
+            // Actor materials are built at run time with Shader.Find, which only sees shaders that are in the build.
+            var actor = Shader.Find("Hussars/Actor");
+            var always = new SerializedObject(AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/GraphicsSettings.asset")[0]).FindProperty("m_AlwaysIncludedShaders");
+            if (actor != null && !Enumerable.Range(0, always.arraySize).Any(i => always.GetArrayElementAtIndex(i).objectReferenceValue == actor))
+            {
+                always.InsertArrayElementAtIndex(always.arraySize);
+                always.GetArrayElementAtIndex(always.arraySize - 1).objectReferenceValue = actor;
+                always.serializedObject.ApplyModifiedPropertiesWithoutUndo();
+            }
+            AssetDatabase.SaveAssets();
+            Debug.Log("[Hussars] URP configured: " + UrpAssetPath);
+        }
+
+        /// <summary>Headless: synchronous, safe with -quit.</summary>
+        public static void ConfigureUrpBatch()
+        {
+            ConfigureUrp();
             EditorApplication.Exit(0);
         }
     }

@@ -81,7 +81,29 @@ MonoBehaviour:
       - rid: 3820208356154933293
       - rid: 3820208356154933294
     m_RuntimeSettings:
-      m_List: []
+      m_List:
+      - rid: 3820208356154933248
+      - rid: 3820208356154933249
+      - rid: 3820208356154933250
+      - rid: 3820208356154933254
+      - rid: 3820208356154933258
+      - rid: 3820208356154933260
+      - rid: 3820208356154933261
+      - rid: 3820208356154933263
+      - rid: 3820208356154933265
+      - rid: 3820208356154933266
+      - rid: 3820208356154933267
+      - rid: 3820208356154933269
+      - rid: 3820208356154933274
+      - rid: 3820208356154933276
+      - rid: 3820208356154933281
+      - rid: 3820208356154933283
+      - rid: 3820208356154933285
+      - rid: 3820208356154933287
+      - rid: 3820208356154933289
+      - rid: 3820208356154933290
+      - rid: 3820208356154933293
+      - rid: 3820208356154933294
   m_AssetVersion: 14
   m_ObsoleteDefaultVolumeProfile: {fileID: 0}
   m_RenderingLayerNames:
@@ -109,7 +131,9 @@ MonoBehaviour:
       type: {class: Shadow2DGeometrySettings, ns: UnityEngine.Rendering.Universal, asm: Unity.RenderPipelines.Universal.2D.Runtime}
       data:
         m_Version: 0
-        m_Generators: []
+        m_Generators:
+        - rid: 3820208357403262976
+        - rid: 3820208357403262977
         m_GeometryVersion: 0
     - rid: 3820208356154933249
       type: {class: URPLightFalloffSettings, ns: UnityEngine.Rendering.Universal, asm: Unity.RenderPipelines.Universal.Runtime}
@@ -535,3 +559,9 @@ MonoBehaviour:
       data:
         m_Version: 0
         m_reactiveMaskPS: {fileID: 4800000, guid: a32e79e9a0e86a14894684c864a169a3, type: 3}
+    - rid: 3820208357403262976
+      type: {class: LegacyShadowGeometryGenerator, ns: UnityEngine.Rendering.Universal, asm: Unity.RenderPipelines.Universal.2D.Runtime}
+      data: 
+    - rid: 3820208357403262977
+      type: {class: SoftShadowGeometryGenerator, ns: UnityEngine.Rendering.Universal, asm: Unity.RenderPipelines.Universal.2D.Runtime}
+      data: 

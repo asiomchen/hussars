@@ -2,6 +2,7 @@
 // Player colour (see docs/formats/materials.md): rgb = lerp(rgb, rgb * _PlayerColor.rgb, a * _PlayerColor.a),
 // where a is the DXT5 alpha of _BaseMap, used as a mask. Set _PlayerColor.a = 1 for materials whose .mat says
 // textureformat = tfRGBA (unit/building materials), 0 for tfDefault.
+// _GPUSKIN (with Entities Graphics, DOTS instancing): skins rigid bones from a bone texture per instance, see BoneTexture.cs.
 // Alpha-test materials (BlendingMode bmAlphaTest50: trees, foliage): enable _ALPHATEST_ON; alpha is opacity, no player colour.
 Shader "Hussars/Actor"
 {
@@ -11,11 +12,79 @@ Shader "Hussars/Actor"
         _PlayerColor("Player Color (rgb) / Strength (a)", Color) = (1, 1, 1, 1)
         [Toggle(_ALPHATEST_ON)] _AlphaTest("Alpha test (alpha = opacity, no player colour)", Float) = 0
         _Cutoff("Alpha cutoff", Range(0, 1)) = 0.5
+        _BoneTex("Bone texture (_GPUSKIN)", 2D) = "black" {}
+        _Anim("Clip: first frame, frame count, phase, speed (_GPUSKIN)", Vector) = (0, 1, 0, 1)
         [Enum(UnityEngine.Rendering.CullMode)] _Cull("Cull (Back = fcCull, Off = fcNoCull)", Float) = 2
     }
     SubShader
     {
         Tags { "RenderType" = "Opaque" "RenderPipeline" = "UniversalPipeline" "Queue" = "Geometry" }
+
+        HLSLINCLUDE
+        #pragma target 4.5
+        // multi_compile, not shader_feature: materials are built at run time from the user's install, so a shader_feature
+        // variant that no asset in the build uses would be stripped.
+        #pragma multi_compile_local_fragment _ _ALPHATEST_ON
+        #pragma multi_compile_local _ _GPUSKIN
+        #pragma multi_compile _ DOTS_INSTANCING_ON
+        #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+
+        TEXTURE2D(_BaseMap); SAMPLER(sampler_BaseMap);
+        TEXTURE2D(_BoneTex); // _GPUSKIN: see BoneTexture.cs. Width = frames, row 2b = translation, row 2b+1 = rotation.
+        CBUFFER_START(UnityPerMaterial)
+            float4 _BaseMap_ST;
+            float4 _PlayerColor;
+            float4 _Anim; // _GPUSKIN: x = clip first frame, y = frame count, z = phase (frames), w = speed multiplier
+            float _Cutoff;
+        CBUFFER_END
+
+        // Per-instance overrides for Entities Graphics (components with [MaterialProperty("_PlayerColor")] / "_Anim").
+        #ifdef UNITY_DOTS_INSTANCING_ENABLED
+        UNITY_DOTS_INSTANCING_START(MaterialPropertyMetadata)
+            UNITY_DOTS_INSTANCED_PROP(float4, _PlayerColor)
+            UNITY_DOTS_INSTANCED_PROP(float4, _Anim)
+        UNITY_DOTS_INSTANCING_END(MaterialPropertyMetadata)
+        #define _PlayerColor UNITY_ACCESS_DOTS_INSTANCED_PROP_WITH_DEFAULT(float4, _PlayerColor)
+        #define _Anim UNITY_ACCESS_DOTS_INSTANCED_PROP_WITH_DEFAULT(float4, _Anim)
+        #endif
+
+        struct Attributes
+        {
+            float4 posOS : POSITION; float3 nrmOS : NORMAL; float2 uv : TEXCOORD0;
+            float4 bones : TEXCOORD1;   // _GPUSKIN: up to 4 bone indices ...
+            float4 weights : TEXCOORD2; // ... and their weights (sum 1)
+            UNITY_VERTEX_INPUT_INSTANCE_ID
+        };
+
+        float3 QuatRotate(float4 q, float3 v) { return v + 2 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
+
+        // Rigid-bone skinning from the bone texture, interpolating between the two frames around the clip time.
+        // Same frame maths as ClipPlayer.Sample (32 frames per second, looping, last frame blends into the first).
+        void Skin(inout float3 pos, inout float3 nrm, float4 bones, float4 weights)
+        {
+        #ifdef _GPUSKIN
+            float start = _Anim.x, count = _Anim.y;
+            float frame = start + fmod(_Time.y * 32.0 * _Anim.w + _Anim.z, count);
+            int f0 = (int)floor(frame);
+            int f1 = f0 >= (int)(start + count) - 1 ? (int)start : f0 + 1;
+            float k = frame - f0;
+            float3 p = 0, n = 0;
+            [unroll] for (int i = 0; i < 4; i++)
+            {
+                float w = weights[i];
+                if (w <= 0) break;
+                int row = (int)bones[i] * 2;
+                float3 t = lerp(LOAD_TEXTURE2D(_BoneTex, int2(f0, row)).xyz, LOAD_TEXTURE2D(_BoneTex, int2(f1, row)).xyz, k);
+                float4 q0 = LOAD_TEXTURE2D(_BoneTex, int2(f0, row + 1));
+                float4 q1 = LOAD_TEXTURE2D(_BoneTex, int2(f1, row + 1));
+                float4 q = normalize(lerp(q0, dot(q0, q1) < 0 ? -q1 : q1, k));
+                p += w * (QuatRotate(q, pos) + t);
+                n += w * QuatRotate(q, nrm);
+            }
+            pos = p; nrm = n;
+        #endif
+        }
+        ENDHLSL
 
         Pass
         {
@@ -26,28 +95,26 @@ Shader "Hussars/Actor"
             HLSLPROGRAM
             #pragma vertex vert
             #pragma fragment frag
-            #pragma shader_feature_local_fragment _ALPHATEST_ON
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
-            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
-            TEXTURE2D(_BaseMap); SAMPLER(sampler_BaseMap);
-            CBUFFER_START(UnityPerMaterial)
-                float4 _BaseMap_ST;
-                half4 _PlayerColor;
-                half _Cutoff;
-            CBUFFER_END
-
-            struct Attributes { float4 posOS : POSITION; float3 nrmOS : NORMAL; float2 uv : TEXCOORD0; };
-            struct Varyings { float4 posCS : SV_POSITION; float2 uv : TEXCOORD0; float3 nrmWS : TEXCOORD1; float3 posWS : TEXCOORD2; };
+            struct Varyings
+            {
+                float4 posCS : SV_POSITION; float2 uv : TEXCOORD0; float3 nrmWS : TEXCOORD1; float3 posWS : TEXCOORD2;
+                nointerpolation half4 playerColor : TEXCOORD3; // per instance, so the fragment shader needs no instance ID
+            };
 
             Varyings vert(Attributes i)
             {
+                UNITY_SETUP_INSTANCE_ID(i);
+                float3 pos = i.posOS.xyz, nrm = i.nrmOS;
+                Skin(pos, nrm, i.bones, i.weights);
                 Varyings o;
-                o.posWS = TransformObjectToWorld(i.posOS.xyz);
+                o.posWS = TransformObjectToWorld(pos);
                 o.posCS = TransformWorldToHClip(o.posWS);
-                o.nrmWS = TransformObjectToWorldNormal(i.nrmOS);
+                o.nrmWS = TransformObjectToWorldNormal(nrm);
                 o.uv = TRANSFORM_TEX(i.uv, _BaseMap);
+                o.playerColor = _PlayerColor;
                 return o;
             }
 
@@ -58,7 +125,7 @@ Shader "Hussars/Actor"
                 clip(tex.a - _Cutoff);
                 half3 albedo = tex.rgb;
             #else
-                half3 albedo = lerp(tex.rgb, tex.rgb * _PlayerColor.rgb, tex.a * _PlayerColor.a);
+                half3 albedo = lerp(tex.rgb, tex.rgb * i.playerColor.rgb, tex.a * i.playerColor.a);
             #endif
                 half3 n = normalize(i.nrmWS);
                 Light l = GetMainLight(TransformWorldToShadowCoord(i.posWS));
@@ -68,11 +135,52 @@ Shader "Hussars/Actor"
             ENDHLSL
         }
 
-        UsePass "Universal Render Pipeline/Lit/ShadowCaster"
+        Pass
+        {
+            Name "ShadowCaster"
+            Tags { "LightMode" = "ShadowCaster" }
+            ZWrite On ZTest LEqual ColorMask 0
+            Cull [_Cull]
+
+            HLSLPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Shadows.hlsl"
+
+            float3 _LightDirection;
+
+            struct Varyings { float4 posCS : SV_POSITION; float2 uv : TEXCOORD0; };
+
+            Varyings vert(Attributes i)
+            {
+                UNITY_SETUP_INSTANCE_ID(i);
+                float3 pos = i.posOS.xyz, nrm = i.nrmOS;
+                Skin(pos, nrm, i.bones, i.weights);
+                float3 posWS = TransformObjectToWorld(pos);
+                float4 posCS = TransformWorldToHClip(ApplyShadowBias(posWS, TransformObjectToWorldNormal(nrm), _LightDirection));
+            #if UNITY_REVERSED_Z
+                posCS.z = min(posCS.z, UNITY_NEAR_CLIP_VALUE * posCS.w);
+            #else
+                posCS.z = max(posCS.z, UNITY_NEAR_CLIP_VALUE * posCS.w);
+            #endif
+                Varyings o;
+                o.posCS = posCS;
+                o.uv = TRANSFORM_TEX(i.uv, _BaseMap);
+                return o;
+            }
+
+            half4 frag(Varyings i) : SV_Target
+            {
+            #ifdef _ALPHATEST_ON
+                clip(SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv).a - _Cutoff);
+            #endif
+                return 0;
+            }
+            ENDHLSL
+        }
     }
 
-    // Built-in render pipeline: the project has URP installed but no pipeline asset assigned yet (a P3 decision),
-    // so this is the SubShader that draws today. Same formula as above.
+    // Built-in render pipeline fallback (no pipeline asset assigned; no GPU skinning). Same colour formula as above.
     SubShader
     {
         Tags { "RenderType" = "Opaque" "Queue" = "Geometry" }

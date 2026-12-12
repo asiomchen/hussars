@@ -4,7 +4,7 @@ A from-scratch, open-source engine that plays **Cossacks 3** natively on macOS (
 
 > Not affiliated with or endorsed by GSC Game World. "Cossacks" is a trademark of its owner. You need a legally installed copy of Cossacks 3 (Steam or GOG) to use this.
 
-**Status:** Phase 1 done (importer + game data); Phase 2 (3D formats) under way: units and buildings render and animate in Unity. The full roadmap is in [docs/PLAN.md](docs/PLAN.md). The current focus is **single player**.
+**Status:** Phase 1 importer and Phase 2 model previews are working. Phase 3 rendering is in progress: a 10,000-unit GPU animation benchmark runs on Apple silicon, and the RTS camera has a scripted demo. The playable app still shows a diagnostic boot screen. The full roadmap is in [docs/PLAN.md](docs/PLAN.md). The current focus is **single player**.
 
 ## Layout
 
@@ -62,11 +62,7 @@ By default `build_mac.sh` signs **ad-hoc** (fine on your own Mac). For builds ot
 
 ## CI
 
-The GitHub Actions workflow is in `tools/ci/ci.yml` (it couldn't be written into `.github/` from here). Move it once:
-
-```bash
-mkdir -p .github/workflows && git mv -f tools/ci/ci.yml .github/workflows/ci.yml 2>/dev/null || mv tools/ci/ci.yml .github/workflows/ci.yml
-```
+The GitHub Actions workflow in `.github/workflows/ci.yml` builds and tests the .NET solution on macOS and Linux. The Unity player build still runs locally because CI has no Unity licence configured.
 
 ## Importing your game data (P1)
 
@@ -93,6 +89,8 @@ dotnet run --project src/Hussars.Headless -- info    # environment, install dete
 dotnet run --project src/Hussars.Headless -- import  # build the import cache (add --out file.json to write elsewhere)
 dotnet run --project src/Hussars.Headless -- parity <almanac data.json>   # P1 exit check
 bash tools/preview_models.sh                          # P2 check: Unity renders units + town centre to build/preview/
+bash tools/bench_units.sh                              # P3 check: 10,000 animated units, frame times and screenshots
+bash tools/camera_demo.sh                              # P3 camera movement checks and screenshots
 bash tools/setup_unity.sh                           # one-time Unity setup (packages, boot scene)
 bash tools/build_mac.sh                             # full macOS app build
 cd tools/research && uv run inventory.py            # list file types in your game data

@@ -92,7 +92,7 @@ The two `bmAlphaTest50` building materials and a few misc entries carry mask-lik
 
 - `Hussars/Actor` (`unity/Assets/Hussars/Shaders/HussarsActor.shader`) applies the player-colour formula above, and alpha cutout for `bmAlphaTest50`. The catalog flags each material: `MaterialRef.PlayerColorMask`, `AlphaTest` and `DoubleSided`.
 - DXT3 (the 6 pine textures) has no Unity format. `DdsReader.DecodeDxt3` decodes it to RGBA32 with the same row order as the raw DXT upload.
-- The project has URP installed but no pipeline asset assigned, so the shader's built-in-pipeline SubShader is the one that draws for now. Choosing the pipeline is a P3 decision.
+- The project uses URP for the P3 renderer. The shader's URP SubShader handles GPU skinning and Entities Graphics instancing; its built-in-pipeline SubShader remains a fallback.
 
 ## Open questions
 

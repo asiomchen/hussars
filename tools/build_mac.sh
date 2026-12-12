@@ -22,10 +22,13 @@ if [ -z "$UNITY" ] || [ ! -x "$UNITY" ]; then
   exit 1
 fi
 
-echo "== 1/4 Engine libraries (dotnet)"
+echo "== 1/5 Engine libraries (dotnet)"
 dotnet build "$ROOT/Hussars.slnx" -c Release
 
-echo "== 2/4 Unity build ($UNITY)"
+echo "== 2/5 Native trackpad gestures"
+bash "$ROOT/tools/build_native_mac.sh"
+
+echo "== 3/5 Unity build ($UNITY)"
 mkdir -p "$ROOT/build"
 rm -rf "$APP"
 if ! "$UNITY" -batchmode -nographics -quit \
@@ -37,7 +40,7 @@ if ! "$UNITY" -batchmode -nographics -quit \
   exit 1
 fi
 
-echo "== 3/4 Signing"
+echo "== 4/5 Signing"
 IDENTITY="${HUSSARS_SIGN_IDENTITY:--}"
 if [ "$IDENTITY" = "-" ]; then
   # Ad-hoc: runs on this Mac. Other Macs will warn until we sign with a Developer ID.
@@ -49,7 +52,7 @@ else
     --sign "$IDENTITY" "$APP"
 fi
 
-echo "== 4/4 Checks"
+echo "== 5/5 Checks"
 BIN="$APP/Contents/MacOS/Hussars"
 ARCHS="$(lipo -archs "$BIN")"
 echo "Architecture: $ARCHS"

@@ -1,0 +1,84 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Hussars.Formats;
+using Hussars.Importer;
+using UnityEngine;
+
+namespace Hussars.Game.Models
+{
+    /// <summary>A skinned actor prepared for GPU skinning: shared mesh, a material with the bone texture, clip ranges.</summary>
+    public sealed class GpuActor
+    {
+        public string Sid = "";
+        public Mesh Mesh = null!;
+        public Material Material = null!;
+        public int FrameCount;
+        /// <summary>Clip name -> (first frame, frame count), clamped to the frames the file has.</summary>
+        public Dictionary<string, (int Start, int Count)> Clips = new Dictionary<string, (int, int)>();
+        /// <summary>Attached skinned meshes that play the same clip (a rider's horse).</summary>
+        public List<GpuActor> Attached = new List<GpuActor>();
+    }
+
+    public sealed partial class ModelBuilder
+    {
+        /// <summary>
+        /// Like <see cref="Build"/> for .oss units, but without bones or a SkinnedMeshRenderer: the pose comes from a bone
+        /// texture sampled in the vertex shader (docs/formats/oss.md, BoneTexture.cs). Null if the object has no .oss mesh.
+        /// </summary>
+        public GpuActor? BuildGpu(string sid, MaterialRef? materialOverride = null)
+        {
+            if (!_catalog.TryGetValue(sid, out var visual) || visual.Meshes.Count == 0) return null;
+            var mesh = visual.Meshes.FirstOrDefault(m => m.Role == MeshRole.Finished) ?? visual.Meshes[0];
+            var file = mesh.Lods.FirstOrDefault()?.File;
+            if (file == null || !File.Exists(file) || !file.EndsWith(".oss", StringComparison.OrdinalIgnoreCase))
+            {
+                Problems.Add($"{sid}: no .oss mesh for GPU skinning");
+                return null;
+            }
+
+            var oss = OssReader.Read(file);
+            var corners = MeshCorners.Build(oss.TrianglePositions, oss.TriangleUvs);
+            var unityMesh = NewMesh(sid, corners, i => ToUnity(oss.Positions[corners.PositionOf[i]]), oss.Uvs, flipWinding: true);
+            var bones = new List<Vector4>(corners.PositionOf.Length);
+            var weights = new List<Vector4>(corners.PositionOf.Length);
+            foreach (var p in corners.PositionOf)
+            {
+                var (b, w) = BoneTexture.Influences(oss.Skin[p]);
+                bones.Add(new Vector4(b.X, b.Y, b.Z, b.W));
+                weights.Add(new Vector4(w.X, w.Y, w.Z, w.W));
+            }
+            unityMesh.SetUVs(1, bones);
+            unityMesh.SetUVs(2, weights);
+            // shortcut: bounds are the bind pose plus a margin; instances are culled with them. Upgrade to the union over all frames if units pop at screen edges.
+            unityMesh.bounds = new Bounds(unityMesh.bounds.center, unityMesh.bounds.size + Vector3.one * 1.5f);
+
+            var boneTexture = new Texture2D(BoneTexture.Width(oss), BoneTexture.Height(oss), TextureFormat.RGBAFloat, false, linear: true)
+            {
+                name = sid + " bones", filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp,
+            };
+            boneTexture.SetPixelData(BoneTexture.Build(oss), 0);
+            boneTexture.Apply(updateMipmaps: false, makeNoLongerReadable: true);
+            var material = new Material(MaterialFor(materialOverride ?? mesh.Material)) { name = sid };
+            material.EnableKeyword("_GPUSKIN");
+            material.SetTexture("_BoneTex", boneTexture);
+            material.SetVector("_Anim", new Vector4(0, 1, 0, 1));
+
+            var actor = new GpuActor { Sid = sid, Mesh = unityMesh, Material = material, FrameCount = oss.FrameCount };
+            foreach (var clip in LoadClips(visual))
+            {
+                var start = Mathf.Clamp(clip.Start, 0, oss.FrameCount - 1);
+                var end = Mathf.Clamp(clip.End, start, oss.FrameCount - 1);
+                actor.Clips[clip.Name] = (start, end - start + 1);
+            }
+            foreach (var child in visual.Children.Where(c => c.ParentMesh == 0))
+            {
+                var c = BuildGpu(child.Sid, child.Material);
+                if (c != null) actor.Attached.Add(c);
+            }
+            return actor;
+        }
+    }
+}

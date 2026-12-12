@@ -175,6 +175,7 @@ One person, part-time, with AI coding help. Each phase has an exit check.
 - [ ] Terrain and seasons, DDS textures (confirm BCn on Apple silicon; transcode if not), instanced skinned units, RTS camera with **trackpad gestures**, selection, fog, minimap, water.
 
 **Exit:** **10,000 animated units at 60 fps** on an M-series MacBook Air.
+**Status:** The GPU-skinned Entities Graphics benchmark renders 10,000 units (16,066 mesh instances) at 1920×1080 with hard shadows and 4× MSAA. A 10-second run on an Apple M4 measured 145.4 fps in the RTS view and 137.2 fps in the wide view; this does not yet verify the MacBook Air exit target. The RTS camera has scripted movement checks and a macOS gesture plugin, but real trackpad input still needs hands-on testing. Terrain, selection, fog, minimap and water remain open.
 
 ### P4 — Random map generator (6–8 weeks)
 - [ ] Port the generator using `generator.cfg`, terrainmasks and `.pattern`; every terrain type including Islands.
