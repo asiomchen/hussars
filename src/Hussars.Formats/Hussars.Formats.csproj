@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Readers for the original file formats. No game logic here. -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <RootNamespace>Hussars.Formats</RootNamespace>
+    <CopyToUnity>true</CopyToUnity>
+  </PropertyGroup>
+</Project>

@@ -1,0 +1,9 @@
+[project]
+name = "hussars-research"
+version = "0.0.1"
+description = "Scripts for studying Cossacks 3 data formats (reads the user's own install; outputs stay local)"
+requires-python = ">=3.10"
+dependencies = []
+
+[tool.uv]
+package = false

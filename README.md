@@ -1,0 +1,82 @@
+# Hussars Engine
+
+A from-scratch, open-source engine that plays **Cossacks 3** natively on macOS (Apple silicon), built with Unity 6.7 LTS + DOTS. It uses the game data from **your own copy** of Cossacks 3; no game content is included here.
+
+> Not affiliated with or endorsed by GSC Game World. "Cossacks" is a trademark of its owner. You need a legally installed copy of Cossacks 3 (Steam or GOG) to use this.
+
+**Status:** Phase 0 (foundations). The full roadmap is in [docs/PLAN.md](docs/PLAN.md). The current focus is **single player**.
+
+## Layout
+
+```
+hussars/
+├── Hussars.slnx              ← .NET solution (engine code outside Unity)
+├── Directory.Build.props    ← shared C# settings (C# 9, nullable, output to .artifacts/)
+├── Directory.Build.targets  ← copies engine DLLs into the Unity project
+├── src/
+│   ├── Hussars.Formats/      ← readers for the original file formats (P1+)
+│   ├── Hussars.Importer/     ← finds your Cossacks 3 install, builds the cache
+│   ├── Hussars.Sim/          ← game rules (plain C#, no Unity)
+│   ├── Hussars.AI/           ← AI players
+│   └── Hussars.Headless/     ← command-line runner (no graphics)
+├── tests/Hussars.Tests/      ← xUnit tests
+├── unity/                   ← Unity 6.7 project (presentation)
+├── tools/
+│   ├── build_mac.sh         ← builds, signs and checks the macOS app
+│   └── research/            ← Python (uv) scripts for reverse-engineering formats
+└── docs/                    ← plan, legal notes, format docs
+```
+
+Engine libraries target **.NET Standard 2.1** so Unity can load them; they're built with `dotnet` and copied to `unity/Assets/Plugins/Hussars/` automatically.
+
+## Setup on your Mac (once)
+
+1. **.NET SDK 10:** `brew install --cask dotnet-sdk`, then check with `dotnet --version`.
+2. **Unity Hub + Unity 6.7 LTS** (Apple silicon editor) from unity.com. In the Hub's install options, keep **Mac Build Support (Mono)**. You'll need a free Unity account (Unity Personal).
+3. **uv** (for the research tools): `brew install uv`.
+
+## Phase 0 checklist
+
+```bash
+cd ~/Documents/projects/hussars
+dotnet test Hussars.slnx                           # 1. builds the engine libraries and runs tests
+dotnet run --project src/Hussars.Headless -- info  # 2. should print arm64 and find your game
+```
+
+3. **Unity setup (headless, one command).** Make sure you're signed in to Unity Hub with a Personal licence, and the project isn't open in Unity:
+   ```bash
+   bash tools/setup_unity.sh      # installs DOTS + URP packages, creates the boot scene (first run: several minutes)
+   ```
+   Prefer clicking? Unity Hub → Add → *Add project from disk* → `hussars/unity`, then use the **Hussars** menu: **1. Install packages**, **2. Create boot scene**.
+4. **Build, sign and verify the app:**
+   ```bash
+   bash tools/build_mac.sh
+   open build/mac/Hussars.app
+   ```
+
+**Phase 0 is done when** `Hussars.app` opens, shows "Hussars Engine 0.0.1 · P0", the architecture **Arm64**, and the path of your Cossacks 3 install, and `build_mac.sh` reports `arm64` and a valid signature.
+
+### About signing
+
+By default `build_mac.sh` signs **ad-hoc** (fine on your own Mac). For builds other people can open without warnings, you need an Apple Developer account ($99/yr). Set `HUSSARS_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)"` and the script signs with the hardened runtime. Notarization comes at release time (P9).
+
+## CI
+
+The GitHub Actions workflow is in `tools/ci/ci.yml` (it couldn't be written into `.github/` from here). Move it once:
+
+```bash
+mkdir -p .github/workflows && git mv -f tools/ci/ci.yml .github/workflows/ci.yml 2>/dev/null || mv tools/ci/ci.yml .github/workflows/ci.yml
+```
+
+## Commands
+
+```bash
+dotnet build Hussars.slnx                            # build engine libs (+ copy into Unity)
+dotnet test Hussars.slnx                             # run tests
+dotnet run --project src/Hussars.Headless -- info    # environment + install detection
+bash tools/setup_unity.sh                           # one-time Unity setup (packages, boot scene)
+bash tools/build_mac.sh                             # full macOS app build
+cd tools/research && uv run inventory.py            # list file types in your game data
+```
+
+Set `COSSACKS3_PATH` if your game is somewhere unusual.

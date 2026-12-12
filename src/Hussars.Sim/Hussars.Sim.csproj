@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Game rules. Plain C#, no Unity dependency, so it also runs headless. -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <RootNamespace>Hussars.Sim</RootNamespace>
+    <CopyToUnity>true</CopyToUnity>
+  </PropertyGroup>
+</Project>

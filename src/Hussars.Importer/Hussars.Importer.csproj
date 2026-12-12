@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Finds the user's Cossacks 3 install and (from P1) builds the import cache. -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <RootNamespace>Hussars.Importer</RootNamespace>
+    <CopyToUnity>true</CopyToUnity>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Hussars.Formats/Hussars.Formats.csproj" />
+  </ItemGroup>
+</Project>

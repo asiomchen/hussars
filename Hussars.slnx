@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Hussars.Formats/Hussars.Formats.csproj" />
+    <Project Path="src/Hussars.Importer/Hussars.Importer.csproj" />
+    <Project Path="src/Hussars.Sim/Hussars.Sim.csproj" />
+    <Project Path="src/Hussars.AI/Hussars.AI.csproj" />
+    <Project Path="src/Hussars.Headless/Hussars.Headless.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Hussars.Tests/Hussars.Tests.csproj" />
+  </Folder>
+</Solution>

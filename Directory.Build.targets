@@ -1,0 +1,10 @@
+<Project>
+  <!-- Libraries with <CopyToUnity>true</CopyToUnity> are copied into the Unity
+       project after every build, so Unity always uses the latest engine code. -->
+  <Target Name="HussarsCopyToUnity" AfterTargets="Build" Condition="'$(CopyToUnity)' == 'true'">
+    <Copy SourceFiles="$(TargetPath)"
+          DestinationFolder="$(MSBuildThisFileDirectory)unity/Assets/Plugins/Hussars/"
+          SkipUnchangedFiles="true" />
+    <Message Importance="high" Text="Hussars: copied $(TargetFileName) to unity/Assets/Plugins/Hussars/" />
+  </Target>
+</Project>

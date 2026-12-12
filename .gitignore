@@ -1,0 +1,51 @@
+# .NET build output
+.artifacts/
+bin/
+obj/
+*.user
+
+# Engine DLLs copied into Unity by Directory.Build.targets
+/unity/Assets/Plugins/Hussars/
+/unity/Assets/Plugins/Hussars.meta
+
+# Unity
+/unity/[Ll]ibrary/
+/unity/[Tt]emp/
+/unity/[Oo]bj/
+/unity/[Bb]uild/
+/unity/[Bb]uilds/
+/unity/[Ll]ogs/
+/unity/[Uu]ser[Ss]ettings/
+/unity/MemoryCaptures/
+/unity/*.csproj
+/unity/*.sln
+/unity/*.slnx
+/unity/.vs/
+/unity/.idea/
+/unity/.vscode/
+*.pidb.meta
+*.pdb.meta
+*.mdb.meta
+sysinfo.txt
+crashlytics-build.properties
+
+# Our build output
+/build/
+
+# Python (uv)
+.venv/
+__pycache__/
+*.pyc
+
+# Local game data, caches, extracted assets: never commit
+/cache/
+/extracted/
+*.dds
+*.actor
+*.tlf
+*.ogg
+
+# macOS / editors
+.DS_Store
+.idea/
+.vscode/

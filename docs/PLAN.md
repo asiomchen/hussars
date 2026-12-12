@@ -1,0 +1,248 @@
+# Native Cossacks 3 engine for macOS (Apple Silicon) — plan
+
+Name: **Hussars Engine** (repo `hussars`). Sister project: the **Hussars AI** mod for the original game (repo `hussars_ai`). The name avoids GSC trademarks.
+
+**Approach:** rebuild the engine from scratch the way C3 Unofficial does, on **the same stack: Unity + DOTS**. The engine ships **no game content**. Every player already owns Cossacks 3, and the engine reads the original files from their own install.
+
+**Priority: single player.** v1 is skirmish against the AI on random maps, plus save/load. Multiplayer is designed for, but built only after v1.
+
+---
+
+## 1. Comparison
+
+Same categories as C3 Unofficial's own comparison page (https://coordinator.c3-game.workers.dev/compare, which compares their Beta 0.4.0). The first two columns paraphrase that page; the third is this plan.
+
+### Platforms
+
+| | Cossacks 3 | C3 Unofficial | Hussars |
+|---|---|---|---|
+| Windows | ✓ | ✓ native x64 | ✓ later |
+| macOS | ✗ | ✓ native Apple silicon | ✓ **native Apple silicon, signed and notarized (primary)** |
+| Linux | Partial | ✓ native x64 | ✓ later |
+| Getting it | Steam or GOG | Free; launcher finds your Cossacks 3 folder | Free; finds your install, **reads files directly (works from the Mac Steam download, no Windows exe needed)** |
+
+### Engine
+
+| | Cossacks 3 | C3 Unofficial | Hussars |
+|---|---|---|---|
+| Engine | GSC in-house (Delphi, DWScript game logic) | New engine on **Unity + DOTS**, built for very large battles | **Unity 6 LTS + DOTS** (Entities, Burst, Jobs) |
+| Source | Closed | Not published | **Open source** |
+| Headless simulation | — | Not stated | ✓ **AI-vs-AI games without graphics, for testing** |
+
+### Single player (our priority)
+
+| | Cossacks 3 | C3 Unofficial | Hussars v1 |
+|---|---|---|---|
+| AI | 5 difficulty levels; weak on water | 5 levels; plays the whole game incl. naval warfare and island landings | 5 levels; vanilla-like baseline, then **Hussars AI** (water, fleets, landings) |
+| Maps | Up to Huge | Adds giant, colossal, titanic; 18th-century ships | Original sizes first; bigger later |
+| Match rules | Original | Adds Back to War rules, pre-start pause, hidden names/scores | Original rules first |
+| Save / load | ✓ | Breaks between betas | ✓ **versioned saves** |
+| Camera | Rotation only via hidden chat command | Free rotation, touchpad support | Free rotation, **trackpad-first (MacBook)** |
+| Interface | Original | Optional helpers (badges over buildings and ships) | Original look; optional helpers |
+| Campaigns / historical battles | ✓ | Not stated | After v1 |
+| Map editor | Limited | Fuller editor (selection tools, mirroring, templates, history) | After v1 |
+| Mods | Steam Workshop | Workshop; partial support for original mods; advanced mods planned | Luau mods after v1 |
+
+### Online play (after v1)
+
+| | Cossacks 3 | C3 Unofficial | Hussars (planned) |
+|---|---|---|---|
+| Network model | Lockstep | **Authoritative server**; each player gets only what they can see | Authoritative server, like C3 |
+| Network technology | GSC online server | Valve GameNetworkingSockets, TURN relay fallback | Same (GameNetworkingSockets + TURN) |
+| Finding games | Rooms, ranked, quick match | Rooms browser, global chat, Steam/Discord sign-in | Rooms browser |
+| Dedicated servers | Community LAN server only | Anyone can host; Docker image | Headless server build (the headless sim is a head start) |
+| Match size | Up to 8 players | 16 players, 4 spectators, 8 teams | 8 players first |
+| Rejoin / spectate / replays | No rejoin; limited spectating; replays | Rejoin; live/delayed spectating; replays with seek and rewind | Later |
+
+**Why the same stack makes sense:**
+- It's **proven for this exact game**: C3 Unofficial (built "extensively" with AI help, by its own disclosure) went from a first demo (Oct 28, 2026) to native Mac, Windows and Linux betas in about six weeks.
+- Unity builds natively for Apple silicon and renders with **Metal**; DOTS handles tens of thousands of units.
+- Following C3's **authoritative-server** model for later multiplayer means the simulation **doesn't need bit-identical results across ARM and x86**. That removes the hardest constraint of lockstep (fixed-point maths everywhere) and keeps single-player development simple.
+
+**What we do differently:** Mac-first with signed builds; no dependency on the Windows exe; open source; a headless simulation shared with Hussars AI.
+
+**Trade-offs of Unity:** Unity Personal is free up to $200,000 revenue/funding per year, far above a free fan project. The engine is closed and its terms can change, so the game rules live in plain C# (`src/`) and Unity is used for presentation.
+
+---
+
+## 2. Ground rules
+
+1. **Users bring the game:** Steam on macOS, Windows or Linux, and GOG. The importer never runs `cossacks.exe` or the editor.
+2. **Nothing from GSC in the repo or builds.** The import cache stays on the user's machine.
+3. **Game logic is rewritten, not emulated.** The original scripts in `data/scripts` are the **specification**; unit data is imported from the files.
+4. **Close to the original, not bit-exact.**
+5. **Reproducible single-player runs:** the same seed on the same machine gives the same game. That's needed for AI testing and saves; cross-machine determinism isn't.
+
+---
+
+## 3. Architecture
+
+```
+ user's Cossacks 3 install (read-only)
+          │
+          ▼
+ ┌────────────────┐  first run / after game updates   ~/Library/Application Support/Hussars/cache/
+ │ Importer (C#)  │ ───────────────────────────────▶  units, nations, meshes, textures,
+ └────────────────┘                                   animations, sounds, locale, generator data
+                                                                    │
+ ┌──────────────────────────── Hussars (Unity 6 + DOTS) ─────────────┴────────────────────┐
+ │ Simulation (C#, Burst, ECS)        │ Presentation                                      │
+ │ 32 ticks/s · seeded RNG            │ URP on Metal · Entities Graphics                  │
+ │ movement · flow-field pathfinding  │ GPU-instanced units · terrain · water · fog       │
+ │ formations · combat · economy      │ UI Toolkit HUD with original textures             │
+ │ map generator · save/load          │ audio · input (trackpad-first) · menus            │
+ │ AI (vanilla-like + Hussars AI)     │                                                   │
+ └────────────────────────────────────┴───────────────────────────────────────────────────┘
+   after v1: authoritative server (headless build) · GameNetworkingSockets + TURN · Luau mods
+```
+
+### Stack
+
+| Part | Choice |
+|---|---|
+| Engine | **Unity 6 LTS** (latest LTS at P0), Apple silicon editor |
+| Simulation | **DOTS**: Entities, Burst, Jobs; core rules in plain C# so they also run headless |
+| Rendering | URP + Entities Graphics, GPU instancing; Metal on macOS |
+| UI | UI Toolkit, skinned with the original HUD textures |
+| Saves | Versioned binary snapshots of the ECS world |
+| Format research | **Python with uv** (as in Hussars AI), ImHex / Kaitai, Blender |
+| CI | GitHub Actions, macOS arm64 runner |
+| After v1 | GameNetworkingSockets + TURN, authoritative headless server, Luau for mods |
+
+### Repo layout
+
+```
+hussars/
+├── unity/                    ← Unity project (presentation, UI, audio, input, import UI)
+├── src/                      ← plain C# libraries
+│   ├── Hussars.Formats/       readers for each original file format
+│   ├── Hussars.Importer/      find install, check version, build cache
+│   ├── Hussars.Sim/           rules, map generator, save/load
+│   ├── Hussars.AI/            AI players
+│   └── Hussars.Headless/      AI-vs-AI games without graphics
+├── tools/                    ← Python (uv) format research scripts
+├── docs/formats/             ← our documentation of every reversed format
+└── tests/                    ← unit tests + parity tests vs the original
+```
+
+---
+
+## 4. What the importer reads
+
+From `data/` (~7.7 GB). Status as known from the Cossacks 3 Almanac:
+
+| Data | Where | Format | Status |
+|---|---|---|---|
+| Stats, constants, nations, upgrades | `scripts/`, `objects/*.parser` | Text, cp1251 key-value | Understood |
+| Localisation | `locale/` | `.loc` / `.lng` | Understood |
+| Animation tracks | `animations/*.aaf` | Text (32 frames = 1 game-second) | Understood |
+| Map generator | `gen/` | `generator.cfg`, `.tga`, `.bmp` | Mostly understood |
+| Placement stamps | `pattern/*.pattern` | Binary, documented | Understood |
+| Textures | `materials/`, `terrain/`, `hud/` | `.dds`, `.mat` | DDS standard; `.mat` to reverse |
+| **3D models** | `actors/` (5,220 files) | `.actor`, `.tlf`, `.lib` | **Undocumented: biggest risk** |
+| Sounds | `sounds/` | `.ogg` + `.snd` | OGG standard; index to reverse |
+| Particles, env, water | `pfx/`, `env/`, `water/` | Mixed | Reverse or recreate |
+| Historical maps | `maps/*.map` | Binary | After v1 |
+| DLC | `dlcs/*/data` | Same formats | Same importer |
+
+---
+
+## 5. Milestones (single player first)
+
+One person, part-time, with AI coding help. Each phase has an exit check.
+
+### P0 — Foundations (2 weeks)
+- [ ] Unity 6 LTS + DOTS project on the Mac; plain C# solution in `src/`; CI building an arm64 app.
+- [ ] Licence; neutral name; "requires your own copy of Cossacks 3" notice; legal basics (EU Software Directive Art. 6 on interoperability; advice before public release).
+- [ ] Optional: contact the C3 Unofficial developer (Discord) about sharing format notes.
+
+**Exit:** an empty signed arm64 `.app` opens on your Mac.
+
+### P1 — Importer + game data (3–5 weeks)
+- [ ] Find installs; fingerprint the game version; import units, nations, upgrades, locale, animations.
+
+**Exit:** imported data matches the almanac's `data.json` for every base-game unit.
+
+### P2 — 3D formats (6–10 weeks, highest risk)
+- [ ] Document `.lib`, `.actor`/`.tlf`, `.mat`; Python exporter to glTF for Blender; C# loader into Unity; skeletal animation tied to `.aaf`.
+- [ ] Placeholders if stuck, so other phases continue.
+
+**Exit:** a peasant, a musketeer, a horse and a town centre animate correctly in Unity.
+
+### P3 — Rendering (6–8 weeks)
+- [ ] Terrain and seasons, DDS textures (confirm BCn on Apple silicon; transcode if not), instanced skinned units, RTS camera with **trackpad gestures**, selection, fog, minimap, water.
+
+**Exit:** **10,000 animated units at 60 fps** on an M-series MacBook Air.
+
+### P4 — Random map generator (6–8 weeks)
+- [ ] Port the generator using `generator.cfg`, terrainmasks and `.pattern`; every terrain type including Islands.
+
+**Exit:** maps recognisably match the original for the same settings.
+
+### P5 — Simulation core (3–4 months)
+- [ ] 32 ticks/s, seeded RNG; movement, flow-field pathfinding (land, then water), formations.
+- [ ] Combat and economy, with formulas from the scripts.
+- [ ] `Hussars.Headless`: `hussars-headless --seed 42 --map islands --ai 2 --minutes 30`.
+
+**Exit (parity tests):** fixed scenarios match the original within tolerances (e.g. 100 pikemen vs 100 musketeers; gathering rates; build and train times). The same seed on the same machine replays identically.
+
+### P6 — Playable skirmish (2–3 months)
+- [ ] Orders, hotkeys, control groups; HUD; lobby with the original map settings and 5 AI difficulties; pause and game speed; victory/defeat; sound and music.
+- [ ] **Save and load** (versioned).
+
+**Exit:** a full land skirmish from lobby to victory, saved and resumed halfway, on your MacBook Air.
+
+### P7 — AI (2–3 months)
+- [ ] Vanilla-like baseline modelled on `progresseconomicai.inc` / `progresswarai.inc`, five difficulty levels.
+- [ ] Hussars AI ideas: water detection, early ports, fleets, transports, landings, targeting.
+- [ ] Overnight AI-vs-AI batches.
+
+**Exit:** the AI completes land **and** island games, with at least one landing per island game.
+
+### P8 — Naval and depth (2–3 months)
+- [ ] All ships, naval formations, shore bombardment; walls, towers; mercenaries; all 24 nations; DLC.
+
+### P9 — v1 release: single player (1 month)
+- [ ] Signed and notarized `.app` (Apple Developer account, $99/yr); first-run import flow; re-import after game updates.
+
+**v1 ≈ 12–18 months part-time.**
+
+### After v1 (in this order, unless priorities change)
+1. Historical battles and campaigns (needs the `.map` format).
+2. Map editor.
+3. Luau mods.
+4. Windows and Linux builds.
+5. Multiplayer on C3's model: authoritative headless server, GameNetworkingSockets + TURN, rooms browser; then rejoin, spectating, replays.
+
+---
+
+## 6. Validation
+
+- **Data oracle:** the almanac's extracted data checks the importer.
+- **Parity scenarios:** the same tests in the original (Windows/Parallels/CrossOver) and in Hussars; results in `tests/parity/`.
+- **Headless regression:** every change runs a fixed batch of seeded AI-vs-AI games; win rates and timings stay within bounds.
+
+---
+
+## 7. Risks
+
+| Risk | Impact | Mitigation |
+|---|---|---|
+| `.actor`/`.tlf` too hard to reverse | No original models | Time-box P2; placeholders; share notes with modders |
+| Legal | Takedown | No shipped content; user-side import; neutral name; advice before release |
+| Unity terms change | Cost or lock-in | Rules in plain C#; Unity for presentation |
+| Game feel differs | Players reject it | Parity tests; scripts as spec |
+| Game updates change formats | Import breaks | Version fingerprints; importer tests |
+| Overlap with C3 Unofficial | Duplicate effort | Mac-first, open source, headless AI lab; open to collaboration |
+| Solo, multi-year scope | Burnout | Each phase ships something usable |
+
+---
+
+## 8. Sources
+
+- C3 Unofficial comparison (Beta 0.4.0): https://coordinator.c3-game.workers.dev/compare
+- C3 Unofficial downloads and notes: https://www.moddb.com/mods/c3-unofficial
+- No Mac version / "missing executable": Steam discussions for app 333420
+- Cossacks 3 Almanac: https://github.com/Avatarchik/cossacks-3-almanac
+- Unity pricing (Personal up to $200k): https://unity.com/pricing-updates
+- Unity ECS as core packages: https://discussions.unity.com/t/ecs-development-status-for-unity-6-6/1724480
