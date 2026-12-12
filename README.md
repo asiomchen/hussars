@@ -4,7 +4,7 @@ A from-scratch, open-source engine that plays **Cossacks 3** natively on macOS (
 
 > Not affiliated with or endorsed by GSC Game World. "Cossacks" is a trademark of its owner. You need a legally installed copy of Cossacks 3 (Steam or GOG) to use this.
 
-**Status:** Phase 1 done (importer + game data). The full roadmap is in [docs/PLAN.md](docs/PLAN.md). The current focus is **single player**.
+**Status:** Phase 1 done (importer + game data); Phase 2 (3D formats) under way: units and buildings render and animate in Unity. The full roadmap is in [docs/PLAN.md](docs/PLAN.md). The current focus is **single player**.
 
 ## Layout
 
@@ -92,6 +92,7 @@ dotnet test Hussars.slnx                             # run tests
 dotnet run --project src/Hussars.Headless -- info    # environment, install detection, cache status
 dotnet run --project src/Hussars.Headless -- import  # build the import cache (add --out file.json to write elsewhere)
 dotnet run --project src/Hussars.Headless -- parity <almanac data.json>   # P1 exit check
+bash tools/preview_models.sh                          # P2 check: Unity renders units + town centre to build/preview/
 bash tools/setup_unity.sh                           # one-time Unity setup (packages, boot scene)
 bash tools/build_mac.sh                             # full macOS app build
 cd tools/research && uv run inventory.py            # list file types in your game data

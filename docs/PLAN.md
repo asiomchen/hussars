@@ -165,10 +165,11 @@ One person, part-time, with AI coding help. Each phase has an exit check.
 **Done:** 714/714 units match; the remaining differences are almanac misreadings of the scripts, listed in [formats/scripts.md](formats/scripts.md). The scripts are run by a small DWScript interpreter rather than parsed as text.
 
 ### P2 — 3D formats (6–10 weeks, highest risk)
-- [ ] Document `.lib`, `.actor`/`.tlf`, `.mat`; Python exporter to glTF for Blender; C# loader into Unity; skeletal animation tied to `.aaf`.
+- [x] Document `.lib`, `.actor`/`.tlf`, `.mat`; C# loader into Unity; skeletal animation tied to `.aaf`. (Research readers export OBJ instead of glTF; enough to check shapes.)
 - [ ] Placeholders if stuck, so other phases continue.
 
 **Exit:** a peasant, a musketeer, a horse and a town centre animate correctly in Unity.
+**Status:** `tools/preview_models.sh` renders all four from the user's install, with textures and the walk cycle (rider and horse in sync). Not done yet: morph-animated `.osm` (sails, banners), build/damage mesh variants, DXT3 textures (6 pines), nation colour. Formats: [formats/](formats/).
 
 ### P3 — Rendering (6–8 weeks)
 - [ ] Terrain and seasons, DDS textures (confirm BCn on Apple silicon; transcode if not), instanced skinned units, RTS camera with **trackpad gestures**, selection, fog, minimap, water.
