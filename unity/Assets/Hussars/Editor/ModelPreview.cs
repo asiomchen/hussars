@@ -17,7 +17,7 @@ namespace Hussars.EditorTools
     public static class ModelPreview
     {
         private static readonly string[] Units = { "peaaus", "musketeeraus", "hussar" };
-        private const string Building = "auscen";
+        private static readonly string Building = Environment.GetEnvironmentVariable("HUSSARS_PREVIEW_BUILDING") ?? "auscen"; // debug: any building sid
         private const string Banner = "ausbla"; // the blacksmith, with a script-attached ausblaanim morph (the town centre has none)
         private static readonly int[] Frames = { 0, 6, 12, 18 }; // clip frames into "walk"
 
@@ -85,8 +85,11 @@ namespace Hussars.EditorTools
             var building = builder.Build(Building);
             if (building != null)
             {
+                if (Environment.GetEnvironmentVariable("HUSSARS_PREVIEW_NOCULL") != null) // debug: are some faces wound the wrong way?
+                    foreach (var r in building.GetComponentsInChildren<MeshRenderer>()) r.sharedMaterial.SetFloat("_Cull", 0);
                 building.transform.position = new Vector3(40, 0, 0);
-                Shoot(camera, new Vector3(40 - 28, 18, -38), new Vector3(40, 8, 0), Path.Combine(dir, "auscen.png"));
+                Shoot(camera, new Vector3(40 - 28, 18, -38), new Vector3(40, 8, 0), Path.Combine(dir, Building + ".png"));
+                Shoot(camera, new Vector3(40 + 30, 16, -30), new Vector3(40, 8, 0), Path.Combine(dir, Building + "_b.png"));
             }
 
             // Morph animation (ship sail, blacksmith) at two times, and a pine with a DXT3 texture.

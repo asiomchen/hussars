@@ -20,7 +20,7 @@ All counts come from the header. `V` = vertices, `T` = triangles, `U` = UVs, `B`
 | 20 | 4 | u32 | `U`, UV count | confirmed |
 | 24 | 12 V | 3 x f32 | Vertex positions (x, y, z), bind pose, Z up | confirmed |
 | next | 12 T | 3 x u32 | Triangle position indices (into positions) | confirmed |
-| next | 8 U | 2 x f32 | UVs (u, v). Range about -0.01 to 4.05, so textures tile; v not verified as flipped or not | likely |
+| next | 8 U | 2 x f32 | UVs (u, v). Range about -0.01 to 4.05, so textures tile; v is bottom-up: use 1 - v (verified on `.osm`, see osm.md) | likely |
 | next | 12 T | 3 x u32 | Triangle UV indices (into UVs), parallel to the position triangles | confirmed |
 | next | variable | see below | Per-vertex skin binding, V records | confirmed |
 | next | 28 B F | see below | Bone transforms, bone-major | confirmed |
@@ -77,7 +77,7 @@ Playback speed in game seconds is defined by the `.aaf` (32 frames per second) a
 
 - Axes: game `(x, y, z)` → Unity `(x, z, y)`. A bone's stored quaternion `(x, y, z, w)` becomes the Unity bone rotation `(x, z, y, w)`. That is the inverse rotation, mirrored. Bones are flat children of the model root with identity bind poses.
 - Winding: by signed volume, `.oss` triangles are counter-clockwise seen from outside in game axes, the opposite of `.osm`. After the axis swap (a mirror), `.oss` needs its triangles reversed for Unity and `.osm` doesn't.
-- UVs: use as stored. The UVs are top-left based, and raw DDS rows land in Unity bottom-up, so the two cancel.
+- UVs: flip V (`1 - v`) when sampling a DDS loaded as stored (top row first). Earlier notes said to use them as stored; that was never verified and mapped every building and unit texture wrongly.
 - Horses and other attachments share the rider's origin and play the same clip names from the rider's `.aaf`. They need no offset (see `actor.md`, `autochildrenproperty`).
 
 ## Open questions

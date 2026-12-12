@@ -147,8 +147,9 @@ namespace Hussars.Game.Models
             {
                 vertices[i] = position(i);
                 var t = uvs[corners.UvOf[i]];
-                // No V flip: the game's UVs are top-left based, and raw DDS rows land in Unity bottom-up, which cancels out.
-                uv[i] = new Vector2(t.X, t.Y);
+                // V flipped: raw DDS rows (top row first) land at Unity's v = 0, but the game's v = 0 is the bottom of the image.
+                // Checked on data: sampling a building atlas at 1 - v puts 0.1% of triangles on its black (unused) texels, v as stored 11%.
+                uv[i] = new Vector2(t.X, 1 - t.Y);
             }
             var indices = (int[])corners.Indices.Clone();
             if (flipWinding)

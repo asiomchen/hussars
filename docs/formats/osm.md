@@ -43,7 +43,7 @@ uv run osm.py <file.osm> [--obj out.obj]
 uv run osm.py --scan <dir>
 ```
 
-`--scan` result on `data/actors`: 3,897 ok, 0 failed; 3,796 plain, 101 with the colour block. The OBJ export writes frame 0 only, with `vt` V flipped (OBJ origin is bottom-left; whether the game's V is top-down is unverified, which only matters for how the texture is sampled).
+`--scan` result on `data/actors`: 3,897 ok, 0 failed; 3,796 plain, 101 with the colour block. The OBJ export writes frame 0 only, with `vt` V flipped (OBJ origin is bottom-left; the game's V is bottom-up: with the DDS rows in file order, a triangle's texel is at row `(1 - v) × height`. Verified on `polcen.osm` and `auscen.osm`: sampling the atlas that way lands 0.1% to 0.3% of triangles on black (unused) texels, v as stored 10% to 11%; trees agree less sharply because their textures are mostly transparent).
 
 ## In Unity
 
