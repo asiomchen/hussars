@@ -32,7 +32,7 @@ namespace Hussars.Game.Models
             if (!_catalog.TryGetValue(sid, out var visual) || visual.Meshes.Count == 0) return null;
             var mesh = visual.Meshes.FirstOrDefault(m => string.Equals(m.Name, visual.DefaultMeshName, StringComparison.OrdinalIgnoreCase))
                 ?? visual.Meshes.FirstOrDefault(m => m.Role == MeshRole.Finished) ?? visual.Meshes[0];
-            var file = mesh.Lods.FirstOrDefault()?.File;
+            var file = BestLod(mesh);
             if (file == null || !File.Exists(file))
             {
                 Problems.Add($"{sid}: mesh file missing");

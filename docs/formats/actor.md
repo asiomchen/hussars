@@ -46,7 +46,7 @@ Inherits `ref/ref<kind>.actor` (unit, building, buildingattach, buildingattachsh
 | Key | Meaning | Confidence |
 |---|---|---|
 | `ActorList.Items[i].Name` | mesh name, e.g. `auscen1.mesh` (matches `DefaultMeshName` / `Mesh[i]` order) | confirmed |
-| `ActorList.Items[i].LODList.Items[j].MeshObjects.LoadFromFile` | mesh file. 3,949 `.osm` and 327 `.oss` references; LOD index 0 in 4,172 uses, 1 in 104 | confirmed |
+| `ActorList.Items[i].LODList.Items[j].MeshObjects.LoadFromFile` | mesh file. 3,949 `.osm` and 327 `.oss` references; LOD index 0 in 4,172 uses, 1 in 104. In those 104 actors (buildings of the Dutch, Danish, Saxon and other nations) LOD 0 is a 24-vertex stub (`<name>b.osm`, about 660 bytes) and LOD 1 is the real model, so the engine loads the largest LOD file (`ModelBuilder.BestLod`), not the first | confirmed |
 | `LODList.Items[j].DistanceMin/Max`, `FrameInterpolation` | LOD range; `afpNone` (static), `afpLinear` (frame morph), `afpLSkin` (skinned, 269 actors) | likely |
 | `Animations.LoadFromFile` | `.aaf` clip table (317 actors), see `aaf.md` | confirmed |
 | `TransformationFrameList.LoadFromFile` | `.tlf` (19 actors, see below) | confirmed |

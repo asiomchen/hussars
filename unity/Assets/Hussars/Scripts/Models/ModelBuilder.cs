@@ -57,7 +57,7 @@ namespace Hussars.Game.Models
             }
             // shortcut: the finished mesh at LOD 0; construction/death stages (MeshRole) and LODs come with the game view.
             var mesh = visual.Meshes.FirstOrDefault(m => m.Role == MeshRole.Finished) ?? visual.Meshes[0];
-            var file = mesh.Lods.FirstOrDefault()?.File;
+            var file = BestLod(mesh);
             if (file == null || !File.Exists(file))
             {
                 Problems.Add($"{sid}: mesh file missing");
@@ -163,6 +163,13 @@ namespace Hussars.Game.Models
             mesh.RecalculateBounds();
             return mesh;
         }
+
+        /// <summary>
+        /// The most detailed LOD file. Buildings of 104 actors (the Dutch, Danish and Saxon ones among them) list a 24-vertex stub
+        /// (<c>...b.osm</c>) as LOD 0 and the real model as LOD 1, so "first LOD" drew nothing. The biggest file is the real one.
+        /// </summary>
+        internal static string? BestLod(MeshVisual mesh) =>
+            mesh.Lods.Select(l => l.File).Where(File.Exists).OrderByDescending(f => new FileInfo(f).Length).FirstOrDefault();
 
         /// <summary>Winter swaps materials only (docs/formats/buildings.md): the mesh's winter entry at the index of its default summer one.</summary>
         public bool Winter;
