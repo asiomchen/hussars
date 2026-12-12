@@ -130,8 +130,8 @@ Shader "Hussars/Actor"
             #endif
                 half3 n = normalize(i.nrmWS);
                 Light l = GetMainLight(TransformWorldToShadowCoord(i.posWS));
-                // Same 0.6 sun + ambient split as the terrain, so bright textures do not clip. unity_AmbientSky, not SampleSH: SH was ~black for runtime-set ambient.
-                half3 light = l.color * (0.6h * saturate(dot(n, l.direction)) * l.shadowAttenuation) + unity_AmbientSky.rgb;
+                // unity_AmbientSky, not SampleSH: SH was ~black for runtime-set ambient. Values: see GameLook.cs.
+                half3 light = l.color * (saturate(dot(n, l.direction)) * l.shadowAttenuation) + unity_AmbientSky.rgb;
                 return half4(albedo * light * HussarsFog(i.posWS), 1);
             }
             ENDHLSL

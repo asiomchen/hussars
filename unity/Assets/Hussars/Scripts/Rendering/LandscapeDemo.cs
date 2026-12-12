@@ -196,12 +196,8 @@ namespace Hussars.Game.Rendering
             _rig.StartDistance = _views[0].Distance;
             _rig.Init();
 
-            var sun = new GameObject("Sun").AddComponent<Light>();
-            sun.type = LightType.Directional;
-            sun.shadows = LightShadows.Hard;
-            sun.transform.rotation = Quaternion.Euler(50, -30, 0);
-            RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
-            RenderSettings.ambientLight = new Color(0.45f, 0.47f, 0.5f);
+            GameLook.AddSun();
+            GameLook.AddPostProcessing(cam);
         }
 
         /// <summary>Camera focus on the middle of the player's own units.</summary>
