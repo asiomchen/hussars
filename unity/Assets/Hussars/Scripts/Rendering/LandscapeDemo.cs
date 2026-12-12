@@ -35,7 +35,11 @@ namespace Hussars.Game.Rendering
             ("forest_close", 80, 80, 35),
         };
 
+        private const float UnitSight = 18, BuildingSight = 28; // tiles
+
         private RtsCameraController _rig = null!;
+        private FogOfWar _fog = null!;
+        private UnitSelection _selection = null!;
         private string? _shots;
         private float _next;
         private int _shot;
@@ -61,8 +65,13 @@ namespace Hussars.Game.Rendering
             MapLandscape.Build(map, install);
             BuildWater(map);
             var builder = new ModelBuilder(ActorCatalog.Load(install, new List<string>()));
-            var (units, scenery, buildings, meshes) = SpawnObjects(objects, builder);
             SetupCamera(map);
+            _fog = gameObject.AddComponent<FogOfWar>();
+            _fog.Init(map.Width, map.Height);
+            _selection = _rig.gameObject.AddComponent<UnitSelection>();
+            var (units, scenery, buildings, meshes) = SpawnObjects(objects, builder);
+            _fog.Refresh();
+            Debug.Log($"[Hussars] fog: {_fog.Sources.Count} sources, {_selection.Units.Count} selectable units, {_fog.VisibleTiles} visible tiles");
             Debug.Log($"[Hussars] landscape {_mapName}: {map.Width}x{map.Height}, {objects.Count} saved objects; rendered {units} units, {scenery} scenery, {buildings} buildings, {meshes} meshes");
             foreach (var problem in builder.Problems.Take(15)) Debug.LogWarning("[Hussars] " + problem);
             _shots = Environment.GetEnvironmentVariable("HUSSARS_LANDSCAPE_OUT");
@@ -84,7 +93,7 @@ namespace Hussars.Game.Rendering
             water.GetComponent<MeshRenderer>().sharedMaterial = material;
         }
 
-        private static (int Units, int Scenery, int Buildings, int Meshes) SpawnObjects(IReadOnlyList<MapObject> objects, ModelBuilder builder)
+        private (int Units, int Scenery, int Buildings, int Meshes) SpawnObjects(IReadOnlyList<MapObject> objects, ModelBuilder builder)
         {
             var em = World.DefaultGameObjectInjectionWorld.EntityManager;
             var renderedUnits = 0;
@@ -104,9 +113,19 @@ namespace Hussars.Game.Rendering
                 var placed = group.ToArray();
                 foreach (var item in placed)
                 {
-                    if (item.Category == "units") renderedUnits++;
+                    var mine = item.Owner == "player0";
+                    var position = new Vector3(item.X, item.Y, item.Z);
+                    if (item.Category == "units")
+                    {
+                        renderedUnits++;
+                        if (mine) { _selection.Units.Add(position); _fog.Sources.Add((position, UnitSight)); }
+                    }
                     else if (item.Category == "env") renderedScenery++;
-                    else renderedBuildings++;
+                    else
+                    {
+                        renderedBuildings++;
+                        if (mine) _fog.Sources.Add((position, BuildingSight));
+                    }
                 }
                 foreach (var mesh in new[] { actor }.Concat(actor.Attached))
                 {
@@ -166,6 +185,15 @@ namespace Hussars.Game.Rendering
             RenderSettings.ambientLight = new Color(0.45f, 0.47f, 0.5f);
         }
 
+        /// <summary>Camera focus on the middle of the player's own units.</summary>
+        private (string Name, float X, float Z, float Distance) OwnArmyView(float distance)
+        {
+            var sum = Vector3.zero;
+            foreach (var unit in _selection.Units) sum += unit;
+            var centre = sum / Mathf.Max(1, _selection.Units.Count);
+            return ("own", centre.x, centre.z, distance);
+        }
+
         private void Update()
         {
             if (string.IsNullOrEmpty(_shots) || Time.realtimeSinceStartup < _next) return;
@@ -183,17 +211,23 @@ namespace Hussars.Game.Rendering
                 File.WriteAllText(Path.Combine(_shots, "result.txt"), result + Environment.NewLine);
                 Debug.Log("[Hussars] " + result);
                 _phase = 2;
+                _fog.Enabled = false; // the scenery views show everything; fog and selection get their own shots below
                 _next = Time.realtimeSinceStartup + 0.2f;
                 return;
             }
-            if (_shot >= _views.Length) { Application.Quit(); return; }
-            var view = _views[_shot++];
+            var extra = _shot - _views.Length; // 0 = fog overview, 1 = selected army under fog
+            if (extra >= 2) { Application.Quit(); return; }
+            var view = extra < 0 ? _views[_shot] : OwnArmyView(extra == 0 ? 200 : 45);
+            var name = extra < 0 ? view.Name : extra == 0 ? "fog" : "selection";
+            _shot++;
+            if (extra >= 0) { _fog.Refresh(); _fog.Enabled = true; }
+            if (extra == 1) _selection.SelectInRect(new Rect(0, 0, Screen.width, Screen.height), false);
             var model = _rig.Model;
             model.X = model.TargetX = view.X;
             model.Z = model.TargetZ = view.Z;
             model.LogDist = model.TargetLogDist = math.log(view.Distance);
             _rig.Apply(default, 0);
-            ScreenCapture.CaptureScreenshot(Path.Combine(_shots, view.Name + ".png"));
+            ScreenCapture.CaptureScreenshot(Path.Combine(_shots, name + ".png"));
             _next = Time.realtimeSinceStartup + 0.9f;
         }
 

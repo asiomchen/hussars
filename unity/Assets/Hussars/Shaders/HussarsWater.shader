@@ -12,18 +12,20 @@ Shader "Hussars/Water"
             #pragma vertex vert
             #pragma fragment frag
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "HussarsFog.hlsl"
             CBUFFER_START(UnityPerMaterial)
                 half4 _BaseColor;
             CBUFFER_END
             struct Attributes { float4 positionOS : POSITION; };
-            struct Varyings { float4 positionCS : SV_POSITION; };
+            struct Varyings { float4 positionCS : SV_POSITION; float3 positionWS : TEXCOORD0; };
             Varyings vert(Attributes i)
             {
                 Varyings o;
-                o.positionCS = TransformObjectToHClip(i.positionOS.xyz);
+                o.positionWS = TransformObjectToWorld(i.positionOS.xyz);
+                o.positionCS = TransformWorldToHClip(o.positionWS);
                 return o;
             }
-            half4 frag(Varyings i) : SV_Target { return _BaseColor; }
+            half4 frag(Varyings i) : SV_Target { return half4(_BaseColor.rgb * HussarsFog(i.positionWS), 1); }
             ENDHLSL
         }
     }

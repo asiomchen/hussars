@@ -97,6 +97,7 @@ Shader "Hussars/Actor"
             #pragma fragment frag
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "HussarsFog.hlsl"
 
             struct Varyings
             {
@@ -130,7 +131,7 @@ Shader "Hussars/Actor"
                 half3 n = normalize(i.nrmWS);
                 Light l = GetMainLight(TransformWorldToShadowCoord(i.posWS));
                 half3 light = l.color * (saturate(dot(n, l.direction)) * l.shadowAttenuation) + SampleSH(n);
-                return half4(albedo * light, 1);
+                return half4(albedo * light * HussarsFog(i.posWS), 1);
             }
             ENDHLSL
         }

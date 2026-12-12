@@ -16,6 +16,8 @@ Shader "Hussars/TerrainBlend"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
+            #include "HussarsFog.hlsl"
+
             TEXTURE2D_ARRAY(_TileTex); SAMPLER(sampler_TileTex);
 
             struct Attributes
@@ -55,7 +57,7 @@ Shader "Hussars/TerrainBlend"
                 half3 albedo = lerp(lerp(a, c, uv.x), lerp(b, d, uv.x), uv.y);
                 Light light = GetMainLight(TransformWorldToShadowCoord(i.positionWS));
                 half diffuse = saturate(dot(normalize(i.normalWS), light.direction)) * light.shadowAttenuation;
-                return half4(albedo * (0.4h + 0.6h * diffuse) * light.color, 1);
+                return half4(albedo * (0.4h + 0.6h * diffuse) * light.color * HussarsFog(i.positionWS), 1);
             }
             ENDHLSL
         }
