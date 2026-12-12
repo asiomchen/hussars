@@ -74,7 +74,7 @@ namespace Hussars.Game.Models
                 return null;
             }
 
-            var material = new Material(MaterialFor(materialOverride ?? mesh.Material)) { name = sid };
+            var material = new Material(MaterialFor(materialOverride ?? SeasonMaterial(mesh))) { name = sid };
             if (oss != null)
             {
                 var boneTexture = new Texture2D(BoneTexture.Width(oss), BoneTexture.Height(oss), TextureFormat.RGBAFloat, false, linear: true)

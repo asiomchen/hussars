@@ -65,7 +65,7 @@ namespace Hussars.Game.Models
             }
 
             var go = new GameObject(sid);
-            var material = MaterialFor(materialOverride ?? mesh.Material);
+            var material = MaterialFor(materialOverride ?? SeasonMaterial(mesh));
             if (file.EndsWith(".oss", StringComparison.OrdinalIgnoreCase)) BuildSkinned(go, OssReader.Read(file), material, visual);
             else BuildStatic(go, OsmReader.Read(file), material, visual);
 
@@ -162,6 +162,18 @@ namespace Hussars.Game.Models
             mesh.RecalculateNormals(); // shortcut: normals split at UV seams; smooth across them if seams show in lighting
             mesh.RecalculateBounds();
             return mesh;
+        }
+
+        /// <summary>Winter swaps materials only (docs/formats/buildings.md): the mesh's winter entry at the index of its default summer one.</summary>
+        public bool Winter;
+
+        internal MaterialRef? SeasonMaterial(MeshVisual mesh)
+        {
+            if (!Winter || mesh.Material == null) return mesh.Material;
+            var at = 0;
+            for (var i = 0; i < mesh.SummerMaterials.Count; i++)
+                if (mesh.SummerMaterials[i].Name == mesh.Material.Name) { at = i; break; }
+            return at < mesh.WinterMaterials.Count ? mesh.WinterMaterials[at] : mesh.Material;
         }
 
         internal Material MaterialFor(MaterialRef? reference)

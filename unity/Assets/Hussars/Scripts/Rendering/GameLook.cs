@@ -29,7 +29,7 @@ namespace Hussars.Game.Rendering
         }
 
         /// <summary>Global post-processing: bloom, contrast 0.95 and vignette as in posteffects.lib, plus a tone-mapper to keep lit textures from clipping.</summary>
-        public static void AddPostProcessing(Camera camera)
+        public static void AddPostProcessing(Camera camera, bool winter = false)
         {
             camera.GetUniversalAdditionalCameraData().renderPostProcessing = true;
             var volume = new GameObject("Post-processing").AddComponent<Volume>();
@@ -41,7 +41,7 @@ namespace Hussars.Game.Rendering
             var tone = profile.Add<Tonemapping>();
             tone.mode.Override(TonemappingMode.Neutral);
             var adjust = profile.Add<ColorAdjustments>();
-            adjust.contrast.Override(-5f); // game: 0.95 around mid-grey
+            adjust.contrast.Override(winter ? -20f : -5f); // game: 0.95 around mid-grey, 0.8 for the "winter" item
             var vignette = profile.Add<Vignette>();
             vignette.intensity.Override(0.25f);
             vignette.smoothness.Override(0.6f);

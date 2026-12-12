@@ -41,6 +41,7 @@ namespace Hussars.Game.Rendering
         private FogOfWar _fog = null!;
         private UnitSelection _selection = null!;
         private Minimap _minimap = null!;
+        private bool _winter;
         private readonly string? _focusType = Environment.GetEnvironmentVariable("HUSSARS_LANDSCAPE_FOCUS"); // debug: extra close-up of this object type
         private Vector3? _focus;
         private string? _shots;
@@ -65,9 +66,11 @@ namespace Hussars.Game.Rendering
             var bytes = File.ReadAllBytes(path);
             var map = MapTerrainReader.Read(bytes, Path.GetFileName(path));
             var objects = MapTerrainReader.ReadObjects(bytes, Path.GetFileName(path));
-            MapLandscape.Build(map, install);
+            var winter = string.Equals(Environment.GetEnvironmentVariable("HUSSARS_LANDSCAPE_SEASON"), "Winter", StringComparison.OrdinalIgnoreCase);
+            _winter = winter;
+            MapLandscape.Build(map, install, winter ? "Winter" : "Summer");
             BuildWater(map);
-            var builder = new ModelBuilder(ActorCatalog.Load(install, new List<string>()));
+            var builder = new ModelBuilder(ActorCatalog.Load(install, new List<string>())) { Winter = winter };
             SetupCamera(map);
             _fog = gameObject.AddComponent<FogOfWar>();
             _fog.Init(map.Width, map.Height);
@@ -205,7 +208,7 @@ namespace Hussars.Game.Rendering
             _rig.Init();
 
             GameLook.AddSun();
-            GameLook.AddPostProcessing(cam);
+            GameLook.AddPostProcessing(cam, _winter);
         }
 
         /// <summary>Camera focus on the middle of the player's own units.</summary>

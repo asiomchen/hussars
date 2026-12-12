@@ -16,13 +16,14 @@ namespace Hussars.Game.Rendering
         private const int ChunkSize = 32;
         private const int TextureSize = 512; // source DDS mip 1; one array format for all tile materials
 
-        public static GameObject Build(MapTerrain map, GameInstall install)
+        /// <param name="season">"Summer" or "Winter", a terrain preset name (Autumn and Spring use Summer's tiles in the game).</param>
+        public static GameObject Build(MapTerrain map, GameInstall install, string season = "Summer")
         {
             var ids = new SortedSet<byte>();
             for (var i = 0; i < map.Cells.Length; i += 37)
                 for (var corner = 0; corner < 4; corner++) ids.Add(map.Cells[i + corner]);
             var layerOf = new int[256];
-            var textures = TileTextures(install, ids, layerOf);
+            var textures = TileTextures(install, ids, layerOf, season);
             var shader = Shader.Find("Hussars/TerrainBlend")
                 ?? throw new InvalidOperationException("Hussars/TerrainBlend shader is missing from the player");
             var material = new Material(shader) { name = "Map terrain" };
@@ -45,24 +46,24 @@ namespace Hussars.Game.Rendering
             return root;
         }
 
-        private static Texture2DArray TileTextures(GameInstall install, SortedSet<byte> ids, int[] layerOf)
+        private static Texture2DArray TileTextures(GameInstall install, SortedSet<byte> ids, int[] layerOf, string season)
         {
             var text = new StructText(install.Root);
             var summer = text.Sections(@".\data\terrain\tiles\terrain.presets")
-                .First(s => s.Get("SetName") == "Summer");
+                .First(s => s.Get("SetName") == season);
             var materials = text.Sections(@".\data\terrain\tiles\tiles.mat")
                 .Where(s => s.Get("Material.Name") != null)
                 .ToDictionary(s => s.Get("Material.Name")!, StringComparer.OrdinalIgnoreCase);
             var array = new Texture2DArray(TextureSize, TextureSize, ids.Count, TextureFormat.DXT1, true, false)
             {
-                name = "Summer terrain tiles", filterMode = FilterMode.Trilinear, wrapMode = TextureWrapMode.Repeat,
+                name = season + " terrain tiles", filterMode = FilterMode.Trilinear, wrapMode = TextureWrapMode.Repeat,
                 anisoLevel = 4,
             };
             var layer = 0;
             foreach (var id in ids)
             {
                 var block = summer.Get($"Blocks[{id}].TileBlock")
-                    ?? throw new InvalidDataException($"Summer terrain has no tile {id}");
+                    ?? throw new InvalidDataException($"{season} terrain has no tile {id}");
                 if (!materials.TryGetValue(block, out var mat)) throw new InvalidDataException($"No terrain material for {block}");
                 var gamePath = mat.Get("Material.Texture.image")
                     ?? throw new InvalidDataException($"No terrain texture for {block}");
