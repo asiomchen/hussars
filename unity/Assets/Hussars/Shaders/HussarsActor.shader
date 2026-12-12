@@ -140,6 +140,41 @@ Shader "Hussars/Actor"
             ENDHLSL
         }
 
+        // Depth prepass: the camera depth texture (screen-space ambient occlusion reads it) needs every opaque shader to write it.
+        Pass
+        {
+            Name "DepthOnly"
+            Tags { "LightMode" = "DepthOnly" }
+            ZWrite On ZTest LEqual ColorMask 0
+            Cull [_Cull]
+
+            HLSLPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+
+            struct Varyings { float4 posCS : SV_POSITION; float2 uv : TEXCOORD0; };
+
+            Varyings vert(Attributes i)
+            {
+                UNITY_SETUP_INSTANCE_ID(i);
+                float3 pos = i.posOS.xyz, nrm = i.nrmOS;
+                Skin(pos, nrm, i.bones, i.weights);
+                Varyings o;
+                o.posCS = TransformWorldToHClip(TransformObjectToWorld(pos));
+                o.uv = TRANSFORM_TEX(i.uv, _BaseMap);
+                return o;
+            }
+
+            half4 frag(Varyings i) : SV_Target
+            {
+            #ifdef _ALPHATEST_ON
+                clip(SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv).a - _Cutoff);
+            #endif
+                return 0;
+            }
+            ENDHLSL
+        }
+
         Pass
         {
             Name "ShadowCaster"

@@ -48,6 +48,9 @@ namespace Hussars.Game.Rendering
         private float _nextVolley;
         private readonly string? _focusType = Environment.GetEnvironmentVariable("HUSSARS_LANDSCAPE_FOCUS"); // debug: extra close-up of this object type
         private Vector3? _focus;
+        private float _focusDistance = 18;
+        private readonly string? _showcase = Environment.GetEnvironmentVariable("HUSSARS_LANDSCAPE_SHOWCASE"); // debug: put one building of this type on the grass and shoot it
+        private readonly float _showcaseYaw = float.TryParse(Environment.GetEnvironmentVariable("HUSSARS_LANDSCAPE_SHOWCASE_YAW"), out var yaw) ? yaw : 0;
         private string? _shots;
         private float _next;
         private int _shot;
@@ -86,6 +89,7 @@ namespace Hussars.Game.Rendering
             _hud = _rig.gameObject.AddComponent<Hud>();
             _hud.Selection = _selection;
             var (units, scenery, buildings, meshes) = SpawnObjects(objects, builder);
+            if (!string.IsNullOrEmpty(_showcase)) SpawnShowcase(map, builder, install, _showcase!);
             _fog.Refresh();
             _hud.Population = _selection.Units.Count;
             Debug.Log($"[Hussars] fog: {_fog.Sources.Count} sources, {_selection.Units.Count} selectable units, {_fog.VisibleTiles} visible tiles");
@@ -196,6 +200,43 @@ namespace Hussars.Game.Rendering
             return (renderedUnits, renderedScenery, renderedBuildings, renderedMeshes);
         }
 
+        /// <summary>
+        /// Debug: buildings of the given types (comma separated) in a row beside the player's army, at the scale and facing their
+        /// <c>.prop</c> files give by default, for comparing against reference frames. <c>HUSSARS_LANDSCAPE_SHOWCASE_YAW</c> overrides the facing.
+        /// </summary>
+        private void SpawnShowcase(MapTerrain map, ModelBuilder builder, GameInstall install, string types)
+        {
+            var sum = Vector3.zero;
+            foreach (var unit in _selection.Units) sum += unit;
+            var origin = sum / Mathf.Max(1, _selection.Units.Count) + new Vector3(30, 0, 0);
+            var em = World.DefaultGameObjectInjectionWorld.EntityManager;
+            var list = types.Split(',', StringSplitOptions.RemoveEmptyEntries);
+            for (var n = 0; n < list.Length; n++)
+            {
+                var type = list[n].Trim();
+                var actor = builder.BuildGpu(type);
+                if (actor == null) { Debug.LogWarning($"[Hussars] showcase: no model for {type}"); continue; }
+                var prop = Path.Combine(install.DataDir, "objects", "buildings", type + ".prop");
+                var text = File.Exists(prop) ? File.ReadAllText(prop) : "";
+                var scale = float.TryParse(System.Text.RegularExpressions.Regex.Match(text, @"DefaultScale\.X\s*=\s*([\d.]+)").Groups[1].Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var sc) ? sc : 0.5f;
+                var yaw = float.TryParse(System.Text.RegularExpressions.Regex.Match(text, @"DefaultRollAngle\s*=\s*([\d.]+)").Groups[1].Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var roll) ? roll : 0;
+                if (Environment.GetEnvironmentVariable("HUSSARS_LANDSCAPE_SHOWCASE_YAW") != null) yaw = _showcaseYaw;
+                var at = origin + new Vector3(n * 16, 0, 0);
+                at.y = map.HeightAt(at.x, at.z);
+                foreach (var mesh in new[] { actor }.Concat(actor.Attached))
+                {
+                    var entity = em.Instantiate(UnitInstancing.CreatePrototype(em, mesh));
+                    em.SetComponentData(entity, new LocalToWorld { Value = float4x4.TRS(at, quaternion.RotateY(math.radians(yaw)), scale) });
+                    em.SetComponentData(entity, new AnimParams { Value = UnitInstancing.Anim(mesh, "idle", 0) });
+                    em.SetComponentData(entity, new PlayerColorParam { Value = new float4(0.2f, 0.4f, 0.95f, mesh.Material.GetColor("_PlayerColor").a) });
+                }
+                Debug.Log($"[Hussars] showcase {type} at {at}, scale {scale}, yaw {yaw}, {actor.Mesh.vertexCount} vertices");
+            }
+            var centre = origin + new Vector3((list.Length - 1) * 8, 0, 0);
+            _focus = centre;
+            _focusDistance = 30 + 12 * list.Length;
+        }
+
         private void SetupCamera(MapTerrain map)
         {
             var go = new GameObject("RTS Camera", typeof(Camera), typeof(AudioListener));
@@ -271,7 +312,7 @@ namespace Hussars.Game.Rendering
             }
             var extra = _shot - _views.Length; // 0 = fog overview, 1 = selected army under fog
             if (extra >= (_focus == null ? 2 : 3)) { Application.Quit(); return; }
-            var view = extra < 0 ? _views[_shot] : extra == 2 ? ("focus", _focus!.Value.x, _focus.Value.z, 18) : OwnArmyView(extra == 0 ? 200 : 45);
+            var view = extra < 0 ? _views[_shot] : extra == 2 ? (Name: "focus", X: _focus!.Value.x, Z: _focus.Value.z, Distance: _focusDistance) : OwnArmyView(extra == 0 ? 200 : 45);
             var name = extra < 0 ? view.Name : extra == 0 ? "fog" : extra == 1 ? "selection" : "focus";
             _shot++;
             if (extra >= 0) { _fog.Refresh(); _fog.Enabled = extra < 2; }
