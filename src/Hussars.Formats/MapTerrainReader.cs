@@ -8,7 +8,7 @@ namespace Hussars.Formats
     /// <summary>The terrain portion of a Cossacks 3 .map, in game world coordinates (origin at the centre).</summary>
     public sealed class MapTerrain
     {
-        internal MapTerrain(int width, int height, float[] heights, byte[] cells)
+        public MapTerrain(int width, int height, float[] heights, byte[] cells)
         {
             Width = width;
             Height = height;
@@ -45,7 +45,7 @@ namespace Hussars.Formats
     /// <summary>A saved map object's header. The rest of its game state is not needed for rendering placement.</summary>
     public sealed class MapObject
     {
-        internal MapObject(string category, string type, string owner, float x, float y, float z)
+        public MapObject(string category, string type, string owner, float x, float y, float z)
         {
             Category = category; Type = type; Owner = owner; X = x; Y = y; Z = z;
         }
@@ -56,11 +56,11 @@ namespace Hussars.Formats
         public float X { get; }
         public float Y { get; }
         public float Z { get; }
-        public float ScaleX { get; internal set; } = 1;
-        public float ScaleY { get; internal set; } = 1;
-        public float ScaleZ { get; internal set; } = 1;
-        public float RotationY { get; internal set; }
-        public float RotationW { get; internal set; } = 1;
+        public float ScaleX { get; set; } = 1;
+        public float ScaleY { get; set; } = 1;
+        public float ScaleZ { get; set; } = 1;
+        public float RotationY { get; set; }
+        public float RotationW { get; set; } = 1;
     }
 
     /// <summary>Reads only TerrainMap from a saved .map; other game-state sections are left untouched.</summary>

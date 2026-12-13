@@ -5,4 +5,7 @@
     <RootNamespace>Hussars.Sim</RootNamespace>
     <CopyToUnity>true</CopyToUnity>
   </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Hussars.Formats/Hussars.Formats.csproj" />
+  </ItemGroup>
 </Project>

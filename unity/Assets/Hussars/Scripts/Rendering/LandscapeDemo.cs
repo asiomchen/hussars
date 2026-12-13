@@ -7,6 +7,7 @@ using Hussars.Formats;
 using Hussars.Game.Cameras;
 using Hussars.Game.Models;
 using Hussars.Importer;
+using Hussars.Sim.MapGen;
 using Unity.Collections;
 using Unity.Entities;
 using Unity.Mathematics;
@@ -68,15 +69,35 @@ namespace Hussars.Game.Rendering
             var install = InstallLocator.Find() ?? throw new InvalidOperationException("Cossacks 3 install not found");
             var path = Environment.GetEnvironmentVariable("HUSSARS_LANDSCAPE_MAP")
                 ?? Path.Combine(install.DataDir, "maps", "missions", "bonmis1.map");
-            _mapName = Path.GetFileName(path);
-            if (_mapName.Equals("bonmis1.map", StringComparison.OrdinalIgnoreCase)) _views = GreenViews;
-            var bytes = File.ReadAllBytes(path);
-            var map = MapTerrainReader.Read(bytes, Path.GetFileName(path));
-            var objects = MapTerrainReader.ReadObjects(bytes, Path.GetFileName(path));
             var winter = string.Equals(Environment.GetEnvironmentVariable("HUSSARS_LANDSCAPE_SEASON"), "Winter", StringComparison.OrdinalIgnoreCase);
             _winter = winter;
+            MapTerrain map;
+            IReadOnlyList<MapObject> objects;
+            bool[]? water = null;
+            if (path.StartsWith("random", StringComparison.OrdinalIgnoreCase))
+            {
+                var generated = GenerateRandomMap(install, path, winter);
+                (map, objects, water) = (generated.Terrain, generated.Objects, generated.WaterTiles);
+                _mapName = $"{path} ({Path.GetFileName(generated.Mask)})";
+                var (p1, p2) = (generated.Starts[0], generated.Starts[generated.Starts.Count > 1 ? 1 : 0]);
+                _views = new[]
+                {
+                    ("overview", 0f, 0f, map.Width * 0.72f),
+                    ("p1_start", p1.X, p1.Z, 85f),
+                    ("p2_start", p2.X, p2.Z, 85f),
+                    ("p1_close", p1.X + 12, p1.Z + 12, 35f),
+                };
+            }
+            else
+            {
+                _mapName = Path.GetFileName(path);
+                if (_mapName.Equals("bonmis1.map", StringComparison.OrdinalIgnoreCase)) _views = GreenViews;
+                var bytes = File.ReadAllBytes(path);
+                map = MapTerrainReader.Read(bytes, Path.GetFileName(path));
+                objects = MapTerrainReader.ReadObjects(bytes, Path.GetFileName(path));
+            }
             MapLandscape.Build(map, install, winter ? "Winter" : "Summer");
-            BuildWater(map);
+            BuildWater(map, water);
             var builder = new ModelBuilder(ActorCatalog.Load(install, new List<string>())) { Winter = winter };
             _effects = new GameObject("Battle effects").AddComponent<BattleEffects>();
             _effects.Init(builder.Texture(Path.Combine(install.DataDir, "pfx", "textures", "musketflash.dds")));
@@ -100,7 +121,27 @@ namespace Hussars.Game.Rendering
             _next = Time.realtimeSinceStartup + 4;
         }
 
-        private static void BuildWater(MapTerrain map)
+        /// <summary><c>random[:terrain[:players[:seed]]]</c>, e.g. <c>random:Islands:4:42</c>; terrain is a name or 0-8.</summary>
+        private static GeneratedMap GenerateRandomMap(GameInstall install, string spec, bool winter)
+        {
+            var parts = spec.Split(':');
+            var settings = new MapGenSettings { Winter = winter, Players = 2, TerrainType = 0, Seed = 1 };
+            if (parts.Length > 1)
+            {
+                var named = Array.FindIndex(GeneratorData.TerrainTypeNames, n => n.Equals(parts[1], StringComparison.OrdinalIgnoreCase));
+                settings.TerrainType = named >= 0 ? named : int.Parse(parts[1]);
+            }
+            if (parts.Length > 2) settings.Players = int.Parse(parts[2]);
+            if (parts.Length > 3) settings.Seed = int.Parse(parts[3]);
+            settings.PeasantTypes = new[] { "peaaus", "peaeng", "peapol", "pearus", "peasco", "peaspa", "peatur", "peaukr" };
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var generated = MapGenerator.Generate(GeneratorData.Load(install.Root), settings);
+            Debug.Log($"[Hussars] generated {spec}: mask {Path.GetFileName(generated.Mask)}, {generated.PatternCount} patterns, {generated.Objects.Count} objects in {watch.Elapsed.TotalSeconds:0.0}s");
+            return generated;
+        }
+
+        /// <param name="waterTiles">Generated maps: tiles under the game's water fields. Elsewhere the water is clipped away, so dry hollows stay dry.</param>
+        private static void BuildWater(MapTerrain map, bool[]? waterTiles = null)
         {
             const float seaLevel = -0.25f;
             // Terrain height per map corner, so the water shader can tell how deep it is at every pixel.
@@ -111,7 +152,11 @@ namespace Hussars.Game.Rendering
             var data = new float[(map.Width + 1) * (map.Height + 1)];
             for (var z = 0; z <= map.Height; z++)
                 for (var x = 0; x <= map.Width; x++)
-                    data[z * (map.Width + 1) + x] = map.CornerHeight(x, z);
+                {
+                    var h = map.CornerHeight(x, z);
+                    if (waterTiles != null && !WetCorner(map, waterTiles, x, z)) h = Math.Max(h, seaLevel + 0.05f);
+                    data[z * (map.Width + 1) + x] = h;
+                }
             heights.SetPixelData(data, 0);
             heights.Apply(false, true);
 
@@ -128,6 +173,14 @@ namespace Hussars.Game.Rendering
             material.SetVector("_MapRect", new Vector4(map.Width * 0.5f, map.Height * 0.5f, map.Width + 1, map.Height + 1));
             water.GetComponent<MeshRenderer>().sharedMaterial = material;
             water.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        }
+
+        private static bool WetCorner(MapTerrain map, bool[] waterTiles, int x, int z)
+        {
+            for (var tz = z - 1; tz <= z; tz++)
+                for (var tx = x - 1; tx <= x; tx++)
+                    if (tx >= 0 && tz >= 0 && tx < map.Width && tz < map.Height && waterTiles[tz * map.Width + tx]) return true;
+            return false;
         }
 
         private (int Units, int Scenery, int Buildings, int Meshes) SpawnObjects(IReadOnlyList<MapObject> objects, ModelBuilder builder)
@@ -245,11 +298,11 @@ namespace Hussars.Game.Rendering
             cam.clearFlags = CameraClearFlags.SolidColor;
             cam.backgroundColor = new Color(0.58f, 0.69f, 0.78f);
             cam.nearClipPlane = 0.5f;
-            cam.farClipPlane = 700;
+            cam.farClipPlane = Math.Max(700, map.Width * 1.6f);
             _rig = go.AddComponent<RtsCameraController>();
             _rig.UseGameConfig = false;
             _rig.Settings.MinDistance = 15;
-            _rig.Settings.MaxDistance = 280;
+            _rig.Settings.MaxDistance = Math.Max(280, map.Width * 0.8f);
             _rig.Settings.MinX = -map.Width * 0.5f;
             _rig.Settings.MaxX = map.Width * 0.5f;
             _rig.Settings.MinZ = -map.Height * 0.5f;

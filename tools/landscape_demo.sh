@@ -1,5 +1,6 @@
 #!/bin/bash
 # Builds and runs a visual check with bonmis1.map terrain, armies, scenery and buildings.
+# HUSSARS_LANDSCAPE_MAP=random:<terrain>:<players>:<seed> (e.g. random:Islands:4:42) renders a freshly generated random map instead.
 # The map and textures are read from the user's game install at runtime; none are copied into the repo.
 # HUSSARS_LANDSCAPE_SEASON=Winter shows the winter terrain tiles and materials.
 # HUSSARS_LANDSCAPE_SHOWCASE=<building type, e.g. dencen> (+ _YAW=degrees) puts one such building beside your army and writes it as focus.png.
