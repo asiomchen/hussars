@@ -4,7 +4,7 @@ using System.Collections.Generic;
 namespace Hussars.Sim
 {
     /// <summary>
-    /// Land passability on the game's half-tile collision grid (map.md, mapgen.md), with flow fields to a goal cell.
+    /// Land (or, from <see cref="ForWater"/>, water) passability on the game's half-tile collision grid (map.md, mapgen.md), with flow fields to a goal cell.
     /// World coordinates are tiles from the map centre, like everything else in the simulation.
     /// </summary>
     public sealed class PathGrid
@@ -19,7 +19,10 @@ namespace Hussars.Sim
             (1, 1, Diagonal), (-1, 1, Diagonal), (1, -1, Diagonal), (-1, -1, Diagonal),
         };
 
+        public const byte TagWater = 2;   // MapGenerator: 1 steep slope, 2 water
         private readonly bool[] _blocked;
+        private byte[]? _tags;
+        private readonly Dictionary<int, PathGrid> _water = new Dictionary<int, PathGrid>();
         private readonly Dictionary<int, int[]> _fields = new Dictionary<int, int[]>();
 
         /// <param name="blocked">Row-major by z: index cz * width + cx, cell (0,0) at world (-width/4, -height/4).</param>
@@ -34,7 +37,31 @@ namespace Hussars.Sim
         {
             var blocked = new bool[collision.Length];
             for (var i = 0; i < blocked.Length; i++) blocked[i] = collision[i] != 0;
-            return new PathGrid(2 * mapWidth, 2 * mapHeight, blocked);
+            return new PathGrid(2 * mapWidth, 2 * mapHeight, blocked) { _tags = collision };
+        }
+
+        /// <summary>
+        /// Where ships go: water cells with water everywhere within <paramref name="clearance"/> cells (a disc), so a hull of
+        /// that radius fits. Built once per clearance from the collision tags; without tags (a hand-made grid) nothing is water.
+        /// </summary>
+        public PathGrid ForWater(int clearance)
+        {
+            if (_water.TryGetValue(clearance, out var grid)) return grid;
+            var blocked = new bool[_blocked.Length];
+            for (var cz = 0; cz < Height; cz++)
+                for (var cx = 0; cx < Width; cx++)
+                {
+                    var open = _tags != null;
+                    for (var dz = -clearance; open && dz <= clearance; dz++)
+                        for (var dx = -clearance; open && dx <= clearance; dx++)
+                        {
+                            if (dx * dx + dz * dz > clearance * clearance) continue;
+                            int x = cx + dx, z = cz + dz;
+                            open = x >= 0 && z >= 0 && x < Width && z < Height && _tags![z * Width + x] == TagWater;
+                        }
+                    blocked[cz * Width + cx] = !open;
+                }
+            return _water[clearance] = new PathGrid(Width, Height, blocked);
         }
 
         public int Width { get; }

@@ -68,6 +68,10 @@ namespace Hussars.Sim
         public IReadOnlyList<WeaponType> Weapons { get; set; } = Array.Empty<WeaponType>();
 
         public bool IsBuilding { get; set; }
+        /// <summary>A ship (TObjProp.media = gc_obj_media_water): moves on water only, turns before it sails.</summary>
+        public bool Water { get; set; }
+        /// <summary>Guns on the flanks (bshotdirection with bshotleftflank / bshotrightflank): it turns broadside to fire.</summary>
+        public bool ShotFlanks { get; set; }
         /// <summary>TObjBase.price by gc_resource_type_*, and costpercent: each one the player has multiplies it by costpercent/100.</summary>
         public int[] Price { get; set; } = Array.Empty<int>();
         public float CostPercent { get; set; } = 100;
@@ -158,6 +162,8 @@ namespace Hussars.Sim
                 CanKill = List(objProp, "cankill").Cast<object?>().Select(o => o is bool v && v).ToArray(),
                 Weapons = weapons,
                 IsBuilding = Bool(objProp, "bbuilding"),
+                Water = (int)Num(objProp, "media") == 1,
+                ShotFlanks = Bool(objProp, "bshotdirection") && (Bool(objProp, "bshotleftflank") || Bool(objProp, "bshotrightflank")),
                 Price = Ints(objBase, "price"),
                 CostPercent = (float)Num(objProp, "costpercent", 100),
                 BuildTime = (float)Num(objBase, "buildtime"),

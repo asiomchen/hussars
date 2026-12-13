@@ -1,6 +1,6 @@
 # Simulation core (P5)
 
-**Status:** units fight, shoot, walk, gather, build and train in plain C# (`src/Hussars.Sim/Core/`). Squads hold formations from `formations.cfg`. Not yet in it: water movement, fields and mills, building footprints, and the Unity view. Not yet compared with the original game.
+**Status:** units fight, shoot, walk, gather, build and train in plain C# (`src/Hussars.Sim/Core/`). Squads hold formations from `formations.cfg`. Ships sail on water. Not yet in it: ferries, fishing, ports, fields and mills, building footprints, and the Unity view. Not yet compared with the original game.
 
 ## Run it
 
@@ -17,6 +17,8 @@ hussars-headless battle --a 120 pikeman --b 120 pikeman --fb LINE120 --stand b
 ```
 
 `--fa` / `--fb` put a side in a squad with the nation's officer and drummer, in a formation from `data/game/var/formations.cfg`. `--stand` makes that squad stand its ground until it is in hold mode (37.5 s after it stops), before the other side attacks. 120 pikemen against 120 pikemen (seeds 1 to 3): without squads side B wins with 57 to 70 left. With B as a LINE120 squad (+2 damage, +2 shield) 97 to 102 are left. With B in hold mode (+7 / +7), a pike hit on B does the minimum of 1, so B loses 0 to 2 men. Side B wins the plain fight because of the script's scan order: cells are scanned from low x to high x, and a melee unit takes the first target under 2 tiles. Check this in P6 with mirrored sides.
+
+`battle` works for ships too, on open water: 5 galleys beat 5 frigates in 125 s without loss, because the galley's mortar (20.6–58 tiles) outranges the frigate's guns (7.5–31).
 
 ```
 hussars-headless economy --nation eng --peasants 10 --dist 6 --minutes 5
@@ -44,6 +46,8 @@ The economy scenarios for P6. Ten peasants gather each resource 6 tiles from the
 | passability | map collision grid | `PathGrid.FromCollision(GeneratedMap.Collision)` (water, slopes); trees and buildings do not block yet |
 | squads | `_player_CreateSquad`, `_player_SetSquadFormation`, `_group_Initialize`; `formations.cfg` | `World.FormSquad`: slots filled from the last mask row up, officer and drummer in the `O` cells, a mask cell 4 × 0.8 × the unit radius wide (0.6 tiles); `MoveSquad` sends each member to its slot and ends hold mode |
 | squad bonuses | `_misc_DoDamage` (fAddDamage / fAddShield, the hold versions in fHoldMode); progress.inc | the target squad's shield bonus is taken off, the attacker squad's damage bonus added (not for fire arrows); a stand-ground squad that has not moved for 37.5 s goes into hold mode. LINE/SQUARE/KARE 15–196: +2/+2, hold +7/+7; 400: +3/+3; the NB (mercenary) and small LINEnPUS formations give nothing |
+| ships | `_unit_IsWaterUnit` (media = water), engine ship mover | `PathGrid.ForWater(clearance)`: water cells (collision tag 2) with water within the hull radius, rounded down to half tiles; ships turn at their turn rate and make way only within 45° of their heading; ships and men don't push each other |
+| ship targets | `_unit_SearchEnemyScanCellsShips`, `_unit_SearchEnemyInCellShips`; `_unit_TryAttack` bshotdirection | one random unit per scan cell (any player), an enemy man, iron thing or ship; nearest by distance² × (1 + 0.1 × attackers); flank guns turn the ship to keep the target abeam on its side |
 | shot costs | `_unit_EnoughResForShot`, `_unit_ApplyWeaponCost` | a unit won't fire without the weapon's cost (musket 2 iron 4 coal); it is paid when the shot lands, never below 0 |
 | gathering | `OnAclAnimationReachedWork`, `_unit_TryExtractResource`, `_res_GetHitsNeeded`, `_unit_GetPeasantResPortion` | one hit at the end of each work loop (clip workfood/workwood/workstone); 22 / 14 / 20 hits, then 45 food / 28 wood / 40 stone to the nearest storehouse that takes it; trees lose 1 hp a hit, stone never runs out; next node within 6 tiles when one is gone |
 | building | `OnAclAnimationReachedConstruct` | each hammer loop (clip construct) adds 0.359375 / buildtime of progress and as much of max hp; built at 1, then its farm and consume count |
@@ -55,6 +59,7 @@ The economy scenarios for P6. Ten peasants gather each resource 6 tiles from the
 - Projectiles never hit a unit directly (the scripts aim only at buildings); the ballistic solution is ours, the engine's throw behaviour is not public; fragments draw from the world stream.
 - The long-range random-cell search for guns is a full scan. Walking turns at once; the 5° facing epsilon is a guess.
 - A unit chasing a target walks straight at it, not along the path grid.
+- Ships have no acceleration or turning circle, and the hull clearance is our guess. AI ships don't target buildings, and shells landing on water explode as on grass. No ferries (transport), fishing boats, ports or boarding.
 - Squad members fight on their own once in their slots and chase targets out of formation. Which mask row is the front rank is our guess (row 0). Squads don't close gaps (`_squad_RebuildGrid`) or disband, formations aren't picked by unit count, and cavalry formations aren't set up. No peace mode, priests or capture. Buildings don't shoot.
 - No building footprints or resource and exit points: peasants work, drop off and enter within 1.5 tiles of a building's centre, and trained units appear 1.5 tiles in +z.
 - Fields don't grow or wear out, and there are no mills sowing them. Famine is flagged but kills no one. Income and upkeep run every tick, while the script runs them once per player progress.

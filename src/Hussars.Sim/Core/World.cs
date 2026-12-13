@@ -96,7 +96,15 @@ namespace Hussars.Sim
             Grid = grid;
         }
 
+        /// <summary>The land grid; ships use its <see cref="PathGrid.ForWater"/> grid for their hull.</summary>
         public PathGrid? Grid { get; }
+
+        private PathGrid? GridFor(Unit u)
+        {
+            if (Grid == null || !u.Type.Water) return Grid;
+            // shortcut: the hull is a disc of the type's radius rounded down to half tiles; the engine's ship collision isn't public, check channels in P6
+            return Grid.ForWater((int)(u.Type.Radius / PathGrid.CellSize));
+        }
         public IReadOnlyList<Unit> Units => _units;
         public int Tick { get; private set; }
         public float Time => Tick * Dt;
@@ -194,7 +202,10 @@ namespace Hussars.Sim
                 Walk(u, t.X, t.Z, dist - w.RangeMax * 0.9f);
                 return;
             }
-            if (!TurnTowards(u, (float)Math.Atan2(dz, dx))) return;   // _unit_TryAttack: bTurn first
+            var aim = (float)Math.Atan2(dz, dx);
+            if (u.Type.ShotFlanks)   // _unit_TryAttack bshotdirection: keep the target on the side it is on, abeam
+                aim -= Math.Sign(Math.IEEERemainder(aim - u.Facing, 2 * Math.PI)) >= 0 ? (float)(Math.PI / 2) : -(float)(Math.PI / 2);
+            if (!TurnTowards(u, aim)) return;   // _unit_TryAttack: bTurn first
             if (u.AttackDelay > 0 || !Player(u.Player).CanPay(w.Cost)) return;   // _unit_EnoughResForShot
             u.Weapon = w;
             if (u.Stance != w.Slot && w.PrepareTime > 0)
@@ -288,19 +299,20 @@ namespace Hussars.Sim
             // shortcut: guns and anything searching past 5 cells use the script's long-range random-cell search; we scan every cell for them too
             float search = u.Type.SearchRadius, min = u.Type.MinAttackRadius;
             var melee = min < MeleeRadius;
-            var max = melee || u.StandTime > 0.25f ? search : search - 3 * u.UniqRnd;
+            var ship = u.Type.Water;   // _unit_SearchEnemyScanCellsShips: no max window, 0.1 per attacker, no early stop
+            var max = melee || ship || u.StandTime > 0.25f ? search : search - 3 * u.UniqRnd;
             float min2 = min * min, max2 = max * max, bestDist = float.MaxValue, bestRel = float.MaxValue;
             Unit? best = null;
             int rx = (int)Math.Floor(search / ScanCell) + 1, cx = (int)Math.Floor(u.X / ScanCell), cz = (int)Math.Floor(u.Z / ScanCell);
             for (var i = cx - rx; i <= cx + rx; i++)
                 for (var j = cz - rx; j <= cz + rx; j++)
                 {
-                    var t = CellCandidate(u, i, j);
+                    var t = ship ? ShipCellCandidate(u, i, j) : CellCandidate(u, i, j);
                     if (t == null) continue;
                     float dx = t.X - u.X, dz = t.Z - u.Z, d2 = dx * dx + dz * dz;
-                    if (d2 <= min2 || d2 >= max2) continue;
+                    if (d2 <= min2 || (!ship && d2 >= max2)) continue;
                     if (d2 < bestDist) bestDist = d2;
-                    var rel = melee ? d2 * (1 + t.Attackers * 0.125f) : d2;
+                    var rel = ship ? d2 * (1 + t.Attackers * 0.1f) : melee ? d2 * (1 + t.Attackers * 0.125f) : d2;
                     if (rel >= bestRel) continue;
                     bestRel = rel; best = t;
                     if (melee && bestDist < ScanCell / 2f * (ScanCell / 2f)) goto done;
@@ -338,19 +350,40 @@ namespace Hussars.Sim
             return null;
         }
 
+        /// <summary><c>_unit_SearchEnemyInCellShips</c>: a random start among everyone in the cell, the first enemy it may kill that is a man, an iron thing or a ship.</summary>
+        private Unit? ShipCellCandidate(Unit u, int cellX, int cellZ)
+        {
+            // shortcut: AI ships also take buildings (bsearchbuilding); buildings aren't targets yet
+            _cell.Clear();
+            for (var bx = cellX * 2; bx < cellX * 2 + 2; bx++)
+                for (var bz = cellZ * 2; bz < cellZ * 2 + 2; bz++)
+                    if (_buckets.TryGetValue(Key(bx, bz), out var list))
+                        foreach (var t in list) if (t != u && !t.Dead) _cell.Add(t);
+            if (_cell.Count == 0) return null;
+            _cell.Sort((a, b) => a.Id.CompareTo(b.Id));
+            var first = (int)Math.Floor(_rng.Next() * _cell.Count);
+            for (var k = 0; k < _cell.Count; k++)
+            {
+                var t = _cell[(first + k) % _cell.Count];
+                if (t.Player != u.Player && (t.Type.Mmask & u.Type.Kmask) != 0 && (t.Type.Material == 1 || t.Type.Material == 5 || t.Type.Water)) return t;
+            }
+            return null;
+        }
+
         private void WalkToGoal(Unit u)
         {
             float tx = u.GoalX, tz = u.GoalZ;
-            if (Grid != null)
+            var grid = GridFor(u);
+            if (grid != null)
             {
-                int cell = Grid.CellOf(u.X, u.Z), goal = Grid.CellOf(tx, tz);
+                int cell = grid.CellOf(u.X, u.Z), goal = grid.CellOf(tx, tz);
                 if (goal < 0 || cell < 0) { u.HasGoal = false; return; }
                 if (cell != goal)
                 {
-                    var field = Grid.Field(goal);
-                    var next = Grid.NextCell(field, cell);
+                    var field = grid.Field(goal);
+                    var next = grid.NextCell(field, cell);
                     if (next < 0) { u.HasGoal = false; return; }   // no way there
-                    (tx, tz) = Grid.CentreOf(next);
+                    (tx, tz) = grid.CentreOf(next);
                 }
             }
             float dx = u.GoalX - u.X, dz = u.GoalZ - u.Z;
@@ -372,16 +405,26 @@ namespace Hussars.Sim
             var step = Math.Min(u.Type.Speed * Dt, Math.Max(0, maxStep));
             if (d < 1e-6f || step <= 0) return;
             u.Phase = Phase.None;
+            var heading = (float)Math.Atan2(dz, dx);
+            if (u.Type.Water)
+            {
+                // a ship sails where its bow points: it turns at its turn rate and only makes way once within 45 degrees
+                // shortcut: no acceleration or turning circle; the engine's track-point mover for ships isn't public
+                TurnTowards(u, heading);
+                if (Math.Abs(Math.IEEERemainder(heading - u.Facing, 2 * Math.PI)) > Math.PI / 4) return;
+                dx = (float)Math.Cos(u.Facing) * d; dz = (float)Math.Sin(u.Facing) * d;
+            }
+            else u.Facing = heading;   // shortcut: walking turns at once; the engine turns at the turn step while it walks
             u.Walking = true;
-            u.Facing = (float)Math.Atan2(dz, dx);   // shortcut: walking turns at once; the engine turns at the turn step while it walks
             Place(u, u.X + dx / d * step, u.Z + dz / d * step);
         }
 
         private void Place(Unit u, float x, float z)
         {
-            if (Grid == null || !Grid.Blocked(x, z)) { u.X = x; u.Z = z; }
-            else if (!Grid.Blocked(x, u.Z)) u.X = x;
-            else if (!Grid.Blocked(u.X, z)) u.Z = z;
+            var grid = GridFor(u);
+            if (grid == null || !grid.Blocked(x, z)) { u.X = x; u.Z = z; }
+            else if (!grid.Blocked(x, u.Z)) u.X = x;
+            else if (!grid.Blocked(u.X, z)) u.Z = z;
         }
 
         /// <summary>Pushes overlapping living units apart, half the overlap each (units are discs of their type's radius).</summary>
@@ -393,7 +436,7 @@ namespace Hussars.Sim
                 if (a.Dead || a.Type.IsBuilding) continue;
                 ForNear(a.X, a.Z, a.Type.Radius * 2, b =>
                 {
-                    if (b.Id <= a.Id || b.Dead || b.Type.IsBuilding) return;
+                    if (b.Id <= a.Id || b.Dead || b.Type.IsBuilding || b.Type.Water != a.Type.Water) return;   // ships and men at a shore don't shove
                     float dx = b.X - a.X, dz = b.Z - a.Z, d2 = dx * dx + dz * dz, min = a.Type.Radius + b.Type.Radius;
                     if (d2 >= min * min) return;
                     var d = (float)Math.Sqrt(d2);
