@@ -56,7 +56,7 @@ Walk time runs from the move order to the native endpoint event. The runner chec
 ## Remaining measurement work
 
 - Verify `ParitySaveMap` on a generated skirmish map with starting units for every player.
-- Extend the pilot capture to the remaining scenarios in `tests/parity/README.md`. The pilot takes any battle row of combat.csv through `-Settings` (default: pikemen vs. musketeers); only the `c_pike_musk` and `c_hussar_musk` rows are measured so far.
+- Extend the pilot capture to the remaining scenarios in `tests/parity/README.md`. The pilot takes any battle row of combat.csv through `-Settings` (default: pikemen vs. musketeers); only the `c_pike_musk`, `c_hussar_musk` and `c_hussar_pike` rows are measured so far.
 - Use the scenario editor and a stopwatch or a 60 fps recording for scenarios that still need manual capture.
 
 Notes for the next visit:
