@@ -1,10 +1,10 @@
 # Steam build 3154226. One row per run of the ORIGINAL game; empty cells are not measured yet. Format and how to fill: tests/parity/README.md
 scenario,kind,settings,run,notes,seconds,first_hit_s,interval_s
 walk_pikeman,walk,unit=pikeman;nation=eng;tiles=20,1,20-tile order to native endpoint callback. Stopped at 19.759 tiles within the 0.25-tile engine radius.,16.726,,
-walk_peasant,walk,unit=peaeng;nation=eng;tiles=20,1,"peasant: seconds to walk 20 tiles (stopwatch or log, from stop to stop)",,,
-walk_cuirassier,walk,unit=cuirassier;nation=eng;tiles=20,1,"hard horse: seconds to walk 20 tiles (stopwatch or log, from stop to stop)",,,
+walk_peasant,walk,unit=peaeng;nation=eng;tiles=20,1,"peasant: seconds to walk 20 tiles (stopwatch or log, from stop to stop)",13.419,,
+walk_cuirassier,walk,unit=cuirassier;nation=eng;tiles=20,1,"hard horse: seconds to walk 20 tiles (stopwatch or log, from stop to stop)",9.604,,
 walk_hussar,walk,unit=hussar;nation=eng;tiles=20,1,Native endpoint callback.,5.658,,
-walk_cannon,walk,unit=cannon;nation=eng;tiles=20,1,"gun: seconds to walk 20 tiles (stopwatch or log, from stop to stop)",,,
+walk_cannon,walk,unit=cannon;nation=eng;tiles=20,1,"gun: seconds to walk 20 tiles (stopwatch or log, from stop to stop)",24.274,,
 hit_pikeman,hits,unit=pikeman;nation=eng;dist=1;hits=11,1,Native damage events. 1 tile from a passive target. Mean of 10 hit intervals.,,0.386,0.611
 hit_pikeman,hits,unit=pikeman;nation=eng;dist=1;hits=11,2,,,0.423,0.611
 hit_pikeman,hits,unit=pikeman;nation=eng;dist=1;hits=11,3,,,0.348,0.611
@@ -16,31 +16,31 @@ hit_archer,hits,unit=archerdip;nation=eng;dist=10;hits=4,2,,,7.845,24.765
 hit_archer,hits,unit=archerdip;nation=eng;dist=10;hits=4,3,,,11.13,7.47
 hit_archer,hits,unit=archerdip;nation=eng;dist=10;hits=4,4,,,14.3,55.31
 hit_archer,hits,unit=archerdip;nation=eng;dist=10;hits=4,5,,,56.855,19.556
-hit_swordsman,hits,unit=swordsmansco;nation=sco;dist=1;hits=11,1,Scottish swordsman,,,
-hit_swordsman,hits,unit=swordsmansco;nation=sco;dist=1;hits=11,2,,,,
-hit_swordsman,hits,unit=swordsmansco;nation=sco;dist=1;hits=11,3,,,,
+hit_swordsman,hits,unit=swordsmansco;nation=sco;dist=1;hits=11,1,Scottish swordsman,,0.104,0.529
+hit_swordsman,hits,unit=swordsmansco;nation=sco;dist=1;hits=11,2,,,0.022,0.528
+hit_swordsman,hits,unit=swordsmansco;nation=sco;dist=1;hits=11,3,,,0.039,0.529
 hit_musketeer,hits,unit=musketeer;nation=eng;dist=12;hits=6,1,Native damage events. 12 tiles from a passive target. Mean of 5 shot intervals.,,1.073,4.695
 hit_musketeer,hits,unit=musketeer;nation=eng;dist=12;hits=6,2,,,1.08,4.695
 hit_musketeer,hits,unit=musketeer;nation=eng;dist=12;hits=6,3,,,1.06,4.695
-turn_musketeer_000,turn,unit=musketeer;nation=eng;dist=12;angle=0,1,target straight ahead; the other turn_* rows are this many degrees off the facing,,,
-turn_musketeer_000,turn,unit=musketeer;nation=eng;dist=12;angle=0,2,,,,
-turn_musketeer_000,turn,unit=musketeer;nation=eng;dist=12;angle=0,3,,,,
-turn_musketeer_005,turn,unit=musketeer;nation=eng;dist=12;angle=5,1,,,,
-turn_musketeer_005,turn,unit=musketeer;nation=eng;dist=12;angle=5,2,,,,
-turn_musketeer_005,turn,unit=musketeer;nation=eng;dist=12;angle=5,3,,,,
-turn_musketeer_010,turn,unit=musketeer;nation=eng;dist=12;angle=10,1,,,,
-turn_musketeer_010,turn,unit=musketeer;nation=eng;dist=12;angle=10,2,,,,
-turn_musketeer_010,turn,unit=musketeer;nation=eng;dist=12;angle=10,3,,,,
-turn_musketeer_015,turn,unit=musketeer;nation=eng;dist=12;angle=15,1,,,,
-turn_musketeer_015,turn,unit=musketeer;nation=eng;dist=12;angle=15,2,,,,
-turn_musketeer_015,turn,unit=musketeer;nation=eng;dist=12;angle=15,3,,,,
-turn_musketeer_030,turn,unit=musketeer;nation=eng;dist=12;angle=30,1,,,,
-turn_musketeer_030,turn,unit=musketeer;nation=eng;dist=12;angle=30,2,,,,
-turn_musketeer_030,turn,unit=musketeer;nation=eng;dist=12;angle=30,3,,,,
-turn_musketeer_090,turn,unit=musketeer;nation=eng;dist=12;angle=90,1,,,,
-turn_musketeer_090,turn,unit=musketeer;nation=eng;dist=12;angle=90,2,,,,
-turn_musketeer_090,turn,unit=musketeer;nation=eng;dist=12;angle=90,3,,,,
-turn_musketeer_180,turn,unit=musketeer;nation=eng;dist=12;angle=180,1,,,,
-turn_musketeer_180,turn,unit=musketeer;nation=eng;dist=12;angle=180,2,,,,
-turn_musketeer_180,turn,unit=musketeer;nation=eng;dist=12;angle=180,3,,,,
+turn_musketeer_000,turn,unit=musketeer;nation=eng;dist=12;angle=0,1,target straight ahead; the other turn_* rows are this many degrees off the facing,,1.09,
+turn_musketeer_000,turn,unit=musketeer;nation=eng;dist=12;angle=0,2,,,1.084,
+turn_musketeer_000,turn,unit=musketeer;nation=eng;dist=12;angle=0,3,,,1.108,
+turn_musketeer_005,turn,unit=musketeer;nation=eng;dist=12;angle=5,1,,,1.077,
+turn_musketeer_005,turn,unit=musketeer;nation=eng;dist=12;angle=5,2,,,1.048,
+turn_musketeer_005,turn,unit=musketeer;nation=eng;dist=12;angle=5,3,,,1.086,
+turn_musketeer_010,turn,unit=musketeer;nation=eng;dist=12;angle=10,1,,,1.084,
+turn_musketeer_010,turn,unit=musketeer;nation=eng;dist=12;angle=10,2,,,1.056,
+turn_musketeer_010,turn,unit=musketeer;nation=eng;dist=12;angle=10,3,,,1.107,
+turn_musketeer_015,turn,unit=musketeer;nation=eng;dist=12;angle=15,1,,,1.209,
+turn_musketeer_015,turn,unit=musketeer;nation=eng;dist=12;angle=15,2,,,1.167,
+turn_musketeer_015,turn,unit=musketeer;nation=eng;dist=12;angle=15,3,,,1.146,
+turn_musketeer_030,turn,unit=musketeer;nation=eng;dist=12;angle=30,1,,,1.309,
+turn_musketeer_030,turn,unit=musketeer;nation=eng;dist=12;angle=30,2,,,1.266,
+turn_musketeer_030,turn,unit=musketeer;nation=eng;dist=12;angle=30,3,,,1.318,
+turn_musketeer_090,turn,unit=musketeer;nation=eng;dist=12;angle=90,1,,,1.429,
+turn_musketeer_090,turn,unit=musketeer;nation=eng;dist=12;angle=90,2,,,1.509,
+turn_musketeer_090,turn,unit=musketeer;nation=eng;dist=12;angle=90,3,,,1.482,
+turn_musketeer_180,turn,unit=musketeer;nation=eng;dist=12;angle=180,1,,,1.889,
+turn_musketeer_180,turn,unit=musketeer;nation=eng;dist=12;angle=180,2,,,1.87,
+turn_musketeer_180,turn,unit=musketeer;nation=eng;dist=12;angle=180,3,,,1.952,
 noattackclip_unit,manual,note=find a fighting unit with no attack clip,1,ours: 0.5 s fallback loop (UnitType.cs). Units that use it show 'cycle 0.5s' in hussars-headless battle. Skip if none.,,,

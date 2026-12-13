@@ -16,8 +16,8 @@ if (Get-Process editor,cossacks -ErrorAction SilentlyContinue) { throw 'Close Co
 $timingCsv = Join-Path $PSScriptRoot '../../tests/parity/timing.csv'
 $cases = Get-Content -LiteralPath $timingCsv | Where-Object { $_ -notmatch '^#' } | ConvertFrom-Csv
 foreach ($id in $Scenario) {
-    if (!$cases.Where({ $_.scenario -eq $id -and $_.kind -in @('walk', 'hits') })) {
-        throw "Unknown walk or hit scenario: $id."
+    if (!$cases.Where({ $_.scenario -eq $id -and $_.kind -in @('walk', 'hits', 'turn') })) {
+        throw "Unknown walk, hit or turn scenario: $id."
     }
 }
 $cases = $cases | Where-Object { $_.scenario -in $Scenario }
@@ -31,7 +31,7 @@ $landPath = 'data/scripts/misc/projectile.inc/doexplode.inc'
 $saved = @{}
 $paths = @($startupPath, $progressPath)
 if ($cases.kind -contains 'walk') { $paths += $endpointPath }
-if ($cases.kind -contains 'hits') { $paths += $damagePath; $paths += $shotPath; $paths += $landPath }
+if ($cases.kind -contains 'hits' -or $cases.kind -contains 'turn') { $paths += $damagePath; $paths += $shotPath; $paths += $landPath }
 foreach ($path in $paths) { $saved[$path] = [IO.File]::ReadAllBytes((Join-Path $game $path)) }
 
 function Write-Hook([string] $Path, [string] $Anchor, [string[]] $Code, [switch] $After) {
@@ -119,11 +119,16 @@ try {
                 '      [*] = ;         TObj(dummy).bstandground := True;'
                 '      [*] = ;         TObj(dummy).hp := 10000;'
                 '      [*] = ;         _unit_ClearOrders(target);'
+            ) + $(if ($case.kind -eq 'turn') { @(
+                ("      [*] = ;         var turnAngle : Float = $($settings.angle) * 3.14159265 / 180;"),
+                ("      [*] = ;         var turnDist : Float = $($settings.dist);"),
+                '      [*] = ;         SetGameObjectPositionByHandle(target, GetGameObjectPositionXByHandle(attacker) + turnDist * Cos(turnAngle), GetGameObjectPositionYByHandle(attacker), GetGameObjectPositionZByHandle(attacker) + turnDist * Sin(turnAngle));'
+            ) } else { @() }) + @(
                 '      [*] = ;         _unit_OrderAttack(attacker, target, True, True, True);'
                 '      [*] = ;      end;'
             )
             $eventPattern = 'PARITY timing hit t=(\S+) hp=(\d+)'
-            $eventCount = [int]$settings.hits
+            $eventCount = if ($case.kind -eq 'turn') { 1 } else { [int]$settings.hits }
         }
         $seed = [int]$case.run
         $marker = 'PARITY timing=' + [Guid]::NewGuid().ToString('N')
@@ -182,7 +187,7 @@ try {
             }
             $seconds = if ($isWalk) { [Math]::Round($first, 3) }
             $firstHit = if (!$isWalk) { [Math]::Round($first, 3) }
-            $interval = if (!$isWalk) { [Math]::Round(($eventTimes[-1] - $eventTimes[0]) / ($eventCount - 1), 3) }
+            $interval = if (!$isWalk -and $eventCount -gt 1) { [Math]::Round(($eventTimes[-1] - $eventTimes[0]) / ($eventCount - 1), 3) }
             [pscustomobject]@{
                 scenario = $case.scenario
                 run = $seed

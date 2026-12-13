@@ -36,6 +36,7 @@ namespace Hussars.Sim
         public int Kills { get; internal set; }
         /// <summary>Seconds of reload left (TObj.attackdelay).</summary>
         public float AttackDelay { get; internal set; }
+        internal float TurnClock = -0.04f;   // seconds since the last turn step; starts negative: the original waits about 40 ms before the first step
         /// <summary>Moved this tick (the walk state tag; fast horses take less bullet damage while walking).</summary>
         public bool Walking { get; internal set; }
         /// <summary>Hits landed, for tests and stats.</summary>
@@ -90,6 +91,8 @@ namespace Hussars.Sim
         private const int ScanCell = 4;                    // gc_scangrid_size, two buckets wide
         private const float MeleeRadius = 3.5f;            // gc_unit_meleeattackradius
         private const float RunAwayDistance = 3.5f;        // gc_unit_runawaydist
+        private const float TurnStepInterval = 0.05f;   // acl TrackPointTurnStep period
+        private const float TurnStartDelay = 0.04f;   // shortcut: measured offset of the first step (turn_musketeer rows), not read from the script
         private const float RunAwayDelay = 1.3f;           // gc_unit_runawaydelay
         // shortcut: the original's archers stand and shoot while pikemen close in (a third of them still between 18 and 24 s, ours almost none),
         // so they back off only after standing through a whole shot cycle. The script offers no such rule; measured on c_archer_pike.
@@ -417,8 +420,11 @@ namespace Hussars.Sim
         private static bool TurnTowards(Unit u, float angle)
         {
             var diff = (float)Math.IEEERemainder(angle - u.Facing, 2 * Math.PI);
-            if (Math.Abs(diff) <= FacingEpsilon) return true;
-            var step = u.Type.TurnRate > 0 ? u.Type.TurnRate * (float)(Math.PI / 180) * Dt : float.MaxValue;
+            if (Math.Abs(diff) <= FacingEpsilon) { u.TurnClock = -TurnStartDelay; return true; }
+            // acl TrackPointTurnStep: the actor turns one step every 50 ms, not smoothly (turning 30 degrees took 1.30 s against 1.09 s straight ahead)
+            if (u.Type.TurnRate > 0 && (u.TurnClock += Dt) < TurnStepInterval) return false;
+            if (u.Type.TurnRate > 0) u.TurnClock -= TurnStepInterval;
+            var step = u.Type.TurnRate > 0 ? u.Type.TurnRate * (float)(Math.PI / 180) * TurnStepInterval : float.MaxValue;
             if (Math.Abs(diff) <= step) { u.Facing = angle; return true; }
             u.Facing += Math.Sign(diff) * step;
             return false;
