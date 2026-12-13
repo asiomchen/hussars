@@ -79,7 +79,17 @@ Every runner now moves the editor camera to the middle of the test field (`_cont
 - **Next to try:** a saved map made with Advanced > Map Generator (the editor then has real terrain and topology), or an order sent the way a player's click is, through `PlayerExecuteStateByHandle` with `TPlayerArgs.fordtyp`, instead of the direct `_unit_Order*` call. If neither makes the army move, fall back to the scenario editor plus a stopwatch.
 - Undo the overlay by restoring the four backed-up files from `build/parity_backup/` (gitignored) and removing the three parity scripts and the `steam_appid.txt` added for this editor launch.
 
-## Remaining measurement work
+## Training time
+
+`run-train.ps1` runs the `e_train_*` rows: a finished producer building for player 0, one unit ordered at game time 3 with the game's own `_unit_OrderProduce`, and the moment the player's counter of that unit first goes above 0. The progress state logs it once (it uses `gPlayer[1].stat.resonlife[0]` as the "already logged" flag), so the time is exact to one progress tick.
+
+```powershell
+& .\tools\parity_mod\run-train.ps1 -GameFolder 'D:\SteamLibrary\steamapps\common\Cossacks 3' -Runs 3
+```
+
+A building can only be spawned through ParitySetup's `WriteNew` path with the `buildings` race (`gc_racename_buildings`); with the `units` race the object is not created and the progress state logs `pobj=nil` on every tick. The runner patches that one line for side 0. Measured: peasant 12.61, 12.51 and 12.58 s, musketeer 6.05, 6.06 and 6.06 s; ours gives 12.5 and 6.0.
+
+
 
 - Verify `ParitySaveMap` on a generated skirmish map with starting units for every player.
 - Extend the pilot capture to the remaining scenarios in `tests/parity/README.md`. The pilot takes any battle row of combat.csv through `-Settings` (default: pikemen vs. musketeers); only the `c_pike_musk`, `c_hussar_musk`, `c_hussar_pike`, `c_cannon_pike`, `c_archer_pike`, `c_pike_mirror` and `v_cannon_15/25/35` rows are measured so far. For the volleys pass `mode=volley` (side B stands still, side A's gun attacks the man in row 5 of the block; `gap` is the distance minus 3, so 12, 22 and 32) with `minutes=1`, then take kills and HP lost at the end divided by the shots that landed (the `PARITY shot` lines), not the pilot's own summary. The order half of `paritysetup.inc` runs in the progress state, so a setting it reads must also be declared in `run-pilot.ps1` (as `volleyOn` is) and the script compiler refuses some constructs without saying which. `run-pilot.ps1` also logs one `PARITY shot` line per scattered shot (archers, guns), and `run-timing.ps1` logs every shot, every landing and every hit of the `hits` scenarios; its `turn` rows place the dummy at an angle and time the first shot.
