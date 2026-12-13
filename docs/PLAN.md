@@ -159,8 +159,8 @@ One person, part-time, with AI coding help. Each phase has an exit check.
 | P1 Importer | Done: 714/714 units match the almanac |
 | P2 3D formats | Done: all four test models animate in Unity |
 | P3 Rendering | Features in; exit (10,000 units at 60 fps on a MacBook Air) not yet measured on an Air |
-| P4 Map generator | Ported except desert; comparison with the original waits for P6 |
-| P5 Simulation core | Combat (with projectiles), squads, land and water movement, paths, economy; the full headless game open |
+| P4 Map generator | Ported, desert included; comparison with the original waits for P6 |
+| P5 Simulation core | Combat (with projectiles), squads, land and water movement, paths, economy, headless game; ready for P6 |
 | P6 Parity on Windows | Not started; can start now |
 | P7–P10 | Not started |
 
@@ -197,12 +197,12 @@ Everything since P1 has been checked only against our own reading of the scripts
 
 ### P4 — Random map generator (6–8 weeks)
 - [x] Port the generator using `generator.cfg`, terrainmasks and `.pattern`; every terrain type including Islands.
-- [ ] Desert season (`desert_*` groups, `_misc_SetDesert`).
+- [x] Desert season (`desert_*` groups, `_misc_SetDesert`, lake water fields): `mapgen --desert`.
 - [ ] Side-by-side check against maps the original generates: done in P6.
 
 **Exit:** maps recognisably match the original for the same settings (measured in P6).
 
-**Status:** `src/Hussars.Sim/MapGen/` ports `DoGenerate` from the game's scripts for all nine terrain types, four map sizes, relief, mine density, 1–8 players and winter; desert is not done. `hussars-headless mapgen --terrain Islands --players 4 --seed 42 --out map.png` writes a top-down preview in under a second (plus about 3 s to load the install). `HUSSARS_LANDSCAPE_MAP=random:Islands:4:42 tools/landscape_demo.sh` renders a generated map in Unity. The game's random number generator is not public, so the same seed does not give the original's map; ours is repeatable per seed. How the engine stands a pattern (heights, smoothing) is reconstructed. Formats: [pattern.md](formats/pattern.md), pipeline and open questions: [mapgen.md](formats/mapgen.md).
+**Status:** `src/Hussars.Sim/MapGen/` ports `DoGenerate` from the game's scripts for all nine terrain types, four map sizes, relief, mine density, 1–8 players, winter and desert. `hussars-headless mapgen --terrain Islands --players 4 --seed 42 --out map.png` writes a top-down preview in under a second (plus about 3 s to load the install). `HUSSARS_LANDSCAPE_MAP=random:Islands:4:42 tools/landscape_demo.sh` renders a generated map in Unity. The game's random number generator is not public, so the same seed does not give the original's map; ours is repeatable per seed. How the engine stands a pattern (heights, smoothing) is reconstructed. Formats: [pattern.md](formats/pattern.md), pipeline and open questions: [mapgen.md](formats/mapgen.md).
 
 ### P5 — Simulation core (3–4 months)
 - [x] 32 ticks/s, seeded RNG; land movement with flow-field paths on the map's collision grid.
@@ -211,11 +211,11 @@ Everything since P1 has been checked only against our own reading of the scripts
 - [x] Formations and squads (their shield and damage bonuses, hold mode); regrouping and the AI's squads come with orders in P7.
 - [x] Economy: gathering, building, training, upkeep, with formulas from the scripts (fields, mills and building footprints wait for P7).
 - [x] Water movement and pathfinding (ships on a hull-clearance water grid, broadside aim); ferries, fishing and ports in P9.
-- [ ] `Hussars.Headless`: `hussars-headless --seed 42 --map islands --ai 2 --minutes 30`.
+- [x] `Hussars.Headless`: `hussars-headless game --seed 42 --map islands --ai 2 --minutes 30` (with a placeholder bot until the P8 AI).
 
 **Exit:** the P6 scenarios run headless (combat, gathering rates, build and train times). The same seed on the same machine replays identically. Matching the original is P6's exit.
 
-**Status:** in `src/Hussars.Sim/Core/`. It has a 32-tick world with a seeded RNG, and unit types read from the imported script records. Combat covers the scan-cell target ranking, turning, attack timing from the acl cycles, reload pauses and shot costs. It also has `_misc_DoDamage` (armour, shield, head shots), flying projectiles with explosions and shrapnel, and flow-field paths on the map's collision grid. Ships sail a water grid and fire broadside. Squads take formations from `formations.cfg`, with their damage and shield bonuses and hold mode. The economy covers gathering, building, training, mine income and upkeep. `hussars-headless battle --a 100 pikeman --b 100 musketeer` plays a fight in under 0.2 s. `hussars-headless economy` prints gathering rates and build and train times. The same seed gives the same checksum. The full headless game is not done, and nothing has been compared with the original yet. Details and simplifications: [sim.md](sim.md).
+**Status:** in `src/Hussars.Sim/Core/`. It has a 32-tick world with a seeded RNG, and unit types read from the imported script records. Combat covers the scan-cell target ranking, turning, attack timing from the acl cycles, reload pauses and shot costs. It also has `_misc_DoDamage` (armour, shield, head shots), flying projectiles with explosions and shrapnel, and flow-field paths on the map's collision grid. Ships sail a water grid and fire broadside. Squads take formations from `formations.cfg`, with their damage and shield bonuses and hold mode. The economy covers gathering, building, training, mine income and upkeep. `hussars-headless battle --a 100 pikeman --b 100 musketeer` plays a fight in under 0.2 s. `hussars-headless economy` prints gathering rates and build and train times. `hussars-headless game --seed 42 --map islands --ai 2 --minutes 30` plays a whole 30-minute game on a generated map in about 5 s (plus 9 s of loading), with a placeholder bot for each player. The same seed gives the same checksum. Nothing has been compared with the original yet. Details and simplifications: [sim.md](sim.md).
 
 ### P6 — Parity on Windows (about 1 month, can start now)
 The original only runs on Windows: there is no Mac executable, and the Mac Steam download carries only the data. This phase moves to a Windows PC and measures the original game, so that P4 and P5 can be checked against it rather than against our reading of the scripts. It can start before P5 is finished: the combat and timing numbers are needed to tune P5. A single visit should capture the economy numbers too, so later phases don't need the Windows machine again.

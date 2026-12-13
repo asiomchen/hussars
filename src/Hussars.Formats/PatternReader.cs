@@ -62,6 +62,8 @@ namespace Hussars.Formats
         public float OffsetX { get; internal set; }
         public float OffsetZ { get; internal set; }
         public IReadOnlyList<PatternObject> Objects { get; internal set; } = Array.Empty<PatternObject>();
+        /// <summary>Water fields of a lake pattern (pattern.lib <c>Waters</c>): position relative to the pattern, size in tiles, surface height Y.</summary>
+        public IReadOnlyList<(float X, float Z, int Width, int Height, float Y)> Waters { get; internal set; } = Array.Empty<(float, float, int, int, float)>();
     }
 
     public static class PatternReader
@@ -169,6 +171,13 @@ namespace Hussars.Formats
                     F(o + "Position.X", 0), F(o + "Position.Z", 0), F(o + "Up.X", 1), F(o + "Up.Z", 0), F(o + "Scaling.X", 1)));
             }
             p.Objects = objects;
+            var waters = new List<(float, float, int, int, float)>();
+            for (var i = 0; s.Get($"Waters[{i}].Width") is string; i++)
+            {
+                var w = $"Waters[{i}].";
+                waters.Add((F(w + "Position.X", 0), F(w + "Position.Z", 0), (int)F(w + "Width", 2), (int)F(w + "Height", 2), F(w + "Position.Y", 0)));
+            }
+            p.Waters = waters;
         }
     }
 }

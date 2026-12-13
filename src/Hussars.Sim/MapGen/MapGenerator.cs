@@ -20,6 +20,8 @@ namespace Hussars.Sim.MapGen
         /// <summary>Mine density 0..2; 3+ random.</summary>
         public int Mines { get; set; } = 3;
         public bool Winter { get; set; }
+        /// <summary>The desert season (gen.season = 3): desert_* pattern groups, lakes, half the forests, then <c>_misc_SetDesert</c>.</summary>
+        public bool Desert { get; set; }
         /// <summary>Peasant unit type per player (index = player). Null or a missing entry places no peasants for that player.</summary>
         public IReadOnlyList<string?>? PeasantTypes { get; set; }
 
@@ -116,7 +118,7 @@ namespace Hussars.Sim.MapGen
         {
             const int forestsType = 0; // DoGenerate draws floor(RandomExt*3) and then forces 0
             _rng.Next();
-            SetupTiledPatterns("tiles");
+            SetupTiledPatterns(_s.Desert ? "desert_tiles" : "tiles");
             _rng.Reset();
 
             var terrainType = _s.TerrainType;
@@ -128,6 +130,7 @@ namespace Hussars.Sim.MapGen
                     if (!_mask[y * _w + x] && H(x - _hw, y - _hh) < WaterShoreHeight) _mask[y * _w + x] = true;
 
             var mines = _s.Mines > 2 ? (int)Math.Floor(_rng.Next() * 3) : _s.Mines;
+            if (_s.Desert) SetDesert();
             var spCount = _found;
             FillMaskBorder(3);
             RandomStartingPoints(spCount, mines);
@@ -159,41 +162,75 @@ namespace Hussars.Sim.MapGen
             double swampBig = plain * probLarge, swampMedium = plain * 2 * probMid, swampSmall = plain * 6 * probSmall;
             mnt *= probLarge; plt *= probLarge; hil *= probLarge;
 
-            SetupPatternsByType("mountains", mnt);
-            SetupPatternsByType("plateau_big", plt / 3);
-            SetupPatternsByType("plain_huge", plnHuge);
-            SetupPatternsByType("ravine_big", plt / 1.5);
-            SetupPatternsByType("plateau", plt / 3);
-            SetupPatternsByType("plateau_small", plt / 3);
-            SetupPatternsByType("hills_dark", hil / 2);
-            SetupPatternsByType("hills_light", hil / 2);
+            if (_s.Desert)
+            {
+                SetupPatternsByType("desert_mountains", mnt);
+                SetupPatternsByType("desert_plateau_big", plt / 3);
+                SetupPatternsByType("desert_plain_big", plnHuge);
+                SetupPatternsByType("desert_plateau", plt / 3);
+                SetupPatternsByType("desert_plateau_small", plt / 3);
+            }
+            else
+            {
+                SetupPatternsByType("mountains", mnt);
+                SetupPatternsByType("plateau_big", plt / 3);
+                SetupPatternsByType("plain_huge", plnHuge);
+                SetupPatternsByType("ravine_big", plt / 1.5);
+                SetupPatternsByType("plateau", plt / 3);
+                SetupPatternsByType("plateau_small", plt / 3);
+                SetupPatternsByType("hills_dark", hil / 2);
+                SetupPatternsByType("hills_light", hil / 2);
+            }
             for (var i = 0; i < spCount; i++) SetupMines(_startPos[i].X, _startPos[i].Y, 1, 0, mines, spCount);
             _rng.Reset();
 
             frsBig *= probSmall; frsMid *= probMid; frsSmall *= probLarge; stn1 *= probSmall; stn2 *= probSmall;
-            if (forestsType == 0)
+            if (_s.Desert) { frsBig /= 2; frsMid /= 2; frsSmall /= 2; }
+            if (_s.Desert)
             {
-                SetupPatternsByType("forests_pinefir_big", frsBig / 8);
-                SetupPatternsByType("forests_spruce_big", frsBig / 8);
-                SetupPatternsByType("forests_pine_big", frsBig / 8);
-                SetupPatternsByType("forests_pine_big_2", frsBig / 8);
-                SetupPatternsByType("stones", stn1);
-                SetupPatternsByType("plain_big", plnLarge);
-                SetupPatternsByType("plain_medium", plnMid);
-                SetupPatternsByType("forests_spruce_medium", frsMid / 6);
-                SetupPatternsByType("forests_pinefir_medium", frsMid / 6);
-                SetupPatternsByType("forests_pine_medium", frsMid / 6);
-                SetupPatternsByType("stones", stn2);
-                SetupPatternsByType("plain_big", plnLarge);
-                SetupPatternsByType("plain_medium", plnMid);
-                SetupPatternsByType("forests_pinefir_small", frsSmall / 4);
-                SetupPatternsByType("forests_pine_small", frsSmall / 4);
+                SetupPatternsByType("desert_forests_big", frsBig / 4);
+                SetupPatternsByType("desert_forests_medium", frsBig / 4);
+                SetupPatternsByType("desert_stones", stn1);
+                SetupPatternsByType("desert_lake", plain * 35);
+                SetupPatternsByType("desert_plain_big", plnLarge);
+                SetupPatternsByType("desert_plain_medium", plnMid);
+                SetupPatternsByType("desert_forests_big", frsMid / 6);
+                SetupPatternsByType("desert_forests_medium", frsMid / 6);
+                SetupPatternsByType("desert_forests_unique", frsMid / 6);
+                SetupPatternsByType("desert_stones", stn2);
+                SetupPatternsByType("desert_plain_big", plnLarge);
+                SetupPatternsByType("desert_plain_medium", plnMid);
+                SetupPatternsByType("desert_forests_small", frsSmall / 2);
+                SetupPatternsByType("desert_plain_small", plnSmall);
+                SetupPatternsByType("desert_forests_big", frsBig / 8);
+                SetupPatternsByType("desert_forests_medium", frsBig / 8);
             }
-            SetupPatternsByType("swamp_big", swampBig);
-            SetupPatternsByType("swamp_medium", swampMedium);
-            SetupPatternsByType("swamp_small", swampSmall);
-            // lake_big and lake_small have frequency 0 outside the desert
-            SetupPatternsByType("plain_small", plnSmall);
+            else
+            {
+                if (forestsType == 0)
+                {
+                    SetupPatternsByType("forests_pinefir_big", frsBig / 8);
+                    SetupPatternsByType("forests_spruce_big", frsBig / 8);
+                    SetupPatternsByType("forests_pine_big", frsBig / 8);
+                    SetupPatternsByType("forests_pine_big_2", frsBig / 8);
+                    SetupPatternsByType("stones", stn1);
+                    SetupPatternsByType("plain_big", plnLarge);
+                    SetupPatternsByType("plain_medium", plnMid);
+                    SetupPatternsByType("forests_spruce_medium", frsMid / 6);
+                    SetupPatternsByType("forests_pinefir_medium", frsMid / 6);
+                    SetupPatternsByType("forests_pine_medium", frsMid / 6);
+                    SetupPatternsByType("stones", stn2);
+                    SetupPatternsByType("plain_big", plnLarge);
+                    SetupPatternsByType("plain_medium", plnMid);
+                    SetupPatternsByType("forests_pinefir_small", frsSmall / 4);
+                    SetupPatternsByType("forests_pine_small", frsSmall / 4);
+                }
+                SetupPatternsByType("swamp_big", swampBig);
+                SetupPatternsByType("swamp_medium", swampMedium);
+                SetupPatternsByType("swamp_small", swampSmall);
+                // lake_big and lake_small have frequency 0 outside the desert
+                SetupPatternsByType("plain_small", plnSmall);
+            }
             _rng.Reset();
 
             for (var i = 0; i < _s.Players; i++)
@@ -535,7 +572,7 @@ namespace Hussars.Sim.MapGen
             for (var i = minRound; i < rounds; i++)
             {
                 double dst = 0; // declared inside the round loop in the script, so a round without a case value keeps 0
-                foreach (var kind in new[] { "mng", "mni", "mnc" })
+                foreach (var kind in _s.Desert ? new[] { "desert_mng", "desert_mni", "desert_mnc" } : new[] { "mng", "mni", "mnc" })
                 {
                     for (var k = 0; k < 256; k++)
                     {
@@ -584,16 +621,17 @@ namespace Hussars.Sim.MapGen
                     }
                 }
             }
-            string Forest() => (int)Math.Floor(_rng.Next() * 7) switch
+            string Forest() => _s.Desert ? ((int)Math.Floor(_rng.Next() * 2) == 0 ? "desert_forests_medium" : "desert_forests_big") : (int)Math.Floor(_rng.Next() * 7) switch
             {
                 1 => "forests_spruce_medium", 2 => "forests_pine_medium", 3 => "forests_pinefir_big", 4 => "forests_spruce_big",
                 5 => "forests_pine_big", 6 => "forests_pine_big_2", _ => "forests_pinefir_medium",
             };
-            Ring("stoneforests", Math.Min(5, 7), 3);
+            // generator version 77+: the desert takes desert_forests_big and desert_stones here (desert_stoneforests before)
+            Ring(_s.Desert ? "desert_forests_big" : "stoneforests", Math.Min(5, 7), 3);
             FillMaskEllipse(px, py + 2, 12, 15);
-            Ring("stones", Math.Min(12, 15), 3);
+            Ring(_s.Desert ? "desert_stones" : "stones", Math.Min(12, 15), 3);
             for (var n = 0; n < 2; n++) Ring(Forest(), Math.Min(12, 15), 3);
-            Ring("stones", Math.Min(12, 15) + 4, 2);
+            Ring(_s.Desert ? "desert_stones" : "stones", Math.Min(12, 15) + 4, 2);
             Ring(Forest(), Math.Min(12, 15) + 4, 2);
             FillMaskEllipse(px, py + 2, 22, 18);
         }
@@ -784,6 +822,7 @@ namespace Hussars.Sim.MapGen
                             SmoothCustom(wx, wz, 1, p.HeightFieldSmoothFactor, 1, -100, 100);
                 }
             }
+            foreach (var w in p.Waters) AddLakeField(x + w.X, z + w.Z, w.Width, w.Height, w.Y);
             if (p.TilesStand)
                 for (var row = 0; row < p.Height - 1; row++)
                     for (var col = 0; col < p.Width - 1; col++)
@@ -809,6 +848,27 @@ namespace Hussars.Sim.MapGen
                 }
         }
 
+        /// <summary>
+        /// A lake pattern's water field: its tiles draw water, and those whose ground lies below the surface block as water.
+        /// </summary>
+        private void AddLakeField(double cx, double cz, int width, int height, double surface)
+        {
+            // shortcut: the field is taken as centred on its Position and wet where the tile's mean corner height is under
+            // its surface; the engine's water-field placement isn't public, compare desert lakes in P6
+            int tx0 = (int)Math.Floor(cx - width / 2.0) + _hw, tz0 = (int)Math.Floor(cz - height / 2.0) + _hh;
+            for (var tz = tz0; tz < tz0 + height; tz++)
+                for (var tx = tx0; tx < tx0 + width; tx++)
+                {
+                    if (tx < 0 || tz < 0 || tx >= _w || tz >= _h) continue;
+                    _waterTiles[tz * _w + tx] = true;
+                    int x = tx - _hw, z = tz - _hh;
+                    var mean = (H(x, z) + H(x + 1, z) + H(x, z + 1) + H(x + 1, z + 1)) / 4;
+                    if (mean >= surface) continue;
+                    for (var dz = 0; dz < 2; dz++)
+                        for (var dx = 0; dx < 2; dx++) _collision[(2 * tz + dz) * 2 * _w + 2 * tx + dx] = TagWater;
+                }
+        }
+
         // ---- grids ------------------------------------------------------------------------------------------------
 
         private double H(int x, int z)
@@ -823,6 +883,40 @@ namespace Hussars.Sim.MapGen
             if (x < -_hw || x > _hw || z < -_hh || z > _hh) return;
             _height[(z + _hh) * (_w + 1) + x + _hw] = v;
         }
+
+        /// <summary><c>_misc_SetDesert(False, False)</c>: summer tiles to their desert counterparts, by tile block name.</summary>
+        private void SetDesert()
+        {
+            var names = new string[_data.TileCount];
+            foreach (var kv in _data.Tiles) if (kv.Value < names.Length && names[kv.Value] == null) names[kv.Value] = kv.Key;
+            var count = 0;
+            for (var y = 0; y <= _h; y++)
+                for (var x = 0; x <= _w; x++)
+                {
+                    var i = y * (_w + 1) + x;
+                    var old = _tile[i] < names.Length ? names[_tile[i]] : null;
+                    if (old == null) continue;
+                    var h = H(x - _hw, y - _hh);
+                    var name = old == "rock8" && h < 2.9 && h > 0.1 && (h > 1.8 || h < 1) ? "desert2"
+                        : DesertTiles.TryGetValue(old, out var n) ? n : null;
+                    if (name != null && _data.Tiles.TryGetValue(name, out var id) && id > 0 && id < 256) { _tile[i] = (byte)id; count++; }
+                }
+            _log.Add($"desert: {count} tiles changed");
+        }
+
+        private static readonly Dictionary<string, string> DesertTiles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["grass1"] = "sandsea5", ["grass3"] = "test22", ["grass5"] = "test22", ["grass7"] = "desert6", ["grass8"] = "desert6",
+            ["ground1"] = "test16", ["test2"] = "ground1", ["test1"] = "ground1", ["test3"] = "ground1",
+            ["grass2"] = "desert11", ["test7"] = "desert11", ["test8"] = "desert11",
+            ["grass_ground1"] = "desert11", ["grass_ground2"] = "sandsea5", ["grass_ground3"] = "desert11",
+            ["rock1"] = "desert2", ["rock3"] = "sandrock6", ["rock4"] = "sandrock6", ["rock5"] = "test22", ["rock7"] = "desert4",
+            ["rock8"] = "test22", ["rock9"] = "test23", ["test0"] = "sandsea5",
+            ["test4"] = "sandsea5", ["test6"] = "sandsea6", ["test9"] = "desert6", ["test12"] = "sandsea5", ["test13"] = "sandsea6", ["test14"] = "desert11",
+            ["sandrock2"] = "sandsea6", ["sandrock3"] = "sandsea5", ["sandrock4"] = "sandsea5",
+            ["grass10"] = "sandsea1", ["test11"] = "sandsea1", ["grass6"] = "sandsea1", ["grass9"] = "sandsea1", ["test5"] = "sandsea1",
+            ["alpha0a"] = "alpha0c",
+        };
 
         private void SetTile(int cx, int cz, string name)
         {

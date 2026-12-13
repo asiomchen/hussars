@@ -83,6 +83,26 @@ namespace Hussars.Tests
             Assert.InRange(1000 - world.Player(0).Res[PlayerState.Food], 2, 3);    // 6 * 30 * 32 / 20000 = 0.288 a second
         }
 
+        [Theory]
+        [InlineData("pine1", PlayerState.Wood)]
+        [InlineData("leaftree3", PlayerState.Wood)]
+        [InlineData("palm2", PlayerState.Wood)]
+        [InlineData("palmsmall1", 0)]
+        [InlineData("stones4", PlayerState.Stone)]
+        [InlineData("searocks1", 0)]
+        [InlineData("fern", 0)]
+        public void MapObjectsBecomeResourcesByName(string basename, int type) => Assert.Equal(type, World.ResourceTypeOf(basename));
+
+        [Fact]
+        public void AFinishedMillGetsFields()
+        {
+            var world = new World(1);
+            var mill = new UnitType { Sid = "eurmil", MaxHp = 20000, IsBuilding = true, Material = 2, NoHungry = true, Usage = 1, BuildTime = 1, ResourceBase = new[] { false, true } };
+            world.Build(world.Spawn(Peasant(), 0, 0, 0), world.Found(mill, 0, 1, 0)!);
+            world.Run(10 * World.TicksPerSecond);
+            Assert.Equal(4, world.Resources.Count(r => r.Type == PlayerState.Food));
+        }
+
         [Fact]
         public void MusketNeedsIronAndCoalForEachShot()
         {

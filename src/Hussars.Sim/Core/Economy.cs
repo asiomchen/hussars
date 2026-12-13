@@ -82,6 +82,43 @@ namespace Hussars.Sim
             return r;
         }
 
+        /// <summary>
+        /// env.inc Initial: which map objects are resources, by base name. Trees (and palms, dry and broken trees) are wood,
+        /// stones and rocks (not sea ones) are stone; everything else is decoration (0).
+        /// </summary>
+        public static int ResourceTypeOf(string basename)
+        {
+            bool Has(string s) => basename.IndexOf(s, StringComparison.OrdinalIgnoreCase) >= 0;
+            // shortcut: mine deposits (minegold, mineiron, minecoal) are skipped until mines can be built on them in P7
+            if ((Has("stones") || Has("rocks")) && !Has("sea")) return PlayerState.Stone;
+            if (Has("broken") || Has("leaftree") || Has("spruce") || Has("fir") || Has("burch") || Has("pine") || Has("oak") || Has("drytree")) return PlayerState.Wood;
+            if ((Has("palm") && !Has("palmsmall")) || Has("desert")) return PlayerState.Wood;
+            return 0;
+        }
+
+        /// <summary>Adds the trees and stones of a map with the hit points env.inc Initial rolls for them; returns how many.</summary>
+        public int AddMapResources(IEnumerable<Hussars.Formats.MapObject> objects)
+        {
+            var n = 0;
+            foreach (var o in objects)
+            {
+                var type = ResourceTypeOf(o.Type);
+                if (type == 0) continue;
+                var hp = 10000000;   // stone never runs out
+                if (type == PlayerState.Wood)
+                {
+                    var rnd = _rng.Next();
+                    hp = rnd > 0.8 ? (int)Math.Floor(8000 * (1 + _rng.Next()))
+                        : rnd > 0.65 ? (int)Math.Floor(125 * (1 + _rng.Next() * 4))
+                        : rnd < 0.2 ? 10
+                        : (int)Math.Floor(10 + rnd * (0.5 + _rng.Next() * 0.5) * 100);
+                }
+                AddResource(type, o.X, o.Z, hp);
+                n++;
+            }
+            return n;
+        }
+
         /// <summary>Lays a building's foundation and charges its price; null when the player can't pay.</summary>
         public Unit? Found(UnitType type, int player, float x, float z)
         {
@@ -275,6 +312,9 @@ namespace Hussars.Sim
             if (b.Progress < 1) return;
             b.Built = true;
             Register(b, +1);
+            // shortcut: a finished mill gets four everlasting fields around it, standing in for sowing (P7 mills and field stages)
+            if (b.Type.Usage == 1)   // gc_obj_usage_mill
+                for (var k = 0; k < 4; k++) AddResource(PlayerState.Food, b.X + 3 * (float)Math.Cos(k * Math.PI / 2), b.Z + 3 * (float)Math.Sin(k * Math.PI / 2), int.MaxValue);
         }
 
         private void MineStep(Unit u)

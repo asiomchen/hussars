@@ -48,13 +48,22 @@ The scripts call engine built-ins for these; we implemented the plainest reading
 - **Smoothing** (`HeightFieldSmooth`): one relaxation pass over the stamped area. The engine's radius/offset meaning is unknown.
 - `HeightFieldReplaceForWater` is ignored (patterns never stand on masked water).
 - `MapDrawCollision` with radius 1 sets one half tile; radius 0 tests the half tile at the point.
+- **Lake water fields** (`Waters` in `pattern.lib`): each field is centred on stand point + `Position`. Its tiles draw water, and a tile whose mean corner height is below the field's surface (`Position.Y`, about −0.83) blocks as water on the collision grid.
+
+## Desert (season 3)
+
+`MapGenSettings.Desert`, `mapgen --desert`, `game --desert`. As `DoGenerate` with `bDesert`:
+
+- `desert_tiles` instead of `tiles`;
+- `_misc_SetDesert(False, False)` after the terrain: a fixed table from summer tile names to desert ones (`grass1` → `sandsea5`, `rock3` → `sandrock6`, …), with `rock8` → `desert2` at heights between 0.1 and 1 or 1.8 and 2.9;
+- `desert_mng/mni/mnc` mines, `desert_mountains` and the plateaus (no ravines or hills), forest densities halved, the `desert_*` forest, stone and plain groups and `desert_lake` (frequency `plain · 35`). The start-point rings use `desert_forests_big`, `desert_stones` and a random `desert_forests_medium/big` (generator version 77 and later).
+
+The shipped `generator.cfg` names patterns that don't exist. `desert_forests_big` lists `n_desert_frt_big1`–`10`, but the files are `n_desert_frt_big_1`–`17` and `pattern.lib` only has `desert_frt_big1`–`17`. Some plateaus are listed as `desert_plt9` where the file is `desert_plt_9`. We skip them like any missing pattern, so `desert_forests_big` stands nothing. Whether the original's engine resolves these names is a P6 question.
 
 ## Skipped
 
-- Desert (season 3: `desert_*` groups and `_misc_SetDesert`).
 - Tile smoothing (`SmoothTiles`, `tilesmooth_scripts.cfg`): our terrain shader already blends the four corner textures.
 - Forest-ground repainting (`SaveEnvironmentToBitmap` and the two states after it): the tiles placed by then carry no trees, so it is a no-op for random maps.
-- Lakes inside patterns (`Waters`): their frequency is 0 outside the desert.
 - Pattern collision grids, peace-time border markers, starting units other than peasants (`startingsettings.cfg`), allied-nearby start points.
 
 ## Open

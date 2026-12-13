@@ -66,6 +66,9 @@ namespace Hussars.Sim
         internal Unit? Site;
         internal Queue<UnitType>? Queue;
         public Squad? Squad { get; internal set; }
+        /// <summary>No job, no order, no target, not inside a building: free for new work.</summary>
+        public bool Idle => Job == Job.None && !HasGoal && Target == null && Inside == null && !Type.IsBuilding;
+        public bool Training => Queue != null && Queue.Count > 0;
     }
 
     internal enum Phase { None, Prepare, Cycle }

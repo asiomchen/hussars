@@ -21,6 +21,12 @@ hussars-headless battle --a 120 pikeman --b 120 pikeman --fb LINE120 --stand b
 `battle` works for ships too, on open water: 5 galleys beat 5 frigates in 125 s without loss, because the galley's mortar (20.6–58 tiles) outranges the frigate's guns (7.5–31).
 
 ```
+hussars-headless game --seed 42 --map islands --ai 2 --minutes 30
+```
+
+A whole game without a screen. It generates the map, adds its trees and stones as resources (env.inc rolls their hit points), and starts each player with the generator's 18 peasants and 1000 of each resource (`resourcestart` 0). A placeholder bot then plays each player until the AI of P8: a town centre at the start point, a mill, houses when living places run low, a third of the idle peasants each on food, wood and stone, and peasant training up to 80 units. The state is printed every 5 minutes, with a checksum at the end. On seed 42 both players reach 80 units by minute 15 and have gathered about 40,000 of each resource by minute 30. The 30 minutes run in about 5 s on an M4 (plus 9 s of loading), and the same seed gives the same checksum.
+
+```
 hussars-headless economy --nation eng --peasants 10 --dist 6 --minutes 5
 ```
 
@@ -62,7 +68,7 @@ The economy scenarios for P6. Ten peasants gather each resource 6 tiles from the
 - Ships have no acceleration or turning circle, and the hull clearance is our guess. AI ships don't target buildings, and shells landing on water explode as on grass. No ferries (transport), fishing boats, ports or boarding.
 - Squad members fight on their own once in their slots and chase targets out of formation. Which mask row is the front rank is our guess (row 0). Squads don't close gaps (`_squad_RebuildGrid`) or disband, formations aren't picked by unit count, and cavalry formations aren't set up. No peace mode, priests or capture. Buildings don't shoot.
 - No building footprints or resource and exit points: peasants work, drop off and enter within 1.5 tiles of a building's centre, and trained units appear 1.5 tiles in +z.
-- Fields don't grow or wear out, and there are no mills sowing them. Famine is flagged but kills no one. Income and upkeep run every tick, while the script runs them once per player progress.
+- Fields don't grow or wear out. A finished mill gets four everlasting fields 3 tiles away instead of sowing them. Mine deposits on the map are skipped. Famine is flagged but kills no one. Income and upkeep run every tick, while the script runs them once per player progress.
 - Units without an attack clip get a 0.5 s attack loop. The clip table is found by unit sid, then by acl lib name, not through the actor.
 - The flow-field cache is cleared once it holds 64 goals.
 

@@ -13,7 +13,7 @@ namespace Hussars.Headless
     internal static class MapGenCommand
     {
         public const string Usage =
-            "  hussars-headless mapgen [--terrain 0-8|name] [--players N] [--seed N] [--size 0-3] [--relief 0-4] [--mines 0-2] [--winter] [--out map.png] [game-folder]";
+            "  hussars-headless mapgen [--terrain 0-8|name] [--players N] [--seed N] [--size 0-3] [--relief 0-4] [--mines 0-2] [--winter|--desert] [--out map.png] [game-folder]";
 
         public static int Run(string[] args, Func<string?, GameInstall> findInstall)
         {
@@ -36,6 +36,7 @@ namespace Hussars.Headless
                     case "--relief": settings.Relief = int.Parse(Next()); break;
                     case "--mines": settings.Mines = int.Parse(Next()); break;
                     case "--winter": settings.Winter = true; break;
+                    case "--desert": settings.Desert = true; break;
                     case "--out": output = Next(); break;
                     default: folder = args[i]; break;
                 }

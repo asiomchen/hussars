@@ -78,6 +78,25 @@ namespace Hussars.Tests
             Assert.NotEqual(a.Objects.Where(o => o.Type == "rock").Select(o => (o.X, o.Z)), other.Objects.Where(o => o.Type == "rock").Select(o => (o.X, o.Z)));
         }
 
+        [Fact]
+        public void DesertSwapsTilesAndFillsItsLakes()
+        {
+            WriteInstall();
+            var data = GeneratorData.Load(_root);
+            var settings = new MapGenSettings { TerrainType = 0, Players = 2, Seed = 5, Relief = 0, Mines = 0 };
+            var summer = MapGenerator.Generate(data, settings);
+            settings.Desert = true;
+            var desert = MapGenerator.Generate(data, settings);
+            // _misc_SetDesert: grass1 (id 0) becomes sandsea5 (id 3) everywhere
+            int Sand(GeneratedMap m) => Enumerable.Range(0, 320 * 320).Count(i => m.Terrain.Cells[i * 37] == 3);
+            Assert.True(Sand(desert) > Sand(summer) + 320 * 200, $"{Sand(summer)} -> {Sand(desert)}");   // the shore had some already
+            // lakes only in the desert: water fields with water collision on dry land (rows below the blue band)
+            int Wet(GeneratedMap m) => Enumerable.Range(0, 250 * 320).Count(i => m.WaterTiles[i]);
+            Assert.Equal(0, Wet(summer));
+            Assert.True(Wet(desert) > 0);
+            Assert.Contains(Enumerable.Range(0, 500 * 640), i => desert.Collision[i] == Hussars.Sim.PathGrid.TagWater);
+        }
+
         private void WriteInstall()
         {
             Write(@"data/game/var/generator.cfg", @"generator : section.begin
@@ -97,6 +116,15 @@ namespace Hussars.Tests
             struct.end
          struct.end
       struct.end
+      [*] : struct.begin
+         Name = desert_lake
+         PatternList : struct.begin
+            [*] : struct.begin
+               Pattern = lk
+               Freq = 1
+            struct.end
+         struct.end
+      struct.end
    struct.end
 section.end
 ");
@@ -106,6 +134,7 @@ section.end
       [*].TileBlock = grass1
       [*].TileBlock = sandsea1
       [*].TileBlock = rock1
+      [*].TileBlock = sandsea5
    struct.end
 section.end
 ");
@@ -127,7 +156,22 @@ section.end
       struct.end
    struct.end
 section.end
+section.begin
+   Name = lk
+   Waters : struct.begin
+      [*] : struct.begin
+         Width = 2
+         Height = 2
+         Position : struct.begin
+            X = 0
+            Y = -0.8
+            Z = 0
+         struct.end
+      struct.end
+   struct.end
+section.end
 ");
+            WriteBytes("data/pattern/lk.pattern", PatternBytes(4, 4, mask: _ => true, height: (r, c) => -2, tile: _ => 0));
             WriteBytes("data/pattern/stn.pattern", PatternBytes(4, 4, mask: _ => false, height: (r, c) => 0, tile: _ => 2));
             var ground = Bmp(4, 4, (x, y) => (0, 0, 0));
             WriteBytes("data/gen/bitmap/ext/tile_lowground.bmp", ground);

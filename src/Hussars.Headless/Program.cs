@@ -17,7 +17,8 @@ namespace Hussars.Headless
             "  hussars-headless parity <almanac data.json> [game-folder]  compare imported units with the Cossacks 3 Almanac\n" +
             MapGenCommand.Usage + "\n" +
             BattleCommand.Usage +
-            EconomyCommand.Usage;
+            EconomyCommand.Usage +
+            GameCommand.Usage;
 
         public static int Main(string[] args)
         {
@@ -40,6 +41,8 @@ namespace Hussars.Headless
                         return BattleCommand.Run(rest, FindInstall);
                     case "economy":
                         return EconomyCommand.Run(rest, FindInstall);
+                    case "game":
+                        return GameCommand.Run(rest, FindInstall);
                 }
             }
             catch (InstallNotFoundException)
