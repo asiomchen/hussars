@@ -30,6 +30,16 @@ The script launches a fresh editor for each seed. It builds topology on the flat
 
 The editor needs all regular player slots before it can create the service player that processes movement paths. Without that service, the test observed 200 queued paths and a stationary battle even though the game clock and unit ticks advanced.
 
+## Capturing single-unit timings
+
+Use the same editor setup to run the pikeman walk and the pikeman and musketeer hit sequences from [timing.csv](../../tests/parity/timing.csv).
+
+```powershell
+& .\tools\parity_mod\run-timing.ps1 -GameFolder 'D:\SteamLibrary\steamapps\common\Cossacks 3'
+```
+
+Walk time runs from the move order to the native endpoint event. The runner checks the endpoint against the unit's own stopping radius. First-hit time runs from the attack order to the first HP loss on a stationary, passive target. Hit cadence uses the mean interval between the remaining HP-loss events. The runner restores the game files after capture.
+
 ## What the first Windows try showed (2026-12-13)
 
 - `editor.exe` exits with code 53 straight away and Steam starts the normal game instead. Putting a `steam_appid.txt` containing `333420` next to `editor.exe` makes it stay up. It opens minimized: restore the window and maximize it.

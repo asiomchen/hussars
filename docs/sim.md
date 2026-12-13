@@ -65,7 +65,7 @@ The economy scenarios for P6. Ten peasants gather each resource 6 tiles from the
 - Projectiles never hit a unit directly (the scripts aim only at buildings); the ballistic solution is ours, the engine's throw behaviour is not public; fragments draw from the world stream.
 - The long-range random-cell search for guns is a full scan. Walking turns at once; the 5° facing epsilon is a guess.
 - A unit chasing a target walks straight at it, not along the path grid.
-- Musketeers in the original `c_pike_musk` pilot backed away as pikemen closed in. Hussars has no equivalent of the original's short retreat order for enemies inside minimum range. The pilot measures the combined effect of movement, targeting and attack timing.
+- The original uses `_unit_DoRunAway` to queue a retreat when an enemy gets inside a musketeer's minimum range. In one traced `c_pike_musk` replay, the first retreat came 7.497 s after the order at a separation of 7.466 tiles. All 100 musketeers received at least one retreat order. Hussars has no equivalent retreat order.
 - Ships have no acceleration or turning circle, and the hull clearance is our guess. AI ships don't target buildings, and shells landing on water explode as on grass. No ferries (transport), fishing boats, ports or boarding.
 - Squad members fight on their own once in their slots and chase targets out of formation. Which mask row is the front rank is our guess (row 0). Squads don't close gaps (`_squad_RebuildGrid`) or disband, formations aren't picked by unit count, and cavalry formations aren't set up. No peace mode, priests or capture. Buildings don't shoot.
 - No building footprints or resource and exit points: peasants work, drop off and enter within 1.5 tiles of a building's centre, and trained units appear 1.5 tiles in +z.
@@ -76,4 +76,5 @@ The economy scenarios for P6. Ten peasants gather each resource 6 tiles from the
 ## Open
 
 - **Parity with the original** (PLAN P6). The 10 recorded `c_pike_musk` battles averaged 50.525 s in Cossacks 3 and 23.038 s in Hussars. The duration is outside tolerance. Survivor counts and surviving HP pass. The other scenarios still need measurements in [the parity run sheet](../tests/parity/README.md).
+- **Single-unit timings.** The original pikeman's 20-tile order took 16.726 s and its mean hit interval was 0.611 s. Hussars takes 16.688 s to walk and 0.469 s between hits. Musket reload passes at 4.695 s in the original and 4.688 s in Hussars. First damage arrives sooner in Hussars for both units. [Timing measurements](../tests/parity/timing.csv)
 - Whether the hit lands at the start of the attack clip or at a frame inside it (acl.md, "Open questions").

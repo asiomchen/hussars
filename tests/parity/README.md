@@ -85,7 +85,7 @@ Start points are read as the centre of each owner's units, so the saved map must
 
 ## Measuring mod
 
-The [measuring mod](../../tools/parity_mod/README.md) includes an unattended runner for `c_pike_musk`. Its duration is the time to the first zero-survivor snapshot, sampled about once a game second. For other scenarios, use the scenario editor and a stopwatch or a frame-by-frame recording where needed, and record the method in `notes`.
+The [measuring mod](../../tools/parity_mod/README.md) includes unattended runners for `c_pike_musk` and single-unit timings. The combat runner samples about once a game second. The timing runner records native movement endpoint and HP-loss events. For other scenarios, use the scenario editor and a stopwatch or a frame-by-frame recording where needed, and record the method in `notes`.
 
 ## After the visit
 

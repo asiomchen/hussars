@@ -241,6 +241,7 @@ Single units, mostly one run each, from screen recordings at 60 fps:
 - [ ] Melee hit interval and reload for a pikeman, a swordsman and a musketeer, and the frame on which damage lands (start of the attack clip, or its `OnAclAnimationReachedAttack` point).
 - [ ] Turning: a musketeer told to fire at a target behind it. Turn rate, and how far off its facing it still fires (the 5° epsilon, `World.cs`; walking turns at once).
 - [ ] A unit without an attack clip, if any fights (the 0.5 s fallback, `UnitType.cs`).
+- Recorded the pikeman walk and three hit sequences each for pikemen and musketeers in [timing.csv](../tests/parity/timing.csv). The 20-tile walk and musket reload passed. Both first-hit timings and the pikeman's hit interval were outside tolerance.
 
 Land combat (`combat.csv`):
 - [ ] 100 pikemen vs 100 musketeers; 100 hussars vs 100 musketeers; 100 hussars vs 100 pikemen; 100 archers vs 100 pikemen; 5 cannon vs 100 pikemen. Duration, survivors, total hit points left. Ours, for reference: 88–90 pikemen left in 23–25 s, no hussars lost, 94 hussars left, archers win with 13 left in 54 s, cannon kill all.
