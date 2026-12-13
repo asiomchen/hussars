@@ -51,6 +51,9 @@ namespace Hussars.Sim
         internal WeaponType? Weapon;
         internal float GoalX, GoalZ;
         internal bool HasGoal, AttackMove;
+        /// <summary>A run-away move order is in front of the unit's others (gc_obj_order_move_mode_runaway); it ends at (RunX, RunZ).</summary>
+        internal bool Running;
+        internal float RunX, RunZ;
 
         /// <summary>False for a foundation until its build progress reaches 1.</summary>
         public bool Built { get; internal set; } = true;
@@ -85,6 +88,9 @@ namespace Hussars.Sim
         private const float BucketSize = 2;
         private const int ScanCell = 4;                    // gc_scangrid_size, two buckets wide
         private const float MeleeRadius = 3.5f;            // gc_unit_meleeattackradius
+        private const float RunAwayDistance = 3.5f;        // gc_unit_runawaydist
+        private const float RunAwayDelay = 1.3f;           // gc_unit_runawaydelay
+        private const float EpsilonDistance = 0.25f;       // gc_objectEpsilonDist (the engine's stopping radius)
         // shortcut: the engine's epsilon angle (GetGameObjectEpsilonAngleByHandle) is not public; 5 degrees until measured
         private const float FacingEpsilon = (float)(5 * Math.PI / 180);
 
@@ -176,12 +182,20 @@ namespace Hussars.Sim
             if (u.Target != null && u.Target.Dead) { u.Target = null; u.Phase = Phase.None; }
 
             if (u.HasGoal && !u.AttackMove) { WalkToGoal(u); u.StandTime = 0; return; }
+            if (u.Running) { RunAway(u); u.StandTime = u.Walking ? 0 : u.StandTime + Dt; return; }   // the run-away order is first in line: no search, no shot; standing starts counting on arrival
 
             // unit.inc Nothing: idle units look for an enemy every 0.3 to 0.45 s
             if (u.Target == null && Time >= u.NextSearch)
             {
                 u.NextSearch = Time + 0.3f + u.UniqRnd * 0.15f;
                 u.Target = FindEnemy(u);
+                // _unit_DoSearchVictim: nothing to shoot at past the minimum range, but someone inside it
+                if (u.Target == null && u.Type.MinAttackRadius > 0 && CanRunAway(u))
+                {
+                    var close = NearestEnemyWithin(u, u.Type.MinAttackRadius);
+                    if (close != null) StartRunAway(u, close);
+                }
+                if (u.Running) { RunAway(u); u.StandTime = u.Walking ? 0 : u.StandTime + Dt; return; }
             }
             if (u.Target == null) { if (u.HasGoal) WalkToGoal(u); }
             else Fight(u, u.Target);
@@ -206,7 +220,17 @@ namespace Hussars.Sim
             }
 
             var w = u.Type.Kills(t.Type.Material) ? PickWeapon(u.Type, dist) : null;   // bCanTarget
-            if (w == null || dist < w.RangeMin) { u.Target = null; return; }   // too close: the order is cleared (_unit_TryAttack res 2)
+            if (w == null) { u.Target = null; return; }
+            if (dist < w.RangeMin)
+            {
+                // _unit_TryAttack, bDistanceTooClose: a unit that may move backs off 3.5 tiles (once it walks or has stood 1.3 s),
+                // keeping the target; one that stands its ground drops it (res 2)
+                // shortcut: the script runs _unit_TryAttack when the attack pause ends, so a shooter only reacts then (measured: the
+                // original's front musketeers stood until pikemen were about 4 tiles away, 3.5 tiles inside the minimum range)
+                if (u.Squad != null && u.Squad.StandGround) u.Target = null;
+                else if (u.AttackDelay <= 0 && CanRunAway(u)) { StartRunAway(u, t); RunAway(u); }
+                return;
+            }
             if (dist >= w.RangeMax)
             {
                 u.Stance = -1;
@@ -224,13 +248,57 @@ namespace Hussars.Sim
             {
                 u.Stance = w.Slot;
                 u.Phase = Phase.Prepare;
-                u.PhaseLeft = w.PrepareTime;
+                u.PhaseLeft = w.PrepareTime - Dt;   // the clip starts on the tick the state changes
                 return;
             }
             u.Stance = w.Slot;
             Hit(u, t, dist);
             u.Phase = Phase.Cycle;
             u.PhaseLeft = w.CycleTime;
+        }
+
+        /// <summary>The script lets a shooter back off when it is not standing its ground and has just walked (standtime 0) or stood more than gc_unit_runawaydelay.</summary>
+        private static bool CanRunAway(Unit u) =>
+            !u.Type.Water && !(u.Squad != null && u.Squad.StandGround) && (u.StandTime == 0 || u.StandTime > RunAwayDelay);   // shortcut: ships never back off
+
+        /// <summary>
+        /// <c>_unit_DoRunAway</c>: a move order to the point <c>deltadst</c> straight away from the enemy: 3.5 tiles (gc_unit_runawaydist),
+        /// or less when the minimum range is shorter and the enemy is nearly out of it.
+        /// </summary>
+        private void StartRunAway(Unit u, Unit from)
+        {
+            float dx = from.X - u.X, dz = from.Z - u.Z, dist = (float)Math.Sqrt(dx * dx + dz * dz);
+            var min = u.Type.MinAttackRadius;
+            var delta = min > RunAwayDistance ? RunAwayDistance : Math.Min(Math.Max(min - dist, EpsilonDistance * 3), RunAwayDistance);
+            if (dist < 1e-6f) { dx = 1; dz = 0; dist = 1; }   // same spot: back off along +x
+            u.RunX = u.X - dx / dist * delta;
+            u.RunZ = u.Z - dz / dist * delta;
+            u.Running = true;
+            u.Phase = Phase.None;
+            u.Stance = -1;   // after the walk the unit readies its weapon again
+            // shortcut: the run goes straight, the script clamps it to the map edge and the mover finds the path
+        }
+
+        private void RunAway(Unit u)
+        {
+            float dx = u.RunX - u.X, dz = u.RunZ - u.Z;
+            if (Math.Sqrt(dx * dx + dz * dz) <= u.Type.Speed * Dt) { Place(u, u.RunX, u.RunZ); u.Running = false; return; }
+            Walk(u, u.RunX, u.RunZ, float.MaxValue);
+            if (!u.Walking) u.Running = false;   // blocked: give up the run
+        }
+
+        /// <summary><c>_unit_SearchVictim(0, minattackradius)</c>: the nearest enemy that the unit could kill inside the radius.</summary>
+        private Unit? NearestEnemyWithin(Unit u, float radius)
+        {
+            Unit? best = null;
+            var bestDist = radius * radius;
+            ForNear(u.X, u.Z, radius, t =>
+            {
+                if (t.Player == u.Player || t.Dead || t.Type.IsBuilding || !u.Type.Kills(t.Type.Material)) return;
+                float dx = t.X - u.X, dz = t.Z - u.Z, d2 = dx * dx + dz * dz;
+                if (d2 < bestDist) { bestDist = d2; best = t; }
+            });
+            return best;
         }
 
         /// <summary>OnAclAnimationReachedAttack: the hit lands now if the target is still in reach.</summary>

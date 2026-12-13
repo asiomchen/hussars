@@ -38,6 +38,8 @@ namespace Hussars.Sim
         public const int UsageFastHorse = 8;   // gc_obj_usage_fasthorse
         /// <summary>Attack clips play at the .aaf rate (aaf.md); only walk clips use walkintervalfactor.</summary>
         public const float ClipFps = 32;
+        /// <summary>ontagstates.inc: while a unit attacks, <c>animinterval</c> is 0.8, so attack clips (prepare and loop) play at 25.6 frames/s. Measured in the original: pikeman loop 0.611 s (15 frames), musketeer prepare 1.071 s (27 frames).</summary>
+        public const float AttackIntervalFactor = 0.8f;
 
         public string Sid { get; set; } = "";
         public int MaxHp { get; set; }
@@ -141,9 +143,9 @@ namespace Hussars.Sim
                     Pause = (float)Num(b, "pause"),
                     ProjectileId = (int)Num(p, "weaponid"),
                     Dispersion = (float)Num(b, "dispertion"),
-                    PrepareTime = EntrySeconds(anim, "idle"),
+                    PrepareTime = EntrySeconds(anim, "idle") / AttackIntervalFactor,
                     // shortcut: units without an attack clip (or without cycles) get 0.5 s, check them when they first fight
-                    CycleTime = cycle > 0 ? cycle : 0.5f,
+                    CycleTime = cycle > 0 ? cycle / AttackIntervalFactor : 0.5f,
                     Cost = Ints(p, "cost"),
                 });
             }

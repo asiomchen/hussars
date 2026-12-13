@@ -16,13 +16,13 @@ namespace Hussars.Headless
     internal static class ParityRunCommand
     {
         public const string Usage =
-            "  hussars-headless parity-run [--area timing|combat|naval|economy|maps] [--scenario id] [--seeds 10] [--ours] [--dir tests/parity] [game-folder]\n" +
+            "  hussars-headless parity-run [--area timing|combat|naval|economy|maps] [--scenario id] [--seeds 10] [--ours] [--dir tests/parity] [--replay-dir folder] [game-folder]\n" +
             "      our side against the original's measured numbers (tests/parity/README.md); --ours also plays scenarios that have no original run yet\n" +
             "  hussars-headless map-stats file.map [--players]   the maps.csv numbers of a map saved by the original game\n";
 
         public static int Run(string[] args, Func<string?, GameInstall> findInstall)
         {
-            string? area = null, scenario = null, dir = null, folder = null;
+            string? area = null, scenario = null, dir = null, folder = null, replayDir = null;
             var seeds = 10;
             var oursOnly = false;
             for (var i = 0; i < args.Length; i++)
@@ -35,6 +35,7 @@ namespace Hussars.Headless
                     case "--seeds": seeds = int.Parse(Next(), CultureInfo.InvariantCulture); break;
                     case "--ours": oursOnly = true; break;
                     case "--dir": dir = Next(); break;
+                    case "--replay-dir": replayDir = Next(); break;
                     default: folder = args[i]; break;
                 }
             }
@@ -46,7 +47,8 @@ namespace Hussars.Headless
             var install = findInstall(folder);
             var sw = Stopwatch.StartNew();
             var data = GameImporter.Import(install);
-            var context = new ParityContext(install, data);
+            if (replayDir != null) Directory.CreateDirectory(replayDir);
+            var context = new ParityContext(install, data) { ReplayDirectory = replayDir };
             Console.WriteLine($"Parity: Steam build {data.Fingerprint.SteamBuildId}, fingerprint {data.Fingerprint.Sha256.Substring(0, 16)}…, {seeds} seeds per scenario, loaded in {sw.Elapsed.TotalSeconds:0.0} s");
 
             var failed = 0;

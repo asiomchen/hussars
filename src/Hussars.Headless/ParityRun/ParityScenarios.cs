@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using Hussars.Importer;
 using Hussars.Sim;
 using Hussars.Sim.MapGen;
@@ -17,6 +19,7 @@ namespace Hussars.Headless.ParityRun
 
         public GameInstall Install { get; }
         public GameData Data { get; }
+        public string? ReplayDirectory { get; set; }
         public GeneratorData Generator => _generator ??= GeneratorData.Load(Install.Root, new List<string>());
         public Dictionary<string, Formation> Formations => _formations ??= Formation.Load(Install.Root);
     }
@@ -108,7 +111,14 @@ namespace Hussars.Headless.ParityRun
             var stand = s.Text("stand");
             if (stand.Contains("a")) setup.Stand[0] = true;
             if (stand.Contains("b")) setup.Stand[1] = true;
-            var run = BattleRunner.Run(ctx.Data, ctx.Install, setup, ctx.Formations);
+            var capture = ctx.ReplayDirectory != null ? new ReplayCapture() : null;
+            Action<BattleRun>? sample = capture != null ? capture.Sample : null;
+            var run = BattleRunner.Run(ctx.Data, ctx.Install, setup, ctx.Formations, sample);
+            if (capture != null)
+            {
+                var name = Regex.Replace(s.Area + "-" + s.Id, "[^a-zA-Z0-9_-]", "_");
+                capture.Write(Path.Combine(ctx.ReplayDirectory!, $"{name}-{seed}.json"), s.Id, setup, run);
+            }
             return new Dictionary<string, double>
             {
                 ["duration_s"] = run.Duration, ["alive_a"] = run.Alive(0), ["alive_b"] = run.Alive(1),

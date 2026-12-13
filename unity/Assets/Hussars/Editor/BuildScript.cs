@@ -63,7 +63,9 @@ namespace Hussars.EditorTools
             PlayerSettings.resizableWindow = true;
 
             // Native arm64 only (no Intel slice, no Rosetta).
+#if UNITY_EDITOR_OSX
             UnityEditor.OSXStandalone.UserBuildSettings.architecture = OSArchitecture.ARM64;
+#endif
 
             var options = new BuildPlayerOptions
             {

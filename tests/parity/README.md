@@ -29,11 +29,31 @@ Plays our side with seeds 1..10 and prints, per measure, ours (mean, sd, range) 
 
 The test `ParityAgainstOriginalTests` (in `Hussars.Tests`) does the same comparison with 3 seeds on the committed numbers. It is skipped for an area while that area's CSV has no run, and when there is no game install (CI).
 
+### Visual comparison in Unity
+
+Export the same battle runs with the optional replay flag.
+
+```text
+dotnet run -c Release --project src/Hussars.Headless -- parity-run --area combat --scenario c_pike_musk --seeds 5 --replay-dir .artifacts/parity-replays
+```
+
+In the Unity Editor, choose **Hussars → Parity Battle Replay**, open a JSON replay, and use **Play**, **Zoom**, or the time slider. To compare with the original on the same clock, open the matching single-battle `cos_*.log` from the measuring runner. The colored lines mark the original armies' mean x positions. The original log provides counts, HP and army centers at its sample times. Logs written since `ParityLog` records `PARITY pos` lines also hold every unit's position: the viewer then floats a pale-blue (A) or orange (B) ball above each living unit of the original, next to our models.
+
+Frames without opening the editor (the camera follows the fight; give the original log of the same seed):
+
+```text
+Unity.exe -batchmode -projectPath unity -executeMethod Hussars.EditorTools.ParityReplayWindow.RenderBatch -replay .artifacts/parity-replays/combat-c_pike_musk-1.json -log cos_xxxxxx.log -out .artifacts/parity-frames -times 6,10,14,18,22,26,30 -width 700 -height 350
+```
+
+For numbers instead of pictures, `tools/parity_mod/compare-replay.ps1` (counts, HP and army centers over time, plus milestones such as "B down to 50 men") and `tools/parity_mod/compare-geometry.ps1` (army depth, width, front and back, from the `PARITY pos` lines) line our replays up with the original's logs second by second.
+
+The replay contains Hussars' unit positions, headings and HP, sampled eight times per game second. The viewer builds models from the local game install and uses walk and idle poses for inspection. Exporting replays preserves the parity comparison and its exit code, including failed comparisons.
+
 ## Tolerances
 
 | Area | Rule |
 |---|---|
-| timing | our mean within 5% of the original's mean |
+| timing | our mean within 5% of the original's mean, or inside the range of its runs (the original varies between runs too: its first hits spread 10%) |
 | combat, naval fights | our mean falls inside the original's `[min, max]` widened by 10% (counts get 1 more, hit points 50, kills per shot 0.5) |
 | naval speed and turning | within 5% |
 | economy | within 5% (0.5 absolute near zero) |

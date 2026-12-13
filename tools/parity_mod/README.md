@@ -5,7 +5,7 @@ These editor commands set up P6 scenarios and write observations to the game log
 | Command | File | What it does |
 |---|---|---|
 | `ParitySetup` | `scripts/editor.inc/paritysetup.inc` | Reads the same `settings` string as a CSV row (`a=100 pikeman;b=100 musketeer;nation=eng;gap=20`) and spawns the two blocks the way `hussars-headless battle` does. Modelled on the editor's own `CreateUnits`. |
-| `ParityLog` | `scripts/editor.inc/paritylog.inc` | Logs game time, surviving units, total surviving hit points and mean x position for each side. |
+| `ParityLog` | `scripts/editor.inc/paritylog.inc` | Logs game time, surviving units, total surviving hit points and mean x position for each side, then one `PARITY pos t=.. s=<player> handle:x:z:hp,...` line per side with every living unit (hundredths of a tile). `compare-replay.ps1` and `compare-geometry.ps1` read both against our replays; the Unity replay window draws the positions. |
 | `ParitySaveMap` | `scripts/editor.inc/paritysavemap.inc` | Saves the generated map as `<scenario>.map` (`UserProfileSaveMap`), for `hussars-headless map-stats`. |
 
 ## Install (by hand, on the Windows PC)

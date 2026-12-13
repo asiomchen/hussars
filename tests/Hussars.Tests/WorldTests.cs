@@ -48,8 +48,8 @@ namespace Hussars.Tests
             Assert.True(t.Kills(1));
             var w = Assert.Single(t.Weapons);
             Assert.Equal((UnitType.KindPike, 8, 1.875f), (w.Kind, w.Damage, w.RangeMax));
-            Assert.Equal(15 / 32f, w.CycleTime);    // attack0 clip, frames 32..46
-            Assert.Equal(10 / 32f, w.PrepareTime);  // prepare0 clip, frames 135..144
+            Assert.Equal(15 / 32f / UnitType.AttackIntervalFactor, w.CycleTime);    // attack0 clip, frames 32..46, played at 0.8 speed while attacking
+            Assert.Equal(10 / 32f / UnitType.AttackIntervalFactor, w.PrepareTime);  // prepare0 clip, frames 135..144
         }
 
         [Fact]
@@ -82,8 +82,8 @@ namespace Hussars.Tests
             var pike = world.Spawn(Pikeman(), 0, 0, 0);
             world.Spawn(Dummy(), 1, 1, 0);
             world.Run(10 * World.TicksPerSecond);
-            // the first hit after the prepare clip (10 frames, plus up to 0.15 s until the first search), then one per 15-frame attack loop
-            Assert.InRange(pike.Hits, 20, 21);
+            // the first hit after the prepare clip (10 frames at 25.6 per second, plus up to 0.15 s until the first search), then one per 15-frame attack loop (0.586 s)
+            Assert.InRange(pike.Hits, 16, 18);
         }
 
         [Fact]

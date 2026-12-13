@@ -37,7 +37,8 @@ namespace Hussars.Headless.ParityRun
 
     public static class BattleRunner
     {
-        public static BattleRun Run(GameData data, GameInstall install, BattleSetup s, IReadOnlyDictionary<string, Formation>? formationTable = null)
+        public static BattleRun Run(GameData data, GameInstall install, BattleSetup s, IReadOnlyDictionary<string, Formation>? formationTable = null,
+            Action<BattleRun>? sample = null)
         {
             var types = s.Sides.Select(side => Type(data, s.Nation, side.Sid)).ToArray();
             var world = new World(s.Seed) { Projectiles = ProjectileType.FromScript(data.Weapons) };
@@ -74,6 +75,7 @@ namespace Hussars.Headless.ParityRun
             var run = new BattleRun { World = world, Types = types, Squads = squads, StartTick = world.Tick };
             // a field battle, not an economy: both sides start rich so shot costs (iron, coal) never stop the guns
             for (var p = 0; p < 2; p++) Array.Fill(world.Player(p).Res, 1_000_000);
+            sample?.Invoke(run);
 
             var sw = System.Diagnostics.Stopwatch.StartNew();
             run.LimitTick = (int)(s.Minutes * 60 * World.TicksPerSecond);
@@ -83,6 +85,7 @@ namespace Hussars.Headless.ParityRun
             while (world.Tick < run.LimitTick && run.Alive(0) > 0 && run.Alive(1) > 0 && world.Tick - lastChange < 30 * World.TicksPerSecond)
             {
                 world.Step();
+                sample?.Invoke(run);
                 if (world.Tick % World.TicksPerSecond != 0) continue;
                 var hp = Hp();
                 if (hp != lastHp) { lastHp = hp; lastChange = world.Tick; }

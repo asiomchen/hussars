@@ -65,6 +65,8 @@ namespace Hussars.Headless.ParityRun
                 return (low, high);
             }
             var width = Math.Max(Math.Abs(original.Mean) * Relative, Absolute);
+            // the original varies between runs too: anything inside what it measured is accepted as well
+            if (original.N > 1) return (Math.Min(original.Mean - width, original.Min), Math.Max(original.Mean + width, original.Max));
             return (original.Mean - width, original.Mean + width);
         }
     }
