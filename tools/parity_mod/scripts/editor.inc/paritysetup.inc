@@ -15,6 +15,7 @@ section.begin
       [*] = ;var specB : String = '100 musketeer';
       [*] = ;var nation : String = 'eng';
       [*] = ;var gap : Float = 20;
+      [*] = ;var volleyOn : Integer = 0;
       [*] = ;var rest : String = settings + ';';
       [*] = ;while (StrLength(rest) > 0) do
       [*] = ;begin
@@ -29,6 +30,7 @@ section.begin
       [*] = ;   if (key = 'b') then specB := sv;
       [*] = ;   if (key = 'nation') then nation := sv;
       [*] = ;   if (key = 'gap') then gap := StrToFloat(sv);
+      [*] = ;   if (key = 'mode') and (sv = 'volley') then volleyOn := 1;
       [*] = ;end;
       [*] = ;Log('PARITY parsed a=[' + specA + '] b=[' + specB + '] nation=' + nation + ' gap=' + FloatToStr(gap));
       [*] = ;
@@ -94,6 +96,10 @@ section.begin
       [*] = ;_misc_MakeListObjectsInRadius(0, 0, gap + 30, True, (1 shl gc_obj_material_body) or (1 shl gc_obj_material_iron), 0, False, gIntegerList);
       [*] = ;var facingA : Float = 0;
       [*] = ;var facingB : Float = 0;
+      [*] = ;// mode=volley: side B stands passive, side A's gun is ordered after the loop to attack the B man at row 5, first column
+      [*] = ;// (gap/2 + 3 tiles ahead, 2.7 to the side), like the Volley scenario of hussars-headless. Few locals: the script compiler refuses more.
+      [*] = ;var volleyTarget : Integer = 0;
+      [*] = ;var gunHnd : Integer = 0;
       [*] = ;var ordered : Integer = 0;
       [*] = ;var u : Integer;
       [*] = ;for u := 0 to gIntegerList.GetCount - 1 do
@@ -118,10 +124,15 @@ section.begin
       [*] = ;      if (turn <> 0) then GameObjectVirtualTurnByHandle(hnd, turn);
       [*] = ;      var facing : Float = GetGameObjectTransformedVirtualDirectionXByHandle(hnd);
       [*] = ;      if (TObj(pobj).pl = 0) then facingA := facingA + facing else facingB := facingB + facing;
-      [*] = ;      _unit_OrderMove(hnd, tx, 0, dirx, 0, gc_obj_order_move_mode_attack, True);
+      [*] = ;      if (volleyOn = 1) and (TObj(pobj).pl = 1) then TObj(pobj).bsearchenemy := False;
+      [*] = ;      if (volleyOn = 1) and (TObj(pobj).pl = 1) then TObj(pobj).bstandground := True;
+      [*] = ;      if (volleyOn = 1) and (TObj(pobj).pl = 0) then gunHnd := hnd;
+      [*] = ;      if (volleyOn = 1) and (TObj(pobj).pl = 1) and (Abs(GetGameObjectPositionXByHandle(hnd) - gap / 2 - 3) < 0.25) and (Abs(GetGameObjectPositionZByHandle(hnd) + 2.7) < 0.25) then volleyTarget := hnd;
+      [*] = ;      if not (volleyOn = 1) then _unit_OrderMove(hnd, tx, 0, dirx, 0, gc_obj_order_move_mode_attack, True);
       [*] = ;      ordered := ordered + 1;
       [*] = ;   end;
       [*] = ;end;
+      [*] = ;if (volleyOn = 1) then _unit_OrderAttack(gunHnd, volleyTarget, True, True, True);
       [*] = ;Log('PARITY facing sums x0=' + FloatToStr(facingA) + ' x1=' + FloatToStr(facingB));
       [*] = ;Log('PARITY setup done t=' + FloatToStr(GetGameTime()) + ' found=' + IntToStr(gIntegerList.GetCount) + ' ordered=' + IntToStr(ordered));
       [*] = ;Log('PARITY pause=' + BoolToStr(GetProgressingPauseMode));

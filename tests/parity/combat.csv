@@ -68,34 +68,13 @@ c_pike_hold,battle,a=120 pikeman;b=120 pikeman;nation=eng;gap=20;minutes=5;fb=LI
 c_pike_hold,battle,a=120 pikeman;b=120 pikeman;nation=eng;gap=20;minutes=5;fb=LINE120;stand=b,8,,,,,,,,
 c_pike_hold,battle,a=120 pikeman;b=120 pikeman;nation=eng;gap=20;minutes=5;fb=LINE120;stand=b,9,,,,,,,,
 c_pike_hold,battle,a=120 pikeman;b=120 pikeman;nation=eng;gap=20;minutes=5;fb=LINE120;stand=b,10,,,,,,,,
-v_cannon_15,volley,unit=cannon;target=pikeman;count=100;dist=15;shots=5;nation=eng,1,5 shots at the middle of 100 pikemen that do not move; totals divided by 5,,,,,,,
-v_cannon_15,volley,unit=cannon;target=pikeman;count=100;dist=15;shots=5;nation=eng,2,,,,,,,,
-v_cannon_15,volley,unit=cannon;target=pikeman;count=100;dist=15;shots=5;nation=eng,3,,,,,,,,
-v_cannon_15,volley,unit=cannon;target=pikeman;count=100;dist=15;shots=5;nation=eng,4,,,,,,,,
-v_cannon_15,volley,unit=cannon;target=pikeman;count=100;dist=15;shots=5;nation=eng,5,,,,,,,,
-v_cannon_15,volley,unit=cannon;target=pikeman;count=100;dist=15;shots=5;nation=eng,6,,,,,,,,
-v_cannon_15,volley,unit=cannon;target=pikeman;count=100;dist=15;shots=5;nation=eng,7,,,,,,,,
-v_cannon_15,volley,unit=cannon;target=pikeman;count=100;dist=15;shots=5;nation=eng,8,,,,,,,,
-v_cannon_15,volley,unit=cannon;target=pikeman;count=100;dist=15;shots=5;nation=eng,9,,,,,,,,
-v_cannon_15,volley,unit=cannon;target=pikeman;count=100;dist=15;shots=5;nation=eng,10,,,,,,,,
-v_cannon_25,volley,unit=cannon;target=pikeman;count=100;dist=25;shots=5;nation=eng,1,5 shots at the middle of 100 pikemen that do not move; totals divided by 5,,,,,,,
-v_cannon_25,volley,unit=cannon;target=pikeman;count=100;dist=25;shots=5;nation=eng,2,,,,,,,,
-v_cannon_25,volley,unit=cannon;target=pikeman;count=100;dist=25;shots=5;nation=eng,3,,,,,,,,
-v_cannon_25,volley,unit=cannon;target=pikeman;count=100;dist=25;shots=5;nation=eng,4,,,,,,,,
-v_cannon_25,volley,unit=cannon;target=pikeman;count=100;dist=25;shots=5;nation=eng,5,,,,,,,,
-v_cannon_25,volley,unit=cannon;target=pikeman;count=100;dist=25;shots=5;nation=eng,6,,,,,,,,
-v_cannon_25,volley,unit=cannon;target=pikeman;count=100;dist=25;shots=5;nation=eng,7,,,,,,,,
-v_cannon_25,volley,unit=cannon;target=pikeman;count=100;dist=25;shots=5;nation=eng,8,,,,,,,,
-v_cannon_25,volley,unit=cannon;target=pikeman;count=100;dist=25;shots=5;nation=eng,9,,,,,,,,
-v_cannon_25,volley,unit=cannon;target=pikeman;count=100;dist=25;shots=5;nation=eng,10,,,,,,,,
-v_cannon_35,volley,unit=cannon;target=pikeman;count=100;dist=35;shots=5;nation=eng,1,5 shots at the middle of 100 pikemen that do not move; totals divided by 5,,,,,,,
-v_cannon_35,volley,unit=cannon;target=pikeman;count=100;dist=35;shots=5;nation=eng,2,,,,,,,,
-v_cannon_35,volley,unit=cannon;target=pikeman;count=100;dist=35;shots=5;nation=eng,3,,,,,,,,
-v_cannon_35,volley,unit=cannon;target=pikeman;count=100;dist=35;shots=5;nation=eng,4,,,,,,,,
-v_cannon_35,volley,unit=cannon;target=pikeman;count=100;dist=35;shots=5;nation=eng,5,,,,,,,,
-v_cannon_35,volley,unit=cannon;target=pikeman;count=100;dist=35;shots=5;nation=eng,6,,,,,,,,
-v_cannon_35,volley,unit=cannon;target=pikeman;count=100;dist=35;shots=5;nation=eng,7,,,,,,,,
-v_cannon_35,volley,unit=cannon;target=pikeman;count=100;dist=35;shots=5;nation=eng,8,,,,,,,,
-v_cannon_35,volley,unit=cannon;target=pikeman;count=100;dist=35;shots=5;nation=eng,9,,,,,,,,
-v_cannon_35,volley,unit=cannon;target=pikeman;count=100;dist=35;shots=5;nation=eng,10,,,,,,,,
+v_cannon_15,volley,unit=cannon;target=pikeman;count=100;dist=15;shots=5;nation=eng,1,Windows editor seed 1. Kills and HP lost over all landed shots (4 to 6 in 60 s) divided by their number.,,,,,,2.5,225
+v_cannon_15,volley,unit=cannon;target=pikeman;count=100;dist=15;shots=5;nation=eng,2,Windows editor seed 2. Kills and HP lost over all landed shots (4 to 6 in 60 s) divided by their number.,,,,,,2.2,198
+v_cannon_15,volley,unit=cannon;target=pikeman;count=100;dist=15;shots=5;nation=eng,3,Windows editor seed 3. Kills and HP lost over all landed shots (4 to 6 in 60 s) divided by their number.,,,,,,5.5,495
+v_cannon_25,volley,unit=cannon;target=pikeman;count=100;dist=25;shots=5;nation=eng,1,Windows editor seed 1. Kills and HP lost over all landed shots (4 to 6 in 60 s) divided by their number.,,,,,,2.75,247.5
+v_cannon_25,volley,unit=cannon;target=pikeman;count=100;dist=25;shots=5;nation=eng,2,Windows editor seed 2. Kills and HP lost over all landed shots (4 to 6 in 60 s) divided by their number.,,,,,,2.833,255
+v_cannon_25,volley,unit=cannon;target=pikeman;count=100;dist=25;shots=5;nation=eng,3,Windows editor seed 3. Kills and HP lost over all landed shots (4 to 6 in 60 s) divided by their number.,,,,,,3.333,300
+v_cannon_35,volley,unit=cannon;target=pikeman;count=100;dist=35;shots=5;nation=eng,1,Windows editor seed 1. Kills and HP lost over all landed shots (4 to 6 in 60 s) divided by their number.,,,,,,1.667,150
+v_cannon_35,volley,unit=cannon;target=pikeman;count=100;dist=35;shots=5;nation=eng,2,Windows editor seed 2. Kills and HP lost over all landed shots (4 to 6 in 60 s) divided by their number.,,,,,,3.5,315
+v_cannon_35,volley,unit=cannon;target=pikeman;count=100;dist=35;shots=5;nation=eng,3,Windows editor seed 3. Kills and HP lost over all landed shots (4 to 6 in 60 s) divided by their number.,,,,,,5,450
 v_mortar_building,manual,unit=mortar;note=mortar at a building with men packed around it,1,"the mortar cannot target men (cankill is buildings and ships only): fire it at a barracks with 100 pikemen standing close around it, 5 shots; note kills and hp lost per shot and the distances. Not simulated yet",,,,,,,

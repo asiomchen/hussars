@@ -48,7 +48,9 @@ $countB = if ($Settings -match '(?:^|;)b=(\d+) ') { [int]$Matches[1] } else { 10
 $orderStart = [Array]::IndexOf($source, '      [*] = ;_unit_IdleGridResetUnits;')
 if ($orderStart -lt 0) { throw 'ParitySetup order section missing.' }
 $spawn = $source[0..($orderStart - 1)]
-$orders = @("      [*] = ;var gap : Float = $gapValue;") + $source[$orderStart..($source.Length - 1)]
+# the order half runs in the progress state, so it gets its own copy of the settings it reads
+$volleyValue = if ($Settings -match '(?:^|;)mode=volley') { 1 } else { 0 }
+$orders = @("      [*] = ;var gap : Float = $gapValue;", "      [*] = ;var volleyOn : Integer = $volleyValue;") + $source[$orderStart..($source.Length - 1)]
 $snapshot = Get-Content (Join-Path $PSScriptRoot 'scripts/editor.inc/paritylog.inc') |
     Where-Object { $_ -match '^\s+\[\*\] =' }
 $progressCode = @(

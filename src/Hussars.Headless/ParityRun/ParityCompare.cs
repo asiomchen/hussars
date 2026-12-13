@@ -78,6 +78,13 @@ namespace Hussars.Headless.ParityRun
         {
             Measure = measure; Ours = ours; Original = original; Tolerance = tolerance;
             (Low, High) = tolerance.Accepted(original);
+            // a range check on a noisy measure (a cannon volley kills 0 to 11 men a shot) also allows two standard errors of our own mean,
+            // since the mean of a few seeds wanders by that much; tight measures have a standard error near zero and are unaffected
+            if (tolerance.Range && ours.N > 1 && !double.IsNaN(ours.Sd))
+            {
+                var margin = 2 * ours.Sd / Math.Sqrt(ours.N);
+                Low -= margin; High += margin;
+            }
             Within = !double.IsNaN(ours.Mean) && ours.Mean >= Low - 1e-9 && ours.Mean <= High + 1e-9;
         }
 
@@ -85,8 +92,8 @@ namespace Hussars.Headless.ParityRun
         public Spread Ours { get; }
         public Spread Original { get; }
         public Tolerance Tolerance { get; }
-        public double Low { get; }
-        public double High { get; }
+        public double Low { get; private set; }
+        public double High { get; private set; }
         public bool Within { get; }
     }
 

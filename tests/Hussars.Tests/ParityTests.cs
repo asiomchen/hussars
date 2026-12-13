@@ -116,6 +116,14 @@ namespace Hussars.Tests
         }
 
         [Fact]
+        public void RangeToleranceAlsoAllowsTwoStandardErrorsOfOurOwnNoisyMean()
+        {
+            var original = new Spread(new[] { 2.75, 2.8, 3.3 });   // accepted 2.25..3.83 on its own
+            var tolerance = Tolerance.For("combat", "volley", "kills_per_shot");
+            Assert.False(new MeasureComparison("kills_per_shot", new Spread(new[] { 4.2, 4.2, 4.2 }), original, tolerance).Within);   // steady: no slack
+            Assert.True(new MeasureComparison("kills_per_shot", new Spread(new[] { 1.0, 5.4, 6.0 }), original, tolerance).Within);   // mean 4.13, se 1.6
+        }
+        [Fact]
         public void CountsGetAnAbsoluteSlackNearZero()
         {
             var original = new Spread(new[] { 0.0, 0.0, 0.0 });

@@ -45,6 +45,7 @@ namespace Hussars.Sim
         /// <summary>TObj.uniqrnd: a per-unit random number fixed at birth.</summary>
         internal readonly float UniqRnd;
         internal float NextSearch;
+        internal float CorpseUntil;   // a gun keeps shooting at its dead target's spot until then
         internal float NextCapture;               // when a gun next looks for enemies that could capture it
         internal float StandTime;                 // seconds since it last walked (TObj.standtime)
         internal int Stance = -1;                 // weapon slot the unit is readied with, -1 idle
@@ -93,6 +94,7 @@ namespace Hussars.Sim
         private const float RunAwayDistance = 3.5f;        // gc_unit_runawaydist
         private const float TurnStepInterval = 0.05f;   // acl TrackPointTurnStep period
         private const float TurnStartDelay = 0.04f;   // shortcut: measured offset of the first step (turn_musketeer rows), not read from the script
+        private const float CorpseAim = 20f;
         private const float RunAwayDelay = 1.3f;           // gc_unit_runawaydelay
         // shortcut: the original's archers stand and shoot while pikemen close in (a third of them still between 18 and 24 s, ours almost none),
         // so they back off only after standing through a whole shot cycle. The script offers no such rule; measured on c_archer_pike.
@@ -189,7 +191,13 @@ namespace Hussars.Sim
             if (u.Type.IsBuilding) { StepBuilding(u); return; }
             if (u.Job != Job.None) { Work(u); u.StandTime = 0; return; }
             if (u.AttackDelay > 0) u.AttackDelay = Math.Max(0, u.AttackDelay - Dt);
-            if (u.Target != null && (u.Target.Dead || u.Target.Player == u.Player)) { u.Target = null; u.Phase = Phase.None; }   // a captured gun is no one's enemy any more
+            if (u.Target != null && u.Target.Dead && u.Type.IsGun && u.Target.Player != u.Player)
+            {
+                // shortcut: a gun's locked target stays a target while its body lies there (about 20 s in the original's volleys), shots land on the spot
+                if (u.CorpseUntil == 0) u.CorpseUntil = Time + CorpseAim;
+                if (Time >= u.CorpseUntil) { u.CorpseUntil = 0; u.Target = null; u.Phase = Phase.None; }
+            }
+            else if (u.Target != null && (u.Target.Dead || u.Target.Player == u.Player)) { u.Target = null; u.Phase = Phase.None; }   // a captured gun is no one's enemy any more   // a captured gun is no one's enemy any more
             if (u.Type.IsGun && CheckCapture(u)) return;
 
             if (u.HasGoal && !u.AttackMove) { WalkToGoal(u); u.StandTime = 0; return; }
@@ -379,7 +387,7 @@ namespace Hussars.Sim
         private void Hit(Unit u, Unit t, float dist)
         {
             var w = u.Weapon!;
-            if (t.Dead || dist < w.RangeMin || dist >= w.RangeMax || u.AttackDelay > 0) return;
+            if ((t.Dead && !u.Type.IsGun) || dist < w.RangeMin || dist >= w.RangeMax || u.AttackDelay > 0) return;
             Player(u.Player).Pay(w.Cost);   // _unit_ApplyWeaponCost
             u.AttackDelay = w.Pause;   // _unit_ApplyAttackPause
             u.Hits++;
