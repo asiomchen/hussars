@@ -58,7 +58,7 @@ dotnet run --project src/Hussars.Headless -- info  # 2. should print arm64 and f
 
 ### About signing
 
-By default `build_mac.sh` signs **ad-hoc** (fine on your own Mac). For builds other people can open without warnings, you need an Apple Developer account ($99/yr). Set `HUSSARS_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)"` and the script signs with the hardened runtime. Notarization comes at release time (P9).
+By default `build_mac.sh` signs **ad-hoc** (fine on your own Mac). For builds other people can open without warnings, you need an Apple Developer account ($99/yr). Set `HUSSARS_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)"` and the script signs with the hardened runtime. Notarization comes at release time (P10).
 
 ## CI
 

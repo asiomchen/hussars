@@ -151,12 +151,29 @@ From `data/` (~7.7 GB). Status as known from the Cossacks 3 Almanac:
 
 One person, part-time, with AI coding help. Each phase has an exit check.
 
+**Where things stand (2026-12-13):**
+
+| Phase | State |
+|---|---|
+| P0 Foundations | Done; legal advice before a public release still open |
+| P1 Importer | Done: 714/714 units match the almanac |
+| P2 3D formats | Done: all four test models animate in Unity |
+| P3 Rendering | Features in; exit (10,000 units at 60 fps on a MacBook Air) not yet measured on an Air |
+| P4 Map generator | Ported except desert; comparison with the original waits for P6 |
+| P5 Simulation core | First slice (combat, movement, paths); economy, projectiles, formations, water open |
+| P6 Parity on Windows | Not started; can start now |
+| P7–P10 | Not started |
+
+Everything since P1 has been checked only against our own reading of the scripts. The original game runs only on Windows, so P6 measures it there.
+
 ### P0 — Foundations (2 weeks)
-- [ ] Unity 6 LTS + DOTS project on the Mac; plain C# solution in `src/`; CI building an arm64 app.
-- [ ] Licence; neutral name; "requires your own copy of Cossacks 3" notice; legal basics (EU Software Directive Art. 6 on interoperability; advice before public release).
+- [x] Unity 6 LTS + DOTS project on the Mac (Unity 6.7); plain C# solution in `src/`; `tools/build_mac.sh` builds and signs the arm64 app. CI builds and tests the .NET solution on macOS and Linux; the Unity app is built locally, because CI has no Unity licence.
+- [x] MIT licence; neutral name; "requires your own copy of Cossacks 3" notice (README).
+- [ ] Legal basics: EU Software Directive Art. 6 on interoperability; advice before a public release.
 - [ ] Optional: contact the C3 Unofficial developer (Discord) about sharing format notes.
 
 **Exit:** an empty signed arm64 `.app` opens on your Mac.
+**Done** (ad-hoc signature; a Developer ID signature comes with P10).
 
 ### P1 — Importer + game data (3–5 weeks)
 - [x] Find installs; fingerprint the game version; import units, nations, upgrades, locale, animations.
@@ -166,7 +183,7 @@ One person, part-time, with AI coding help. Each phase has an exit check.
 
 ### P2 — 3D formats (6–10 weeks, highest risk)
 - [x] Document `.lib`, `.actor`/`.tlf`, `.mat`; C# loader into Unity; skeletal animation tied to `.aaf`. (Research readers export OBJ instead of glTF; enough to check shapes.)
-- [ ] Placeholders if stuck, so other phases continue.
+- [x] ~~Placeholders if stuck~~: not needed, the formats were reversed.
 
 **Exit:** a peasant, a musketeer, a horse and a town centre animate correctly in Unity.
 **Status:** `tools/preview_models.sh` renders all four from the user's install, with textures and the walk cycle (rider and horse in sync). Since then: morph-animated `.osm` play, building construction/death stages are classified (`docs/formats/buildings.md`), DXT3 decodes, player colour and alpha cutout render via `Hussars/Actor`, and the real unit speed is imported from the `.acl`. Open: the sail texture, using stages in a game view, and the render pipeline choice (P3). Formats: [formats/](formats/).
@@ -180,41 +197,65 @@ One person, part-time, with AI coding help. Each phase has an exit check.
 
 ### P4 — Random map generator (6–8 weeks)
 - [x] Port the generator using `generator.cfg`, terrainmasks and `.pattern`; every terrain type including Islands.
-- [ ] Side-by-side check against maps the original generates (needs the game's own output for the same settings).
+- [ ] Desert season (`desert_*` groups, `_misc_SetDesert`).
+- [ ] Side-by-side check against maps the original generates: done in P6.
 
-**Exit:** maps recognisably match the original for the same settings.
+**Exit:** maps recognisably match the original for the same settings (measured in P6).
 
 **Status:** `src/Hussars.Sim/MapGen/` ports `DoGenerate` from the game's scripts for all nine terrain types, four map sizes, relief, mine density, 1–8 players and winter; desert is not done. `hussars-headless mapgen --terrain Islands --players 4 --seed 42 --out map.png` writes a top-down preview in under a second (plus about 3 s to load the install). `HUSSARS_LANDSCAPE_MAP=random:Islands:4:42 tools/landscape_demo.sh` renders a generated map in Unity. The game's random number generator is not public, so the same seed does not give the original's map; ours is repeatable per seed. How the engine stands a pattern (heights, smoothing) is reconstructed. Formats: [pattern.md](formats/pattern.md), pipeline and open questions: [mapgen.md](formats/mapgen.md).
 
 ### P5 — Simulation core (3–4 months)
-- [ ] 32 ticks/s, seeded RNG; movement, flow-field pathfinding (land, then water), formations.
-- [ ] Combat and economy, with formulas from the scripts.
+- [x] 32 ticks/s, seeded RNG; land movement with flow-field paths on the map's collision grid.
+- [x] Combat, first slice: enemy search, weapon choice, attack timing from the acl cycles, reload pauses, `_misc_DoDamage`; `hussars-headless battle`.
+- [ ] Combat, the rest: flying projectiles (arrows, cannon, mortars), target ranking (`_unit_SearchEnemy`), turning, weapon costs.
+- [ ] Formations and squads (their shield and damage bonuses).
+- [ ] Economy: gathering, building, training, upkeep, with formulas from the scripts.
+- [ ] Water movement and pathfinding.
 - [ ] `Hussars.Headless`: `hussars-headless --seed 42 --map islands --ai 2 --minutes 30`.
 
-**Exit (parity tests):** fixed scenarios match the original within tolerances (e.g. 100 pikemen vs 100 musketeers; gathering rates; build and train times). The same seed on the same machine replays identically.
+**Exit:** the P6 scenarios run headless (combat, gathering rates, build and train times). The same seed on the same machine replays identically. Matching the original is P6's exit.
 
 **Status:** first slice in `src/Hussars.Sim/Core/`. It has a 32-tick world with a seeded RNG, unit types read from the imported script records, enemy search, attack timing from the acl attack cycles and reload pauses, `_misc_DoDamage` (armour, shield, head shots), and flow-field paths on the map's collision grid. `hussars-headless battle --a 100 pikeman --b 100 musketeer` plays a fight in under 0.1 s. The same seed gives the same checksum. Projectiles, target ranking, formations, economy and water are not done, and no fight has been compared with the original yet. Details and simplifications: [sim.md](sim.md).
 
-### P6 — Playable skirmish (2–3 months)
+### P6 — Parity on Windows (about 1 month, can start now)
+The original only runs on Windows: there is no Mac executable, and the Mac Steam download carries only the data. This phase moves to a Windows PC and measures the original game, so that P4 and P5 can be checked against it rather than against our reading of the scripts. It can start before P5 is finished: the combat and timing numbers are needed to tune P5. A single visit should capture the economy numbers too, so later phases don't need the Windows machine again.
+
+Setup:
+- [ ] A Windows PC (x64) with Cossacks 3 from Steam at the **same build** as the Mac (Steam build 3154226, or update both). `hussars-headless info` on both machines must show the same import fingerprint.
+- [ ] Clone the repo and install the .NET SDK. `dotnet test` passes, and `hussars-headless import` finds the Windows install (`InstallLocator` has the Windows Steam and GOG paths, but they are untested). Unity is not needed on Windows for this phase.
+- [ ] A way to script the original: a small DWScript mod (the approach Hussars AI already uses) that spawns two blocks of units, starts the fight, and writes time, survivors and hit points to a log file. Fall back to the scenario editor and a stopwatch where a mod can't reach.
+
+Measure in the original (10 or more runs each, because the original's randomness differs from ours):
+- [ ] **Unit timing on single units:** melee hit interval, musket reload, walk speed over a known distance. This settles the "likely" points in [acl.md](formats/acl.md): the 25 ms move step, 1 world unit = 1 tile, and whether the hit lands at the start of the attack clip.
+- [ ] **Combat scenarios:** 100 pikemen vs 100 musketeers, 100 hussars vs 100 musketeers, cavalry vs pikemen, archers vs infantry, a cannon against an infantry block. Record duration, survivors and hit points left.
+- [ ] **Economy:** gathering rate per resource and the number of peasants, build times, train times, upkeep, all at the default game speed.
+- [ ] **Random maps:** for fixed settings (each terrain type, the sizes, relief, mines), save the generated map as `.map` plus a screenshot. Our RNG differs, so compare statistics with our generator through `MapTerrainReader`: water share, relief and forest density, mine distances, start-point spacing.
+- [ ] **Rendering:** reference frames from fixed camera positions, to add to `build/references/`.
+
+Storage: only measured numbers and our notes are committed, as CSV/JSON in `tests/parity/`. No game files and no screenshots go into the repo; screenshots stay in the gitignored `build/references/`. Parity tests in `Hussars.Tests` read the committed numbers and check our results against them within tolerances, so they run in CI without the game.
+
+**Exit:** the P5 combat scenarios and economy rates match the original within the agreed tolerances (survivors and duration within the spread of the original's own runs). P4 map statistics are close for every terrain type. The acl.md timing questions are answered.
+
+### P7 — Playable skirmish (2–3 months)
 - [ ] Orders, hotkeys, control groups; HUD; lobby with the original map settings and 5 AI difficulties; pause and game speed; victory/defeat; sound and music.
 - [ ] **Save and load** (versioned).
 
 **Exit:** a full land skirmish from lobby to victory, saved and resumed halfway, on your MacBook Air.
 
-### P7 — AI (2–3 months)
+### P8 — AI (2–3 months)
 - [ ] Vanilla-like baseline modelled on `progresseconomicai.inc` / `progresswarai.inc`, five difficulty levels.
 - [ ] Hussars AI ideas: water detection, early ports, fleets, transports, landings, targeting.
 - [ ] Overnight AI-vs-AI batches.
 
 **Exit:** the AI completes land **and** island games, with at least one landing per island game.
 
-### P8 — Naval and depth (2–3 months)
+### P9 — Naval and depth (2–3 months)
 - [ ] All ships, naval formations, shore bombardment; walls, towers; mercenaries; all 24 nations; DLC.
 
-### P9 — v1 release: single player (1 month)
+### P10 — v1 release: single player (1 month)
 - [ ] Signed and notarized `.app` (Apple Developer account, $99/yr); first-run import flow; re-import after game updates.
 
-**v1 ≈ 12–18 months part-time.**
+**v1 ≈ 13–19 months part-time** (P6 adds about a month).
 
 ### After v1 (in this order, unless priorities change)
 1. Historical battles and campaigns (needs the `.map` format).
@@ -228,7 +269,7 @@ One person, part-time, with AI coding help. Each phase has an exit check.
 ## 6. Validation
 
 - **Data oracle:** the almanac's extracted data checks the importer.
-- **Parity scenarios:** the same tests in the original (Windows/Parallels/CrossOver) and in Hussars; results in `tests/parity/`.
+- **Parity scenarios:** the same tests in the original (on a Windows PC, P6) and in Hussars; measured numbers in `tests/parity/`, checked by the test suite.
 - **Headless regression:** every change runs a fixed batch of seeded AI-vs-AI games; win rates and timings stay within bounds.
 
 ---
@@ -242,6 +283,7 @@ One person, part-time, with AI coding help. Each phase has an exit check.
 | Unity terms change | Cost or lock-in | Rules in plain C#; Unity for presentation |
 | Game feel differs | Players reject it | Parity tests; scripts as spec |
 | Game updates change formats | Import breaks | Version fingerprints; importer tests |
+| Mac and Windows installs on different game builds | Parity numbers measure a different game | Same Steam build on both; compare `hussars-headless info` fingerprints before measuring |
 | Overlap with C3 Unofficial | Duplicate effort | Mac-first, open source, headless AI lab; open to collaboration |
 | Solo, multi-year scope | Burnout | Each phase ships something usable |
 

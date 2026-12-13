@@ -24,7 +24,7 @@ namespace Hussars.EditorTools
 
         // No versions: in Unity 6.4+ these are core packages whose version follows
         // the editor, so the Package Manager picks the right one.
-        // The Input System is added later (P6): installing it asks for an editor restart.
+        // The Input System is added later (P7): installing it asks for an editor restart.
         private static readonly string[] Packages =
         {
             "com.unity.entities",

@@ -40,5 +40,5 @@ Results on Steam build 3154226 (eng, gap 20): seed 1 leaves 78 of 100 pikemen al
 
 ## Open
 
-- **Parity with the original.** Run the same fights in Cossacks 3 (Windows or CrossOver): 100 pikemen against 100 musketeers, 100 hussars against 100 musketeers, gathering rates, build and train times. Then put the survivors and durations in `tests/parity/`. Until that is done, the tests only check our own rules (cadence, damage, determinism, paths).
+- **Parity with the original** (PLAN P6). Run the same fights in Cossacks 3 on a Windows PC: 100 pikemen against 100 musketeers, 100 hussars against 100 musketeers, gathering rates, build and train times. Then put the survivors and durations in `tests/parity/`. Until that is done, the tests only check our own rules (cadence, damage, determinism, paths).
 - Whether the hit lands at the start of the attack clip or at a frame inside it (acl.md, "Open questions").

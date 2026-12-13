@@ -60,7 +60,7 @@ namespace Hussars.Sim
         public int[] Field(int goal)
         {
             if (_fields.TryGetValue(goal, out var field)) return field;
-            // shortcut: the cache is dropped whole when it grows; an LRU or shared hierarchical fields when many goals are live (P6 orders)
+            // shortcut: the cache is dropped whole when it grows; an LRU or shared hierarchical fields when many goals are live (P7 orders)
             if (_fields.Count >= 64) _fields.Clear();
             field = new int[_blocked.Length];
             for (var i = 0; i < field.Length; i++) field[i] = Unreachable;
