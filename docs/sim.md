@@ -1,6 +1,6 @@
 # Simulation core (P5)
 
-**Status:** units fight, shoot, walk, gather, build and train in plain C# (`src/Hussars.Sim/Core/`). Not yet in it: formations, water movement, fields and mills, building footprints, and the Unity view. Not yet compared with the original game.
+**Status:** units fight, shoot, walk, gather, build and train in plain C# (`src/Hussars.Sim/Core/`). Squads hold formations from `formations.cfg`. Not yet in it: water movement, fields and mills, building footprints, and the Unity view. Not yet compared with the original game.
 
 ## Run it
 
@@ -11,6 +11,12 @@ hussars-headless battle --a 100 pikeman --b 100 musketeer --nation eng --seed 1 
 The command sets up two blocks of 10-wide ranks, 0.6 tiles apart and `gap` tiles from each other. Both sides attack-move towards each other. It prints the unit stats it used, who is left, and a checksum of the final state. Unit data comes straight from the import (`GameImporter.Import`), so the install is read on every run (about 6 s).
 
 Results on Steam build 3154226 (eng, gap 20), with turning and target ranking: seed 1 leaves 90 of 100 pikemen alive after 23.2 game-seconds and seed 2 leaves 88 after 25.0 s. The musketeers land about 210 hits. 100 hussars beat 100 musketeers with no losses, and 94 of 100 hussars survive 100 pikemen. 100 archers (`archerdip`) beat 100 pikemen in 53.6 s with 13 left; arrows hurt anyone near where they land except the shooter, friends included. 5 cannon kill 100 pikemen without loss. 1,000 against 1,000 (gap 40) takes 1.7 ms per tick on an M4. Both sides start with 1,000,000 of everything, so shot costs never stop a fight. These are our numbers. The original's numbers for the same fights are still needed (see Open).
+
+```
+hussars-headless battle --a 120 pikeman --b 120 pikeman --fb LINE120 --stand b
+```
+
+`--fa` / `--fb` put a side in a squad with the nation's officer and drummer, in a formation from `data/game/var/formations.cfg`. `--stand` makes that squad stand its ground until it is in hold mode (37.5 s after it stops), before the other side attacks. 120 pikemen against 120 pikemen (seeds 1 to 3): without squads side B wins with 57 to 70 left. With B as a LINE120 squad (+2 damage, +2 shield) 97 to 102 are left. With B in hold mode (+7 / +7), a pike hit on B does the minimum of 1, so B loses 0 to 2 men. Side B wins the plain fight because of the script's scan order: cells are scanned from low x to high x, and a melee unit takes the first target under 2 tiles. Check this in P6 with mirrored sides.
 
 ```
 hussars-headless economy --nation eng --peasants 10 --dist 6 --minutes 5
@@ -36,6 +42,8 @@ The economy scenarios for P6. Ten peasants gather each resource 6 tiles from the
 | musket shot | `SHOTMUSKET` propagation `immediate` | damage applies when the shot is fired |
 | movement | engine track-point mover | straight steps at the unit's speed; move orders follow a flow field (`PathGrid`: half-tile collision grid, 8 neighbours, integer costs, no corner cutting); overlapping units are pushed apart |
 | passability | map collision grid | `PathGrid.FromCollision(GeneratedMap.Collision)` (water, slopes); trees and buildings do not block yet |
+| squads | `_player_CreateSquad`, `_player_SetSquadFormation`, `_group_Initialize`; `formations.cfg` | `World.FormSquad`: slots filled from the last mask row up, officer and drummer in the `O` cells, a mask cell 4 × 0.8 × the unit radius wide (0.6 tiles); `MoveSquad` sends each member to its slot and ends hold mode |
+| squad bonuses | `_misc_DoDamage` (fAddDamage / fAddShield, the hold versions in fHoldMode); progress.inc | the target squad's shield bonus is taken off, the attacker squad's damage bonus added (not for fire arrows); a stand-ground squad that has not moved for 37.5 s goes into hold mode. LINE/SQUARE/KARE 15–196: +2/+2, hold +7/+7; 400: +3/+3; the NB (mercenary) and small LINEnPUS formations give nothing |
 | shot costs | `_unit_EnoughResForShot`, `_unit_ApplyWeaponCost` | a unit won't fire without the weapon's cost (musket 2 iron 4 coal); it is paid when the shot lands, never below 0 |
 | gathering | `OnAclAnimationReachedWork`, `_unit_TryExtractResource`, `_res_GetHitsNeeded`, `_unit_GetPeasantResPortion` | one hit at the end of each work loop (clip workfood/workwood/workstone); 22 / 14 / 20 hits, then 45 food / 28 wood / 40 stone to the nearest storehouse that takes it; trees lose 1 hp a hit, stone never runs out; next node within 6 tiles when one is gone |
 | building | `OnAclAnimationReachedConstruct` | each hammer loop (clip construct) adds 0.359375 / buildtime of progress and as much of max hp; built at 1, then its farm and consume count |
@@ -47,7 +55,7 @@ The economy scenarios for P6. Ten peasants gather each resource 6 tiles from the
 - Projectiles never hit a unit directly (the scripts aim only at buildings); the ballistic solution is ours, the engine's throw behaviour is not public; fragments draw from the world stream.
 - The long-range random-cell search for guns is a full scan. Walking turns at once; the 5° facing epsilon is a guess.
 - A unit chasing a target walks straight at it, not along the path grid.
-- No squads or formations (`TSquad` shield and damage bonuses in `_misc_DoDamage`), no peace mode, priests or capture. Buildings don't shoot.
+- Squad members fight on their own once in their slots and chase targets out of formation. Which mask row is the front rank is our guess (row 0). Squads don't close gaps (`_squad_RebuildGrid`) or disband, formations aren't picked by unit count, and cavalry formations aren't set up. No peace mode, priests or capture. Buildings don't shoot.
 - No building footprints or resource and exit points: peasants work, drop off and enter within 1.5 tiles of a building's centre, and trained units appear 1.5 tiles in +z.
 - Fields don't grow or wear out, and there are no mills sowing them. Famine is flagged but kills no one. Income and upkeep run every tick, while the script runs them once per player progress.
 - Units without an attack clip get a 0.5 s attack loop. The clip table is found by unit sid, then by acl lib name, not through the actor.

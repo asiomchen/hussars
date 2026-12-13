@@ -65,6 +65,7 @@ namespace Hussars.Sim
         internal ResourceNode? Node;
         internal Unit? Site;
         internal Queue<UnitType>? Queue;
+        public Squad? Squad { get; internal set; }
     }
 
     internal enum Phase { None, Prepare, Cycle }
@@ -126,6 +127,7 @@ namespace Hussars.Sim
             Separate();
             StepProjectiles();
             StepEconomy();
+            StepSquads();
         }
 
         public void Run(int ticks) { for (var i = 0; i < ticks; i++) Step(); }
@@ -230,9 +232,10 @@ namespace Hussars.Sim
         }
 
         /// <summary>
-        /// <c>_misc_DoDamage</c> for a unit hitting a unit, without squads (formation bonuses) and peace mode:
-        /// minus 5 for a bullet or arrow on a walking fast horse, minus the shield, minus the armour for the weapon kind,
-        /// a 5% head shot for bullets and arrows (plus floor(uniqrnd * 500)), at least 1.
+        /// <c>_misc_DoDamage</c> for a unit hitting a unit, without peace mode: minus 5 for a bullet or arrow on a walking
+        /// fast horse, minus the shield and the target squad's shield bonus, plus the attacker squad's damage bonus (not for
+        /// fire arrows), minus the armour for the weapon kind, a 5% head shot for bullets and arrows (plus floor(uniqrnd * 500)),
+        /// at least 1. Squad bonuses are the formation's, or its hold-mode ones.
         /// </summary>
         public static int Damage(Unit attacker, Unit target, int damage, int kind, SimRandom rng)
         {
@@ -240,7 +243,9 @@ namespace Hussars.Sim
             var fastHorseBullet = canHeadShot && target.Type.Usage == UnitType.UsageFastHorse && target.Walking;
             if (fastHorseBullet) damage -= 5;
             damage -= target.Type.Shield;
+            if (target.Squad != null) damage -= target.Squad.AddShield;
             var headShot = canHeadShot && rng.Next() < 0.05 && !fastHorseBullet;
+            if (attacker.Squad != null && kind != UnitType.KindFireArrow) damage += attacker.Squad.AddDamage;
             damage -= target.Type.Protection[kind];
             if (headShot) damage += (int)Math.Floor(attacker.UniqRnd * 500);
             return Math.Max(1, damage);
@@ -350,7 +355,13 @@ namespace Hussars.Sim
             }
             float dx = u.GoalX - u.X, dz = u.GoalZ - u.Z;
             var left = (float)Math.Sqrt(dx * dx + dz * dz);
-            if (left <= u.Type.Speed * Dt) { Place(u, u.GoalX, u.GoalZ); u.HasGoal = false; return; }
+            if (left <= u.Type.Speed * Dt)
+            {
+                Place(u, u.GoalX, u.GoalZ);
+                u.HasGoal = false;
+                if (u.Squad != null) u.Facing = u.Squad.Facing;   // in its slot: face the squad's way
+                return;
+            }
             Walk(u, tx, tz, float.MaxValue);
         }
 

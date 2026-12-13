@@ -11,7 +11,8 @@ namespace Hussars.Headless
     internal static class BattleCommand
     {
         public const string Usage =
-            "  hussars-headless battle [--a 100 pikeman] [--b 100 musketeer] [--nation eng] [--seed N] [--gap 20] [--minutes 5] [game-folder]\n";
+            "  hussars-headless battle [--a 100 pikeman] [--b 100 musketeer] [--nation eng] [--seed N] [--gap 20] [--minutes 5]\n" +
+            "      [--fa LINE120] [--fb KARE120] [--stand b] [game-folder]   squads in a formation (with officer and drummer); a standing side gets 40 s to reach hold mode\n";
 
         public static int Run(string[] args, Func<string?, GameInstall> findInstall)
         {
@@ -20,6 +21,8 @@ namespace Hussars.Headless
             int seed = 1;
             float gap = 20, minutes = 5;
             string? folder = null;
+            var formations = new string?[2];
+            var stand = new bool[2];
             for (var i = 0; i < args.Length; i++)
             {
                 string Next() => i + 1 < args.Length ? args[++i] : throw new ArgumentException($"{args[i]} needs a value");
@@ -31,20 +34,48 @@ namespace Hussars.Headless
                     case "--seed": seed = int.Parse(Next()); break;
                     case "--gap": gap = float.Parse(Next(), System.Globalization.CultureInfo.InvariantCulture); break;
                     case "--minutes": minutes = float.Parse(Next(), System.Globalization.CultureInfo.InvariantCulture); break;
+                    case "--fa": formations[0] = Next(); break;
+                    case "--fb": formations[1] = Next(); break;
+                    case "--stand": stand[Next() == "a" ? 0 : 1] = true; break;
                     default: folder = args[i]; break;
                 }
             }
 
-            var data = GameImporter.Import(findInstall(folder));
+            var install = findInstall(folder);
+            var data = GameImporter.Import(install);
             var types = sides.Select(s => Type(data, nation, s.Sid)).ToArray();
             var world = new World(seed) { Projectiles = ProjectileType.FromScript(data.Weapons) };
+            var squads = new Squad?[2];
+            var forms = formations.Any(f => f != null) ? Formation.Load(install.Root) : null;
             for (var p = 0; p < 2; p++)
             {
                 var dir = p == 0 ? -1 : 1;
+                var facing = p == 0 ? 0 : (float)Math.PI;
+                var men = new List<Unit>();
                 for (var i = 0; i < sides[p].Count; i++)   // 10 wide, 0.6 tiles apart, facing the other side
-                    world.Spawn(types[p], p, dir * (gap / 2 + i / 10 * 0.6f), (i % 10 - 4.5f) * 0.6f, p == 0 ? 0 : (float)Math.PI);
+                    men.Add(world.Spawn(types[p], p, dir * (gap / 2 + i / 10 * 0.6f), (i % 10 - 4.5f) * 0.6f, facing));
+                if (formations[p] is string f)
+                {
+                    if (!forms!.TryGetValue(f, out var form)) throw new ArgumentException($"no formation '{f}'");
+                    UnitType Flag(string flag) => Type(data, nation, data.Nations.First(x => x.Sid == nation).Objects.First(o => o.Prop.TryGetValue(flag, out var v) && v is true).Sid);
+                    var officer = world.Spawn(Flag("bofficer"), p, dir * gap / 2, 0, facing);
+                    var drummer = world.Spawn(Flag("bdrummer"), p, dir * gap / 2, 0, facing);
+                    squads[p] = world.FormSquad(form, officer, drummer, men, facing);
+                    world.MoveSquad(squads[p]!, dir * gap / 2, 0, facing);
+                    squads[p]!.StandGround = stand[p];
+                }
             }
-            foreach (var u in world.Units) world.Order(u, -Math.Sign(u.X) * gap, 0, attack: true);
+            // a squad walks into its slots first; a standing one then waits out the hold-mode time (37.5 s standing)
+            if (squads.Any(q => q != null)) world.Run(10 * World.TicksPerSecond);
+            while (squads.Any(q => q != null && q.StandGround && !q.HoldMode) && world.Time < 120) world.Step();
+            for (var p = 0; p < 2; p++)
+            {
+                if (stand[p]) continue;
+                var target = p == 0 ? gap : -gap;
+                if (squads[p] is Squad q) world.MoveSquad(q, target, 0, q.Facing, attack: true);
+                else foreach (var u in world.Units.Where(u => u.Player == p)) world.Order(u, target, 0, attack: true);
+            }
+            var start = world.Tick;
             // a field battle, not an economy: both sides start rich so shot costs (iron, coal) never stop the guns
             for (var p = 0; p < 2; p++) Array.Fill(world.Player(p).Res, 1_000_000);
 
@@ -53,7 +84,7 @@ namespace Hussars.Headless
             int Alive(int p) => world.Units.Count(u => u.Player == p && !u.Dead);
             // stop when one side is gone, or nobody has lost hit points for 30 s (guns can't be attacked by pikemen: they are captured)
             int Hp() => world.Units.Sum(u => Math.Max(0, u.Hp));
-            int lastHp = Hp(), lastChange = 0;
+            int lastHp = Hp(), lastChange = world.Tick;
             while (world.Tick < limit && Alive(0) > 0 && Alive(1) > 0 && world.Tick - lastChange < 30 * World.TicksPerSecond)
             {
                 world.Step();
@@ -66,7 +97,9 @@ namespace Hussars.Headless
             foreach (var (t, w) in types.Select((t, p) => (t, p)))
                 Console.WriteLine($"  {t.Sid,-12} hp {t.MaxHp}, speed {t.Speed:0.##} tiles/s, weapons {string.Join("; ", t.Weapons.Select(x => $"kind {x.Kind} proj {x.ProjectileId} dmg {x.Damage} range {x.RangeMin:0.#}-{x.RangeMax:0.#} pause {x.Pause:0.###}s prepare {x.PrepareTime:0.###}s cycle {x.CycleTime:0.###}s"))}");
             var why = Alive(0) == 0 || Alive(1) == 0 ? "one side gone" : world.Tick >= limit ? "time limit" : "no damage for 30 s";
-            Console.WriteLine($"  ended at {world.Time:0.0} game-seconds, {why} ({world.Tick} ticks, {sw.Elapsed.TotalMilliseconds:0} ms)");
+            foreach (var q in squads.Where(q => q != null))
+                Console.WriteLine($"  side {(char)('A' + q!.Player)} squad {q.Formation.Sid}: damage +{q.Formation.BonusDamage} shield +{q.Formation.BonusShield} (hold +{q.Formation.BonusDamageHold}/+{q.Formation.BonusShieldHold}), hold mode {(q.HoldMode ? "on" : "off")}");
+            Console.WriteLine($"  ended at {world.Time:0.0} game-seconds ({(world.Tick - start) * World.Dt:0.0} s of fighting), {why} ({world.Tick} ticks, {sw.Elapsed.TotalMilliseconds:0} ms)");
             for (var p = 0; p < 2; p++)
             {
                 var mine = world.Units.Where(u => u.Player == p).ToList();

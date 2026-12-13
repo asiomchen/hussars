@@ -153,6 +153,7 @@ namespace Hussars.Sim
             // shortcut: peasants inside a mine that dies are not let out (they stay counted); fix with sieges in P7
             if (u.Inside != null) { MineIncome(u.Inside, -1); u.Inside.InsideCount--; u.Inside = null; }
             ClearJob(u);
+            LeaveSquad(u);
         }
 
         /// <summary><c>_player_ProcessResourceIncome</c> and <c>_player_ProcessResourceConsume</c> with deltatime = one tick.</summary>
