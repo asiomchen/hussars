@@ -3,11 +3,14 @@ scenario,kind,settings,run,notes,seconds,first_hit_s,interval_s
 walk_pikeman,walk,unit=pikeman;nation=eng;tiles=20,1,20-tile order to native endpoint callback. Stopped at 19.759 tiles within the 0.25-tile engine radius.,16.726,,
 walk_peasant,walk,unit=peaeng;nation=eng;tiles=20,1,"peasant: seconds to walk 20 tiles (stopwatch or log, from stop to stop)",,,
 walk_cuirassier,walk,unit=cuirassier;nation=eng;tiles=20,1,"hard horse: seconds to walk 20 tiles (stopwatch or log, from stop to stop)",,,
-walk_hussar,walk,unit=hussar;nation=eng;tiles=20,1,"fast horse: seconds to walk 20 tiles (stopwatch or log, from stop to stop)",,,
+walk_hussar,walk,unit=hussar;nation=eng;tiles=20,1,Native endpoint callback.,5.658,,
 walk_cannon,walk,unit=cannon;nation=eng;tiles=20,1,"gun: seconds to walk 20 tiles (stopwatch or log, from stop to stop)",,,
 hit_pikeman,hits,unit=pikeman;nation=eng;dist=1;hits=11,1,Native damage events. 1 tile from a passive target. Mean of 10 hit intervals.,,0.386,0.611
 hit_pikeman,hits,unit=pikeman;nation=eng;dist=1;hits=11,2,,,0.423,0.611
 hit_pikeman,hits,unit=pikeman;nation=eng;dist=1;hits=11,3,,,0.348,0.611
+hit_hussar,hits,unit=hussar;nation=eng;dist=1;hits=11,1,Native damage events. 1 tile from a passive target. Mean of 10 hit intervals.,,0.01,0.57
+hit_hussar,hits,unit=hussar;nation=eng;dist=1;hits=11,2,,,0.095,0.57
+hit_hussar,hits,unit=hussar;nation=eng;dist=1;hits=11,3,,,0.079,0.57
 hit_swordsman,hits,unit=swordsmansco;nation=sco;dist=1;hits=11,1,Scottish swordsman,,,
 hit_swordsman,hits,unit=swordsmansco;nation=sco;dist=1;hits=11,2,,,,
 hit_swordsman,hits,unit=swordsmansco;nation=sco;dist=1;hits=11,3,,,,

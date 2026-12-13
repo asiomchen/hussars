@@ -518,6 +518,10 @@ namespace Hussars.Sim
                 {
                     if (b.Id <= a.Id || b.Dead || b.Type.IsBuilding || b.Type.Water != a.Type.Water) return;   // ships and men at a shore don't shove
                     float dx = b.X - a.X, dz = b.Z - a.Z, d2 = dx * dx + dz * dz, min = a.Type.Radius + b.Type.Radius;
+                    // shortcut: the engine's soft collision between men on the move or in a fight, measured as a smaller disc per type;
+                    // units standing about keep the whole radius (they sit 0.55 apart in the original too)
+                    if (a.Walking || b.Walking || a.Target != null || b.Target != null)
+                        min = a.Type.Radius * a.Type.SeparationScale + b.Type.Radius * b.Type.SeparationScale;
                     if (d2 >= min * min) return;
                     var d = (float)Math.Sqrt(d2);
                     float nx = 1, nz = 0;   // same spot: split along x, lower id to the left

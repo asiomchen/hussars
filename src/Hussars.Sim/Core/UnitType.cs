@@ -35,7 +35,7 @@ namespace Hussars.Sim
     public sealed class UnitType
     {
         public const int KindPike = 1, KindSword = 2, KindBullet = 3, KindArrow = 5, KindFireArrow = 6;
-        public const int UsageFastHorse = 8;   // gc_obj_usage_fasthorse
+        public const int UsageFastHorse = 8, UsageHardHorse = 22, UsageHorseShooter = 24;   // gc_obj_usage_fasthorse, _hardhorse, _horseshooter
         /// <summary>Attack clips play at the .aaf rate (aaf.md); only walk clips use walkintervalfactor.</summary>
         public const float ClipFps = 32;
         /// <summary>ontagstates.inc: while a unit attacks, <c>animinterval</c> is 0.8, so attack clips (prepare and loop) play at 25.6 frames/s. Measured in the original: pikeman loop 0.611 s (15 frames), musketeer prepare 1.071 s (27 frames).</summary>
@@ -47,6 +47,13 @@ namespace Hussars.Sim
         /// <summary>Armour per weapon kind (TObjBase.protection), 10 entries.</summary>
         public int[] Protection { get; set; } = new int[10];
         public float Radius { get; set; } = 0.1875f;
+        /// <summary>
+        /// How much of <see cref="Radius"/> counts when units push each other apart while they move or fight. Measured in the original
+        /// (nearest-neighbour distance of an army): marching and fighting pikemen keep about 0.32 tiles (radius 0.1875, so 0.85 of
+        /// the pair's radii); hussars (radius 0.28) pack down to 0.06 to 0.2 tiles.
+        /// </summary>
+        public float SeparationScale => Usage == UsageFastHorse || Usage == UsageHardHorse || Usage == UsageHorseShooter ? MountedSeparationScale : FootSeparationScale;
+        public const float FootSeparationScale = 0.85f, MountedSeparationScale = 0.35f;
         public float SearchRadius { get; set; }
         /// <summary>Enemies nearer than this are not searched for (TObjProp.minattackradius).</summary>
         public float MinAttackRadius { get; set; }

@@ -3,7 +3,9 @@ param(
     [string] $GameFolder,
     [ValidateRange(1, 100)]
     [int] $Runs = 1,
-    [int] $FirstSeed = 1
+    [int] $FirstSeed = 1,
+    # the settings column of a combat.csv row, e.g. 'a=100 hussar;b=100 musketeer;nation=eng;gap=20;minutes=5'
+    [string] $Settings = 'a=100 pikeman;b=100 musketeer;nation=eng;gap=20;minutes=5'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -27,10 +29,17 @@ if (Get-Process editor,cossacks -ErrorAction SilentlyContinue) { throw 'Close Co
 
 $source = Get-Content (Join-Path $PSScriptRoot 'scripts/editor.inc/paritysetup.inc') |
     Where-Object { $_ -match '^\s+\[\*\] =' -and $_ -notmatch 'EditorForm' }
+# the scenario: the settings string replaces the default of ParitySetup; the counts and the gap feed the checks below
+$settingsText = ($Settings -split ';' | Where-Object { $_ -notmatch '^minutes=' }) -join ';'
+$source = $source | ForEach-Object { $_ -replace "'a=100 pikeman;b=100 musketeer;nation=eng;gap=20'", "'$settingsText'" }
+$gapValue = if ($Settings -match 'gap=([\d.]+)') { $Matches[1] } else { '20' }
+$limitSeconds = if ($Settings -match 'minutes=([\d.]+)') { [double]$Matches[1] * 60 } else { 300.0 }
+$countA = if ($Settings -match '(?:^|;)a=(\d+) ') { [int]$Matches[1] } else { 100 }
+$countB = if ($Settings -match '(?:^|;)b=(\d+) ') { [int]$Matches[1] } else { 100 }
 $orderStart = [Array]::IndexOf($source, '      [*] = ;_unit_IdleGridResetUnits;')
 if ($orderStart -lt 0) { throw 'ParitySetup order section missing.' }
 $spawn = $source[0..($orderStart - 1)]
-$orders = @('      [*] = ;var gap : Float = 20;') + $source[$orderStart..($source.Length - 1)]
+$orders = @("      [*] = ;var gap : Float = $gapValue;") + $source[$orderStart..($source.Length - 1)]
 $snapshot = Get-Content (Join-Path $PSScriptRoot 'scripts/editor.inc/paritylog.inc') |
     Where-Object { $_ -match '^\s+\[\*\] =' }
 $progressCode = @(
@@ -43,7 +52,7 @@ $progressCode = @(
 ) + $snapshot + @('      [*] = ;end;', '')
 
 $invariant = [Globalization.CultureInfo]::InvariantCulture
-$elapsedPattern = 'PARITY setup done t=(\S+) found=200 ordered=200'
+$elapsedPattern = 'PARITY setup done t=(\S+) found=(\d+) ordered=(\d+)'
 $facingPattern = 'PARITY facing sums x0=(\S+) x1=(\S+)'
 $samplePattern = 'PARITY t=(\S+) n0=(\d+) n1=(\d+) hp0=(\d+) hp1=(\d+)'
 try {
@@ -82,13 +91,13 @@ try {
                 $lines = Get-Content -LiteralPath $log.FullName
                 $logText = $lines -join $newline
                 $start = [regex]::Match($logText, $elapsedPattern)
-                if (!$start.Success) {
-                    if ([DateTime]::UtcNow -gt $launchTime.AddSeconds(45)) { throw "The pilot did not issue 200 orders. See $($log.FullName)." }
+                if (!$start.Success -or $start.Groups[2].Value -ne $start.Groups[3].Value) {
+                    if ([DateTime]::UtcNow -gt $launchTime.AddSeconds(45)) { throw "The pilot did not issue all the orders. See $($log.FullName)." }
                     continue
                 }
                 $facing = [regex]::Match($logText, $facingPattern)
-                if (!$facing.Success -or [double]::Parse($facing.Groups[1].Value, $invariant) -lt 99.9 -or
-                    [double]::Parse($facing.Groups[2].Value, $invariant) -gt -99.9) {
+                if (!$facing.Success -or [double]::Parse($facing.Groups[1].Value, $invariant) -lt ($countA - 0.1) -or
+                    [double]::Parse($facing.Groups[2].Value, $invariant) -gt (0.1 - $countB)) {
                     throw "The units did not start facing each other. See $($log.FullName)."
                 }
                 $startTime = [double]::Parse($start.Groups[1].Value, $invariant)
@@ -98,10 +107,10 @@ try {
                     $duration = [double]::Parse($sample.Groups[1].Value, $invariant) - $startTime
                     $aliveA = [int]$sample.Groups[2].Value
                     $aliveB = [int]$sample.Groups[3].Value
-                    if ($aliveA -eq 0 -or $aliveB -eq 0 -or $duration -ge 300) {
+                    if ($aliveA -eq 0 -or $aliveB -eq 0 -or $duration -ge $limitSeconds) {
                         $result = [pscustomobject]@{
                             seed = $seed
-                            duration_s = [Math]::Round([Math]::Min(300.0, $duration), 3)
+                            duration_s = [Math]::Round([Math]::Min($limitSeconds, $duration), 3)
                             alive_a = $aliveA
                             alive_b = $aliveB
                             hp_a = [int]$sample.Groups[4].Value

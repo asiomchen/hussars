@@ -24,6 +24,9 @@ Enable editor logging and ensure `steam_appid.txt` contains `333420` next to `ed
 
 ```powershell
 & .\tools\parity_mod\run-pilot.ps1 -GameFolder 'D:\SteamLibrary\steamapps\common\Cossacks 3' -Runs 10
+
+# any other battle row: copy its settings column from tests/parity/combat.csv
+& .\tools\parity_mod\run-pilot.ps1 -GameFolder 'D:\SteamLibrary\steamapps\common\Cossacks 3' -Runs 10 -Settings 'a=100 hussar;b=100 musketeer;nation=eng;gap=20;minutes=5'
 ```
 
 The script launches a fresh editor for each seed. It builds topology on the flat map, spawns the two English armies, checks their starting headings, then issues orders once the units are playable. It returns each seed's duration, survivor counts, total HP and source log path. It reads the measuring scripts from the repository and restores the two game scripts it temporarily edits when it finishes or reports an error.
@@ -53,7 +56,7 @@ Walk time runs from the move order to the native endpoint event. The runner chec
 ## Remaining measurement work
 
 - Verify `ParitySaveMap` on a generated skirmish map with starting units for every player.
-- Extend the pilot capture to the remaining scenarios in `tests/parity/README.md`. The current runner uses the default pikemen vs. musketeers setup.
+- Extend the pilot capture to the remaining scenarios in `tests/parity/README.md`. The pilot takes any battle row of combat.csv through `-Settings` (default: pikemen vs. musketeers); only the `c_pike_musk` and `c_hussar_musk` rows are measured so far.
 - Use the scenario editor and a stopwatch or a 60 fps recording for scenarios that still need manual capture.
 
 Notes for the next visit:
