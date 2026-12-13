@@ -17,6 +17,15 @@ $logFolder = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'cossacks/l
 $encoding = [Text.Encoding]::GetEncoding(28591)
 $originalHook = [IO.File]::ReadAllBytes($hook)
 $originalProgress = [IO.File]::ReadAllBytes($progress)
+# One log line per shot of a unit with a scatter (archers, guns): when, which weapon.
+$shotScript = Join-Path $game 'data/scripts/lib/unit.script'
+$originalShot = [IO.File]::ReadAllBytes($shotScript)
+$shotText = $encoding.GetString($originalShot)
+$shotAnchor = '      _weapon_CalcShotDispertion(goHnd, disp, tx, ty, tz, tx, ty, tz);'
+$shotAt = $shotText.IndexOf($shotAnchor, [StringComparison]::Ordinal)
+if ($shotAt -lt 0) { throw 'Missing shot hook anchor in unit.script.' }
+[IO.File]::WriteAllBytes($shotScript, $encoding.GetBytes($shotText.Insert($shotAt + $shotAnchor.Length, "
+      Log('PARITY shot t=' + FloatToStr(GetGameTime()) + ' w=' + IntToStr(weapind));")))
 $hookText = $encoding.GetString($originalHook)
 $progressText = $encoding.GetString($originalProgress)
 $newline = "`r`n"
@@ -133,4 +142,5 @@ try {
 finally {
     [IO.File]::WriteAllBytes($hook, $originalHook)
     [IO.File]::WriteAllBytes($progress, $originalProgress)
+    [IO.File]::WriteAllBytes($shotScript, $originalShot)
 }

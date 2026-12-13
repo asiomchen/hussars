@@ -156,11 +156,11 @@ namespace Hussars.Headless.ParityRun
             world.Attack(a, target);
             var wanted = s.Int("hits", 11);
             var times = new List<double>();
-            var seen = 0;
+            var lastHp = target.Hp;   // a hit is hit points lost, as the original's damage event: arrows can miss
             while (times.Count < wanted && world.Time < 300)
             {
                 world.Step();
-                for (; seen < a.Hits; seen++) times.Add(world.Time);
+                if (target.Hp < lastHp) { times.Add(world.Time); lastHp = target.Hp; }
             }
             var result = new Dictionary<string, double> { ["first_hit_s"] = times.Count > 0 ? times[0] : -1 };
             if (times.Count > 1) result["interval_s"] = (times[times.Count - 1] - times[0]) / (times.Count - 1);

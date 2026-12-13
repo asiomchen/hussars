@@ -91,6 +91,9 @@ namespace Hussars.Sim
         private const float MeleeRadius = 3.5f;            // gc_unit_meleeattackradius
         private const float RunAwayDistance = 3.5f;        // gc_unit_runawaydist
         private const float RunAwayDelay = 1.3f;           // gc_unit_runawaydelay
+        // shortcut: the original's archers stand and shoot while pikemen close in (a third of them still between 18 and 24 s, ours almost none),
+        // so they back off only after standing through a whole shot cycle. The script offers no such rule; measured on c_archer_pike.
+        private const float ArcherRunAwayDelay = 3.0f;
         private const float CaptureFirstCheck = 1.9f, CaptureCheckInterval = 0.5f;   // gc_unit_TimeCheckCapture, gc_unit_TimeCheckCaptureArt (the first check is random inside the first)
         private const float CaptureRadius = 214 / 53.3333333f, CaptureBlockShotRadius = 160 / 53.3333333f, ProtectionRadius = 426 / 53.3333333f;   // gc_gameplay_*radius, pixels to tiles
         private const float EpsilonDistance = 0.25f;       // gc_objectEpsilonDist (the engine's stopping radius)
@@ -287,7 +290,7 @@ namespace Hussars.Sim
                 u.Phase = Phase.None;   // OnAclAnimationReachedAttackEnd: _unit_TryAttack again, this tick
             }
 
-            var w = u.Type.Kills(t.Type.Material) ? PickWeapon(u.Type, dist) : null;   // bCanTarget
+            var w = u.Type.Kills(t.Type.Material) ? PickWeapon(u.Type, dist, t.Type.Mmask) : null;   // bCanTarget
             if (w == null) { u.Target = null; return; }
             if (dist < w.RangeMin)
             {
@@ -327,7 +330,7 @@ namespace Hussars.Sim
 
         /// <summary>The script lets a shooter back off when it is not standing its ground and has just walked (standtime 0) or stood more than gc_unit_runawaydelay.</summary>
         private static bool CanRunAway(Unit u) =>
-            !u.Type.Water && !(u.Squad != null && u.Squad.StandGround) && (u.StandTime == 0 || u.StandTime > RunAwayDelay);   // shortcut: ships never back off
+            !u.Type.Water && !(u.Squad != null && u.Squad.StandGround) && (u.StandTime == 0 || u.StandTime > (u.Type.IsArcher ? ArcherRunAwayDelay : RunAwayDelay));   // shortcut: ships never back off
 
         /// <summary>
         /// <c>_unit_DoRunAway</c>: a move order to the point <c>deltadst</c> straight away from the enemy: 3.5 tiles (gc_unit_runawaydist),
@@ -422,12 +425,15 @@ namespace Hussars.Sim
         }
 
         /// <summary><c>_unit_GetWeaponToAttackIndex</c>: the first weapon whose range holds the distance, else the one whose range is nearest.</summary>
-        private static WeaponType? PickWeapon(UnitType type, float dist)
+        private static WeaponType? PickWeapon(UnitType type, float dist, int targetMmask)
         {
             WeaponType? nearest = null;
             var nearestGap = float.MaxValue;
             foreach (var w in type.Weapons)
             {
+                // shortcut: the script's second pass would still offer a weapon with an attack mask to other targets; the original's archers
+                // never hit men with the fire arrow (every hit on pikemen is an arrow's 19), so it is kept for what its mask names
+                if (w.AttMask != 0 && (w.AttMask & targetMmask) == 0) continue;
                 if (dist < w.DetectMin || dist > w.DetectMax) continue;
                 if (dist >= w.RangeMin && dist < w.RangeMax) return w;
                 var gap = Math.Min(Math.Abs(w.RangeMin - dist), Math.Abs(w.RangeMax - dist));

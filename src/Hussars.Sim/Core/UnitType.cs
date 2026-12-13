@@ -29,6 +29,8 @@ namespace Hussars.Sim
         public float CycleTime { get; set; } = 0.5f;
         /// <summary>Resources each shot takes (TObjProp.weapon.cost, by gc_resource_type_*); muskets 2 iron and 4 coal.</summary>
         public int[] Cost { get; set; } = Array.Empty<int>();
+        /// <summary>TObjProp.weapon.attmask: when not 0 the weapon is for targets of these kinds only (the fire arrow: buildings, wood, walls).</summary>
+        public int AttMask { get; set; }
     }
 
     /// <summary>The rules the simulation needs from a unit's script records (<c>_unit_InitBase</c>), typed.</summary>
@@ -81,6 +83,8 @@ namespace Hussars.Sim
         public bool Water { get; set; }
         /// <summary>A gun (mmask 32): enemy soldiers that get close capture it (<c>_misc_CheckCapture</c>) instead of killing it.</summary>
         public bool IsGun => (Mmask & 32) != 0;
+        /// <summary>Shoots arrows (and carries a fire arrow for buildings).</summary>
+        public bool IsArcher => Weapons.Any(w => w.Kind == KindArrow);
         /// <summary>Soldiers can capture (TObjProp.bcancapture) and protect against capture (bprotector): not buildings, ships, guns or peasants.</summary>
         public bool CanCapture => !IsBuilding && !Water && !IsGun && Usage != UsagePeasant;
         /// <summary>Guns on the flanks (bshotdirection with bshotleftflank / bshotrightflank): it turns broadside to fire.</summary>
@@ -153,6 +157,7 @@ namespace Hussars.Sim
                     DetectMax = p.ContainsKey("detectradiusmax") ? (float)Num(p, "detectradiusmax") : float.MaxValue,
                     Pause = (float)Num(b, "pause"),
                     ProjectileId = (int)Num(p, "weaponid"),
+                    AttMask = (int)Num(p, "attmask"),
                     Dispersion = (float)Num(b, "dispertion"),
                     PrepareTime = EntrySeconds(anim, "idle") / AttackIntervalFactor,
                     // shortcut: units without an attack clip (or without cycles) get 0.5 s, check them when they first fight
@@ -160,6 +165,11 @@ namespace Hussars.Sim
                     Cost = Ints(p, "cost"),
                 });
             }
+            // shortcut: the original's archers shoot every pause + 0.78 s (3.28 s against 2.5 s, 22 consecutive shots over two runs), which is
+            // exactly the pause of the fire arrow they carry. The script call that adds it is not found; so an arrow weapon owes the pause of the
+            // other weapon that has an attack mask (measured for archerdip only).
+            foreach (var arrow in weapons.Where(x => x.AttMask == 0 && x.Kind == KindArrow))
+                arrow.Pause += weapons.Where(x => x.AttMask != 0).Select(x => x.Pause).DefaultIfEmpty(0).Max();
             var protection = new int[10];
             var prot = List(objBase, "protection");
             for (var k = 0; k < Math.Min(prot.Count, protection.Length); k++) protection[k] = (int)Convert.ToDouble(prot[k] ?? 0);

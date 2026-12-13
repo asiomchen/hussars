@@ -211,6 +211,39 @@ namespace Hussars.Tests
             Assert.Equal(0, world.ProjectilesInFlight);
         }
 
+        private static UnitType Archer() => new UnitType
+        {
+            Sid = "archerdip", MaxHp = 20, SearchRadius = 13, Kmask = 2,
+            Weapons = new[]
+            {
+                new WeaponType { Slot = 0, Kind = UnitType.KindArrow, Damage = 25, RangeMin = 6, RangeMax = 13, Pause = 2.5f, CycleTime = 0.875f, ProjectileId = 20 },
+                // the fire arrow is for buildings, wood and walls only
+                new WeaponType { Slot = 1, Kind = UnitType.KindFireArrow, Damage = 1000, RangeMin = 5, RangeMax = 14, Pause = 0.78f, CycleTime = 0.875f, ProjectileId = 20, AttMask = 1 << 3 },
+            },
+        };
+
+        [Fact]
+        public void ArchersNeverShootMenWithTheFireArrow()
+        {
+            var world = new World(1) { Projectiles = Registry() };
+            var archer = world.Spawn(Archer(), 0, 0, 0);
+            var men = world.Spawn(Dummy(), 1, 5.7f, 0);   // inside the fire arrow's range (5-14) but under the arrow's minimum (6)
+            world.Run(30 * World.TicksPerSecond);   // too close for the arrow and no fire arrow for men: it holds its fire
+            Assert.Equal(0, archer.Hits);
+            Assert.Equal(men.Type.MaxHp, men.Hp);
+        }
+
+        [Fact]
+        public void AnArrowHurtsOneManEvenInACrowd()
+        {
+            var world = new World(1) { Projectiles = Registry() };
+            var archer = world.Spawn(new UnitType { MaxHp = 20, SearchRadius = 13, Weapons = new[] { new WeaponType { Kind = UnitType.KindArrow, Damage = 25, RangeMin = 6, RangeMax = 13, Pause = 100, CycleTime = 0.875f, ProjectileId = 20 } } }, 0, 0, 0);
+            var crowd = new List<Unit>();
+            for (var i = 0; i < 9; i++) crowd.Add(world.Spawn(Dummy(), 1, 10 + (i % 3) * 0.1f, (i / 3) * 0.1f));   // packed inside one arrow radius
+            while (archer.Hits == 0) world.Step();
+            world.Run(2 * World.TicksPerSecond);
+            Assert.Equal(1, crowd.Count(u => u.Hp < u.Type.MaxHp));
+        }
         [Fact]
         public void CannonBallExplodesAndThrowsShrapnelAtFriendAndFoe()
         {

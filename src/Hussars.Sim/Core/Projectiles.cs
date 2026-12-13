@@ -271,7 +271,9 @@ namespace Hussars.Sim
             var hits = new List<Unit>();
             ForNear(x, z, r + 1, t => { if (!t.Dead && t != owner) hits.Add(t); });
             hits.Sort((a, b) => b.Id.CompareTo(a.Id));   // the script walks its list from the end
-            int limit = (int)Math.Floor(1 + (r / 0.35) * (r / 0.35)), damaged = 0;
+            // shortcut: the script's cap is floor(1 + (r / 0.35)^2) = 2 for an arrow (r 0.375), yet the original's archers land 0.74 hits per
+            // shot into a packed block of pikemen against 1.1 with the cap of 2 (100 archers, seed 1); one hit per arrow matches. Not understood.
+            int limit = arrow ? 1 : (int)Math.Floor(1 + (r / 0.35) * (r / 0.35)), damaged = 0;
             foreach (var t in hits)
             {
                 float dx = t.X - x, dz = t.Z - z, reach = arrow ? r : r + t.Type.ExplRadius;

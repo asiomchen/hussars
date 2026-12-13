@@ -26,10 +26,12 @@ $startupPath = 'scripts/editor.inc/onautoruneditor.inc'
 $progressPath = 'data/scripts/progress/progress.inc/nothing.inc'
 $endpointPath = 'data/scripts/units/unit.inc/onendpointreached.inc'
 $damagePath = 'data/scripts/lib/miscext2.script'
+$shotPath = 'data/scripts/lib/unit.script'
+$landPath = 'data/scripts/misc/projectile.inc/doexplode.inc'
 $saved = @{}
 $paths = @($startupPath, $progressPath)
 if ($cases.kind -contains 'walk') { $paths += $endpointPath }
-if ($cases.kind -contains 'hits') { $paths += $damagePath }
+if ($cases.kind -contains 'hits') { $paths += $damagePath; $paths += $shotPath; $paths += $landPath }
 foreach ($path in $paths) { $saved[$path] = [IO.File]::ReadAllBytes((Join-Path $game $path)) }
 
 function Write-Hook([string] $Path, [string] $Anchor, [string[]] $Code, [switch] $After) {
@@ -78,6 +80,19 @@ try {
         Write-Hook $damagePath "                        //log('go=" -Code @(
             '                        if (TObj(pobj).pl = 0) and (TObj(pobj2).pl = 1) then'
             "                           Log('PARITY timing hit t=' + FloatToStr(GetGameTime()) + ' hp=' + IntToStr(TObj(pobj2).hp));"
+        )
+    }
+    if ($saved.ContainsKey($shotPath)) {
+        # One line per shot, after the aim point is scattered: how far it landed from the target.
+        Write-Hook $shotPath '      _weapon_CalcShotDispertion(goHnd, disp, tx, ty, tz, tx, ty, tz);' -After -Code @(
+            "      Log('PARITY timing shot t=' + FloatToStr(GetGameTime()) + ' weapon=' + IntToStr(weapind) + ' off=' + FloatToStr(VectorDistance(tx, 0, tz, GetGameObjectPositionXByHandle(trgHnd), 0, GetGameObjectPositionZByHandle(trgHnd))) + ' dist=' + FloatToStr(VectorDistance(GetGameObjectPositionXByHandle(goHnd), 0, GetGameObjectPositionZByHandle(goHnd), GetGameObjectPositionXByHandle(trgHnd), 0, GetGameObjectPositionZByHandle(trgHnd))));"
+        )
+    }
+    if ($saved.ContainsKey($landPath)) {
+        # Where each projectile came down, and where the target stands.
+        Write-Hook $landPath '      [*] = ;   var explmedia : Integer = gc_obj_explmedia_default;' -Code @(
+            "      [*] = ;   var dummyHnd : Integer = GetGameObjectHandleByIndex(0, GetPlayerHandleByIndex(1));",
+            "      [*] = ;   Log('PARITY landing t=' + FloatToStr(GetGameTime()) + ' x=' + FloatToStr(px) + ' y=' + FloatToStr(py) + ' z=' + FloatToStr(pz) + ' tx=' + FloatToStr(GetGameObjectPositionXByHandle(dummyHnd)) + ' tz=' + FloatToStr(GetGameObjectPositionZByHandle(dummyHnd)) + ' ty=' + FloatToStr(GetGameObjectPositionYByHandle(dummyHnd)));"
         )
     }
     foreach ($case in $cases) {
@@ -146,7 +161,7 @@ try {
                     $events = [regex]::Matches($contents, $eventPattern)
                 }
             } until (($log -and $start.Success -and $events.Count -ge $eventCount) -or
-                $session.HasExited -or [DateTime]::UtcNow -gt $launchTime.AddSeconds(65))
+                $session.HasExited -or [DateTime]::UtcNow -gt $launchTime.AddSeconds(200))
             if (!$log -or !$start.Success -or $events.Count -lt $eventCount) {
                 throw "Incomplete $($case.scenario) run $seed. See $($log.FullName)."
             }

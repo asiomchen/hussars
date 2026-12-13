@@ -11,6 +11,11 @@ hit_pikeman,hits,unit=pikeman;nation=eng;dist=1;hits=11,3,,,0.348,0.611
 hit_hussar,hits,unit=hussar;nation=eng;dist=1;hits=11,1,Native damage events. 1 tile from a passive target. Mean of 10 hit intervals.,,0.01,0.57
 hit_hussar,hits,unit=hussar;nation=eng;dist=1;hits=11,2,,,0.095,0.57
 hit_hussar,hits,unit=hussar;nation=eng;dist=1;hits=11,3,,,0.079,0.57
+hit_archer,hits,unit=archerdip;nation=eng;dist=10;hits=4,1,Native damage events. 10 tiles from a passive target. Mean of 3 hit intervals; most arrows miss; hit times vary a lot.,,1.393,15.139
+hit_archer,hits,unit=archerdip;nation=eng;dist=10;hits=4,2,,,7.845,24.765
+hit_archer,hits,unit=archerdip;nation=eng;dist=10;hits=4,3,,,11.13,7.47
+hit_archer,hits,unit=archerdip;nation=eng;dist=10;hits=4,4,,,14.3,55.31
+hit_archer,hits,unit=archerdip;nation=eng;dist=10;hits=4,5,,,56.855,19.556
 hit_swordsman,hits,unit=swordsmansco;nation=sco;dist=1;hits=11,1,Scottish swordsman,,,
 hit_swordsman,hits,unit=swordsmansco;nation=sco;dist=1;hits=11,2,,,,
 hit_swordsman,hits,unit=swordsmansco;nation=sco;dist=1;hits=11,3,,,,
