@@ -129,6 +129,15 @@ namespace Hussars.Sim
             if (!attack) { u.Target = null; u.Phase = Phase.None; }
         }
 
+        /// <summary>Attack this unit and nothing else: it turns, walks into range and fires (the engine's attack order, without the enemy search).</summary>
+        public void Attack(Unit u, Unit target)
+        {
+            if (u.Job != Job.None) ClearJob(u);
+            u.HasGoal = false;
+            u.Target = target;
+            u.Phase = Phase.None;
+        }
+
         public void Step()
         {
             Tick++;

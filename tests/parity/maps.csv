@@ -1,0 +1,16 @@
+# Steam build 3154226. One row per run of the ORIGINAL game; empty cells are not measured yet. Format and how to fill: tests/parity/README.md
+scenario,kind,settings,run,notes,water_share,height_sd,trees_per_100,stones_per_100,mines,mine_dist,start_spacing
+m_land,map,terrain=Land;players=4;size=0;relief=2;mines=1;season=summer,1,"save the map from the editor/mod, then: hussars-headless map-stats file.map. relief 2 and mines 1 are the middle lobby values",,,,,,,
+m_mediterranean,map,terrain=Mediterranean;players=4;size=0;relief=2;mines=1;season=summer,1,,,,,,,,
+m_peninsulas,map,terrain=Peninsulas;players=4;size=0;relief=2;mines=1;season=summer,1,,,,,,,,
+m_islands,map,terrain=Islands;players=4;size=0;relief=2;mines=1;season=summer,1,,,,,,,,
+m_continents,map,terrain=Continents;players=4;size=0;relief=2;mines=1;season=summer,1,,,,,,,,
+m_continent,map,terrain=Continent;players=4;size=0;relief=2;mines=1;season=summer,1,,,,,,,,
+m_coastal,map,terrain=Coastal;players=4;size=0;relief=2;mines=1;season=summer,1,,,,,,,,
+m_lakes,map,terrain=Lakes;players=4;size=0;relief=2;mines=1;season=summer,1,,,,,,,,
+m_rivers,map,terrain=Rivers;players=4;size=0;relief=2;mines=1;season=summer,1,,,,,,,,
+m_islands_size1,map,terrain=Islands;players=4;size=1;relief=2;mines=1;season=summer,1,,,,,,,,
+m_islands_size2,map,terrain=Islands;players=4;size=2;relief=2;mines=1;season=summer,1,,,,,,,,
+m_islands_size3,map,terrain=Islands;players=4;size=3;relief=2;mines=1;season=summer,1,,,,,,,,
+m_land_winter,map,terrain=Land;players=4;size=0;relief=2;mines=1;season=winter,1,,,,,,,,
+m_land_desert,map,terrain=Land;players=4;size=0;relief=2;mines=1;season=desert,1,also: do big forests stand? do lakes hold water at about -0.83?,,,,,,,

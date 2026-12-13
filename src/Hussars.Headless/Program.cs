@@ -18,7 +18,8 @@ namespace Hussars.Headless
             MapGenCommand.Usage + "\n" +
             BattleCommand.Usage +
             EconomyCommand.Usage +
-            GameCommand.Usage;
+            GameCommand.Usage +
+            ParityRunCommand.Usage;
 
         public static int Main(string[] args)
         {
@@ -43,6 +44,10 @@ namespace Hussars.Headless
                         return EconomyCommand.Run(rest, FindInstall);
                     case "game":
                         return GameCommand.Run(rest, FindInstall);
+                    case "parity-run":
+                        return ParityRunCommand.Run(rest, FindInstall);
+                    case "map-stats":
+                        return ParityRunCommand.MapStatsCommand(rest);
                 }
             }
             catch (InstallNotFoundException)

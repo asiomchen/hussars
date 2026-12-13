@@ -1,0 +1,17 @@
+section.begin
+   Name = ParitySetup
+   UsedFile = True
+   UsedFileName = .\scripts\editor.inc\paritysetup.inc
+section.end
+
+section.begin
+   Name = ParityLog
+   UsedFile = True
+   UsedFileName = .\scripts\editor.inc\paritylog.inc
+section.end
+
+section.begin
+   Name = ParitySaveMap
+   UsedFile = True
+   UsedFileName = .\scripts\editor.inc\paritysavemap.inc
+section.end

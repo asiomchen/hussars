@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using Hussars.Headless.ParityRun;
 using Hussars.Importer;
 using Hussars.Sim;
 
@@ -37,32 +38,20 @@ namespace Hussars.Headless
             var peasant = T(n.Objects.First(o => !o.IsBuilding && Convert.ToInt32(o.Prop["usage"]) == 23).Sid);   // gc_obj_usage_peasant
             UnitType? Usage(int usage, Func<UnitType, bool>? also = null) =>
                 n.Objects.Where(o => o.IsBuilding && Convert.ToInt32(o.Prop["usage"]) == usage).Select(o => T(o.Sid)).FirstOrDefault(t => also?.Invoke(t) ?? true);
-            var ticks = (int)(minutes * 60 * World.TicksPerSecond);
 
             Console.WriteLine($"Economy ({nation}), {peasant.Sid}: speed {peasant.Speed:0.##} tiles/s, work loops food {peasant.WorkTime[1]:0.###}s wood {peasant.WorkTime[2]:0.###}s stone {peasant.WorkTime[3]:0.###}s, construct {peasant.ConstructTime:0.###}s");
             Console.WriteLine($"Gathering, {peasants} peasants, storehouse {dist} tiles from the resource, {minutes} min:");
             foreach (var (res, name, store) in new[] { (PlayerState.Food, "food", Usage(1)), (PlayerState.Wood, "wood", Usage(4)), (PlayerState.Stone, "stone", Usage(4)) })
             {
                 if (store == null) { Console.WriteLine($"  {name}: no storehouse type"); continue; }
-                var world = new World(1);
-                world.Spawn(store, 0, 0, 0);
-                var node = world.AddResource(res, dist, 0, int.MaxValue);
-                for (var i = 0; i < peasants; i++) world.Gather(world.Spawn(peasant, 0, dist - 1, (i - peasants / 2f) * 0.4f), node);
-                world.Player(0).Res[PlayerState.Food] = 1_000_000;   // upkeep never starves them
-                var before = world.Player(0).Gathered[res];
-                world.Run(ticks);
-                var got = world.Player(0).Gathered[res] - before;
+                var got = EconomyScenarios.Gathered(data, nation, res, peasants, dist, minutes, 1);
                 Console.WriteLine($"  {name,-5} {got,6} in {minutes} min, {got / minutes:0.#}/min, {got / minutes / peasants:0.##}/min a peasant (via {store.Sid})");
             }
             var mine = Usage(7);
             if (mine != null)
             {
-                var world = new World(1);
-                var m = world.Spawn(mine, 0, 0, 0);
-                for (var i = 0; i < mine.PeasantAbsorber; i++) world.Enter(world.Spawn(peasant, 0, 1, 0), m);
-                world.Run(ticks);
                 var res = Array.FindIndex(mine.Produce, v => v > 0);
-                var got = world.Player(0).Gathered.Sum();
+                var got = EconomyScenarios.MineIncome(data, nation, mine.PeasantAbsorber, minutes, 1);
                 Console.WriteLine($"  {mine.Sid} with {mine.PeasantAbsorber} inside: {got} resource {res} in {minutes} min, {got / minutes:0.#}/min");
             }
 
@@ -71,13 +60,8 @@ namespace Hussars.Headless
             {
                 string Time(int count)
                 {
-                    var world = new World(1);
-                    Array.Fill(world.Player(0).Res, 1_000_000);
-                    var site = world.Found(b, 0, 0, 0)!;
-                    for (var i = 0; i < count; i++) world.Build(world.Spawn(peasant, 0, 1, (i - count / 2f) * 0.3f), site);
-                    var limit = 3 * 3600 * World.TicksPerSecond;
-                    while (!site.Built && world.Tick < limit) world.Step();
-                    return site.Built ? $"{world.Time:0.0}s" : "over 3 h";
+                    var seconds = EconomyScenarios.BuildSeconds(data, nation, b, count, 1);
+                    return seconds >= 0 ? $"{seconds:0.0}s" : "over 3 h";
                 }
                 Console.WriteLine($"  {b.Sid,-8} buildtime {b.BuildTime,8:0.##}  1: {Time(1),9}  {peasants}: {Time(peasants),9}");
             }

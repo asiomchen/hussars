@@ -93,6 +93,15 @@ namespace Hussars.Sim
 
         public bool Kills(int material) => material >= 0 && material < CanKill.Length && CanKill[material];
 
+        /// <summary>A copy that never fights back, for targets in parity scenarios (the original's units stand still on a "do nothing" order).</summary>
+        public UnitType Unarmed(int maxHp = 0)
+        {
+            var copy = (UnitType)MemberwiseClone();
+            copy.Weapons = Array.Empty<WeaponType>();
+            if (maxHp > 0) copy.MaxHp = maxHp;
+            return copy;
+        }
+
         /// <summary>
         /// Builds the type from TObjBase/TObjProp as the importer stores them, the unit's acl cycles and its .aaf clips
         /// (both may be null: attack timing then falls back to <see cref="WeaponType.CycleTime"/>'s default).

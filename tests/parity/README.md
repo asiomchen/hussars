@@ -1,0 +1,92 @@
+# Parity run sheet (PLAN P6)
+
+Numbers measured in the original Cossacks 3 on Windows, next to the same scenarios played by Hussars. Only numbers and notes go in this folder: no game files and no screenshots.
+
+Game: Steam build **3154226**, same as the Mac. Before measuring, `hussars-headless info` must show the same import fingerprint on both machines (`dda4fdce9aac8e14…`).
+
+## The files
+
+One CSV per area: `timing.csv`, `combat.csv`, `naval.csv`, `economy.csv`, `maps.csv`.
+
+| Column | Meaning |
+|---|---|
+| `scenario` | id, the same on every row of a scenario |
+| `kind` | how our side plays it (`battle`, `walk`, `hits`, `turn`, `volley`, `shipturn`, `gather`, `mine`, `build`, `train`, `price`, `upkeep`, `famine`, `map`). `manual` rows are measured by hand and never simulated |
+| `settings` | `key=value;key=value`: what to set up. The headless runner reads it, so change it only when the original's setup differs |
+| `run` | 1, 2, 3 … one row per run of the original |
+| `notes` | free text (first row of a scenario holds how to measure it) |
+| the rest | one column per measured value. **Empty = not measured.** A row with at least one number counts as a run |
+
+The files start as templates: each scenario has its rows ready (10 for fights, 3 to 5 for slow or deterministic ones, 1 for single units and maps). Fill the cells; add rows if you do more runs. Dot as decimal point. Lines starting with `#` are comments.
+
+## Running ours
+
+```
+hussars-headless parity-run [--area combat] [--scenario c_pike_musk] [--seeds 10] [--ours]
+```
+
+Plays our side with seeds 1..10 and prints, per measure, ours (mean, sd, range) against the original (mean, sd, range, n) and the accepted interval. `--ours` also prints our numbers for scenarios with no original run yet (the baseline). The exit code is 1 when anything is outside tolerance. `hussars-headless map-stats file.map` prints the `maps.csv` columns for a map the original saved.
+
+The test `ParityAgainstOriginalTests` (in `Hussars.Tests`) does the same comparison with 3 seeds on the committed numbers. It is skipped for an area while that area's CSV has no run, and when there is no game install (CI).
+
+## Tolerances
+
+| Area | Rule |
+|---|---|
+| timing | our mean within 5% of the original's mean |
+| combat, naval fights | our mean falls inside the original's `[min, max]` widened by 10% (counts get 1 more, hit points 50, kills per shot 0.5) |
+| naval speed and turning | within 5% |
+| economy | within 5% (0.5 absolute near zero) |
+| maps | within 15% (0.01 absolute near zero), one original map against our mean over 10 seeds |
+
+## Game settings for every scenario
+
+- Game speed **normal**, **no peace time**, no fog or victory conditions getting in the way.
+- Nation England (`eng`) unless `settings` says otherwise (the Scottish swordsman is `sco`).
+- Fights: both sides start with all resources high so shot costs never stop the guns; flat open ground, no trees; sides start `gap` tiles apart (20) facing each other in blocks 10 wide, 0.6 tiles between men, then both get an **attack-move to the other side**. Time zero is that order.
+- Economy: scenario by scenario, start with plenty of the other resources. Peasants on the order named. Game speed normal, so game-seconds are real seconds.
+- Recordings at 60 fps if a stopwatch is needed; count frames, not wall-clock.
+
+## How to measure each area
+
+**timing.csv** (single units, 1 to 3 runs)
+- `walk_*`: one unit, order to a point 20 tiles away on flat ground. `seconds` = stop to stop.
+- `hit_*`: one unit attacks a unit that does not fight back. `first_hit_s` = attack order to the first damage; `interval_s` = mean time between the following hits. The musketeer's `interval_s` is its reload.
+- `turn_musketeer_NNN`: the target stands NNN degrees off the musketeer's facing, 12 tiles away. `first_hit_s` as above. The row where it equals `turn_musketeer_000` is the largest angle it fires without turning (ours: 5°).
+- `noattackclip_unit`: manual. Find a fighting unit that has no attack clip, if any (ours show `cycle 0.5s` in `hussars-headless battle`).
+
+**combat.csv**
+- `c_*` fights: `duration_s` = attack order to the last death (or 5 minutes), `alive_a` / `alive_b` = survivors, `hp_a` / `hp_b` = total hit points of the survivors. Side A is the left one.
+- `c_pike_mirror`: note which side wins each run (ours: always B).
+- `c_pike_line`, `c_pike_hold`: side B is a LINE120 squad with officer and drummer; in `hold` it stands until hold mode shows. Note which side of the formation faces the enemy and how long hold mode takes after it stops.
+- `v_cannon_*`: one cannon, 5 shots at the middle of 100 pikemen that do not move, at the distance in `settings`. Count the dead and the hit points lost; divide by 5.
+- `v_mortar_building`: manual. The mortar cannot target men; fire it at a barracks with men packed around it.
+
+**naval.csv**: open water. `n_*` fights as above; `n_frigate_speed` = seconds to sail 40 tiles; `n_frigate_turn` = a frigate sent to a point 20 tiles straight behind it: seconds until its bow points there; `n_frigate_channel`: manual, `passes` = 1 if it sails through a 1-tile channel, else 0.
+
+**economy.csv**
+- `e_gather_*`: 10 peasants, the resource 6 tiles from the storehouse (food: from a mill's fields), 5 minutes. `per_min` = total / 5.
+- `e_mine_gold_N`: gold mine with N peasants inside, 5 minutes, `per_min` = total / 5. Note the size and rhythm of each income step.
+- `e_build_*`: `seconds` from the first hammer hit to the finished building, N peasants.
+- `e_train_*`: `seconds` from ordering to the unit standing, with living places free.
+- `e_price_*`: the price shown when ordering the 1st, 10th and 50th unit (`have` = how many you own). Fill the resource columns that are not zero.
+- `e_upkeep_musketeer`: food used by 100 musketeers over 5 minutes with no peasants working. `e_famine_musketeer`: food 0, `deaths` over 5 minutes.
+- Not in the CSV: how long a field lasts and how sowing works (P7). Note what you see.
+
+**maps.csv** (one run a setting)
+1. Settings in the lobby (or the editor's generator): 4 players, size normal, relief and mine density at the middle values (2 and 1), terrain and season as in `settings`.
+2. Save the map (`ParitySaveMap` of the measuring mod, or the editor's Save As) and take a top-down screenshot (keep it out of the repo).
+3. `hussars-headless map-stats saved.map` prints the seven columns; paste them in.
+4. In the desert row, also note whether big forests stand and whether lakes hold water at about -0.83. Look for the straight ridges at pattern edges.
+
+Start points are read as the centre of each owner's units, so the saved map must contain each player's starting units.
+
+**Rendering** (while there): reference frames from fixed camera positions on a saved map and a desert map, into the gitignored `build/references/`.
+
+## Measuring mod
+
+`tools/parity_mod/` (see its README). If it cannot reach a number, use the scenario editor and a stopwatch or a frame-by-frame recording, and say so in `notes`.
+
+## After the visit
+
+Run `hussars-headless parity-run`, work down the list largest difference first, and name the CSV row in each fix commit. Update `docs/formats/acl.md`, `docs/sim.md` and `docs/formats/mapgen.md`: "likely" becomes "confirmed" or is corrected.

@@ -74,5 +74,5 @@ The economy scenarios for P6. Ten peasants gather each resource 6 tiles from the
 
 ## Open
 
-- **Parity with the original** (PLAN P6). Run the same fights in Cossacks 3 on a Windows PC: 100 pikemen against 100 musketeers, 100 hussars against 100 musketeers, gathering rates, build and train times. Then put the survivors and durations in `tests/parity/`. Until that is done, the tests only check our own rules (cadence, damage, determinism, paths).
+- **Parity with the original** (PLAN P6). Run the same fights in Cossacks 3 on a Windows PC: 100 pikemen against 100 musketeers, 100 hussars against 100 musketeers, gathering rates, build and train times. Then put the survivors and durations in `tests/parity/` (templates and a run sheet are there; `hussars-headless parity-run` compares ours with them, `--ours` prints our baseline). Until the numbers are in, the tests only check our own rules (cadence, damage, determinism, paths).
 - Whether the hit lands at the start of the attack clip or at a frame inside it (acl.md, "Open questions").
