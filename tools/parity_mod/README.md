@@ -18,6 +18,13 @@ Editor commands for the Windows visit (PLAN P6, Step 1). They set a scenario up 
 
 (If the game has a proper mod folder mechanism, `mods/` is empty in the install and `modman.exe` manages it; this overlay is the smallest thing that could work. Which is right is a Step 2 finding.)
 
+## What the first Windows try showed (2026-12-13)
+
+- `editor.exe` exits with code 53 straight away and Steam starts the normal game instead. Putting a `steam_appid.txt` containing `333420` next to `editor.exe` makes it stay up. It opens minimized: restore the window and maximize it.
+- With the files above installed, the editor started without errors in its log (`Documents\cossacks\log\cos_*.log`, written once `LogFileEnabled = true`). The `ParitySetup` and `ParityLog` commands did **not** appear in any menu. The Script menu is a fixed list, and the Tools and Advanced menus have nothing for `CreateUnits` either, so editor.aix sections are not menu items. Advanced > "Query State Machine..." and Script > "StateMachines..." (F7) open script tools, not obviously a way to run a named command. How the editor runs a section such as `CreateUnits` is not found yet.
+- Also untested: the three sections were appended after editor.aix's closing `CurrentState = PostProcessBitmap` block. Putting them before `RegisterEditorShortcuts` is the safer place.
+- Undo: restore `scripts/editor.aix`, `cossacks.ini` and `editor.ini` from `build/parity_backup/` (gitignored), delete `scripts/editor.inc/parity*.inc` and `steam_appid.txt` from the install.
+
 ## Known gaps
 
 - `ParitySetup` spawns but does not yet order the attack-move or start the clock: the unit handles of each side must be collected first (`_player_OrderUnitsToAttackPoint(plhnd, list, x, z, bClearOrders)` takes a `TIntegerList` of handles).
