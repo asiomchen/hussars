@@ -79,6 +79,18 @@ Every runner now moves the editor camera to the middle of the test field (`_cont
 - **Next to try:** a saved map made with Advanced > Map Generator (the editor then has real terrain and topology), or an order sent the way a player's click is, through `PlayerExecuteStateByHandle` with `TPlayerArgs.fordtyp`, instead of the direct `_unit_Order*` call. If neither makes the army move, fall back to the scenario editor plus a stopwatch.
 - Undo the overlay by restoring the four backed-up files from `build/parity_backup/` (gitignored) and removing the three parity scripts and the `steam_appid.txt` added for this editor launch.
 
+## Gathering
+
+`run-gather.ps1` runs the `e_gather_wood` and `e_gather_stone` rows: ten peasants stand at x = -5, six trees (`leaftree`) or stones (`stones`) at x = -6 and -4.5, a storehouse (`eursto`, the game's WriteNew with the buildings race) at the middle. At game time 3 the progress state creates the storehouse and the resource objects (`CreatePlayerGameObjectHandleByHandle` in the env race, as the map generator does) and sets every tree's hit points to 10 million, since trees are born with random hit points and ours never run out. At game time 4 each peasant gets `_unit_ClearOrders` and `_unit_OrderGainResource` on the first tree. The player's amount is read at the order and 5 game minutes later.
+
+```powershell
+& .\tools\parity_mod\run-gather.ps1 -GameFolder 'D:\SteamLibrary\steamapps\common\Cossacks 3' -Runs 2 -Speed 40
+```
+
+What it found: wood 924 and 918 a minute (4620 and 4592 in 5 minutes), stone 1112 and 1128. A run is about 2 minutes of real time at speed 40. The first 30 s are slow (280 to 400 units, the walk and the first loads), then the rate is steady: 16.07 wood or 19.1 stone a second.
+
+Two traps: `_player_OrderUnitsListToGainRes` aborts with `_unit_GetTObj try to get wrong baseid` on the tree it picks (the error is logged and nothing is ordered), so the runner orders each peasant itself. And the list of peasants must be built from the player's own objects: scanning the map for `body` objects also returns trees. Food is not done: it needs a mill with fields, which come with P7.
+
 ## Building time
 
 `run-build.ps1` runs the `e_build_*` rows: peasants for player 0 stand 3 tiles left of the map middle (ten wide, 0.6 apart, as ParitySetup places every group), and at game time 3 the game's own `_player_ConstructBuildingList` places the site and orders all of them to build it. The progress state logs the first tick the site's hit points rise above the 10 it starts with (the first hammer hit) and the tick `bbuilt` turns true; the row's seconds are done minus first hit. `-Trace` also logs every hit point change, one line per round of hammer hits.

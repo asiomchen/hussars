@@ -85,7 +85,7 @@ The replay contains Hussars' unit positions, headings and HP, sampled eight time
 **naval.csv**: open water. `n_*` fights as above; `n_frigate_speed` = seconds to sail 40 tiles; `n_frigate_turn` = a frigate sent to a point 20 tiles straight behind it: seconds until its bow points there; `n_frigate_channel`: manual, `passes` = 1 if it sails through a 1-tile channel, else 0.
 
 **economy.csv**
-- `e_gather_*`: 10 peasants, the resource 6 tiles from the storehouse (food: from a mill's fields), 5 minutes. `per_min` = total / 5.
+- `e_gather_*`: 10 peasants, the resource 6 tiles from the storehouse (food: from a mill's fields), 5 minutes. `per_min` = total / 5. Wood and stone are measured (2 runs, `run-gather.ps1`); food waits for mills and fields (P7).
 - `e_mine_gold_N`: gold mine with N peasants inside, 5 minutes, `per_min` = total / 5. Note the size and rhythm of each income step.
 - `e_build_*`: `seconds` from the first hammer hit to the finished building, N peasants (3 runs each; the third came from the builder-count probe).
 - `e_train_*`: `seconds` from ordering to the unit standing, with living places free.

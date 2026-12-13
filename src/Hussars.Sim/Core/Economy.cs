@@ -289,7 +289,13 @@ namespace Hussars.Sim
             var r = ExtractRadius(u.Node.Type);
             if (Dist2(u, u.Node.X, u.Node.Z) > r * r) { u.WorkLeft = 0; MoveTo(u, u.Node.X, u.Node.Z); return; }
             u.HasGoal = false;
-            if (u.WorkLeft <= 0) u.WorkLeft = u.Type.WorkTime[u.Node.Type];
+            // shortcut: like a hammer swing, a work swing takes one frame more than its clip, and a little more per other peasant at the same node (CrowdSwing); fitted to ten peasants on wood and stone, whose trips took 0.7 and 1.4 s longer than the clips alone
+            if (u.WorkLeft <= 0)
+            {
+                var others = 0;
+                foreach (var v in _units) if (v != u && v.Job == Job.Gather && v.Node == u.Node && !v.Dead && Dist2(v, u.Node.X, u.Node.Z) <= r * r) others++;
+                u.WorkLeft = u.Type.WorkTime[u.Node.Type] + Dt + CrowdSwing * others;
+            }
             if ((u.WorkLeft -= Dt) > 0) return;
             // OnAclAnimationReachedWork, at the end of each work loop
             // shortcut: fields neither grow nor wear out (food nodes keep their hp); mills, sowing and field stages come with buildings in P7

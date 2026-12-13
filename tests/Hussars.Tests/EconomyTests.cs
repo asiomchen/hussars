@@ -26,7 +26,7 @@ namespace Hussars.Tests
             var peasant = world.Spawn(Peasant(), 0, 0, 0);
             world.Spawn(Storehouse(), 0, -1, 0);
             world.Gather(peasant, world.AddResource(PlayerState.Wood, 0.5f, 0, 100));
-            world.Run(14 * 18);   // the 14th hit lands on tick 252, the load is dropped the tick after
+            world.Run(14 * 19);   // a work swing is the 18-frame clip plus one frame: the 14th hit lands on tick 266, the load is dropped the tick after
             Assert.Equal(0, world.Player(0).Res[PlayerState.Wood]);
             Assert.Equal(14, peasant.ResAmount);
             world.Run(1);
