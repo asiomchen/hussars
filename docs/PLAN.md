@@ -161,7 +161,7 @@ One person, part-time, with AI coding help. Each phase has an exit check.
 | P3 Rendering | Features in; exit (10,000 units at 60 fps on a MacBook Air) not yet measured on an Air |
 | P4 Map generator | Ported, desert included; comparison with the original waits for P6 |
 | P5 Simulation core | Combat (with projectiles), squads, land and water movement, paths, economy, headless game; ready for P6 |
-| P6 Parity on Windows | Not started; can start now |
+| P6 Parity on Windows | Planned: harness on the Mac first, then one Windows visit |
 | P7–P10 | Not started |
 
 Everything since P1 has been checked only against our own reading of the scripts. The original game runs only on Windows, so P6 measures it there.
@@ -217,24 +217,68 @@ Everything since P1 has been checked only against our own reading of the scripts
 
 **Status:** in `src/Hussars.Sim/Core/`. It has a 32-tick world with a seeded RNG, and unit types read from the imported script records. Combat covers the scan-cell target ranking, turning, attack timing from the acl cycles, reload pauses and shot costs. It also has `_misc_DoDamage` (armour, shield, head shots), flying projectiles with explosions and shrapnel, and flow-field paths on the map's collision grid. Ships sail a water grid and fire broadside. Squads take formations from `formations.cfg`, with their damage and shield bonuses and hold mode. The economy covers gathering, building, training, mine income and upkeep. `hussars-headless battle --a 100 pikeman --b 100 musketeer` plays a fight in under 0.2 s. `hussars-headless economy` prints gathering rates and build and train times. `hussars-headless game --seed 42 --map islands --ai 2 --minutes 30` plays a whole 30-minute game on a generated map in about 5 s (plus 9 s of loading), with a placeholder bot for each player. The same seed gives the same checksum. Nothing has been compared with the original yet. Details and simplifications: [sim.md](sim.md).
 
-### P6 — Parity on Windows (about 1 month, can start now)
-The original only runs on Windows: there is no Mac executable, and the Mac Steam download carries only the data. This phase moves to a Windows PC and measures the original game, so that P4 and P5 can be checked against it rather than against our reading of the scripts. It can start before P5 is finished: the combat and timing numbers are needed to tune P5. A single visit should capture the economy numbers too, so later phases don't need the Windows machine again.
+### P6 — Parity on Windows (about 5 weeks: 1 on the Mac, 2 on Windows, 2 tuning)
+The original only runs on Windows: there is no Mac executable, and the Mac Steam download carries only the data. This phase measures the original on a Windows PC, so that P4 and P5 are checked against the game rather than against our reading of the scripts. Windows time is the scarce part, so everything that can be built without the game is built on the Mac first, and one visit captures every number the later phases need.
 
-Setup:
-- [ ] A Windows PC (x64) with Cossacks 3 from Steam at the **same build** as the Mac (Steam build 3154226, or update both). `hussars-headless info` on both machines must show the same import fingerprint.
-- [ ] Clone the repo and install the .NET SDK. `dotnet test` passes, and `hussars-headless import` finds the Windows install (`InstallLocator` has the Windows Steam and GOG paths, but they are untested). Unity is not needed on Windows for this phase.
-- [ ] A way to script the original: a small DWScript mod (the approach Hussars AI already uses) that spawns two blocks of units, starts the fight, and writes time, survivors and hit points to a log file. Fall back to the scenario editor and a stopwatch where a mod can't reach.
+Each measurement below names the guess it settles: a `shortcut:` comment in the code, an open question in [sim.md](sim.md), [acl.md](formats/acl.md) or [mapgen.md](formats/mapgen.md).
 
-Measure in the original (10 or more runs each, because the original's randomness differs from ours):
-- [ ] **Unit timing on single units:** melee hit interval, musket reload, walk speed over a known distance. This settles the "likely" points in [acl.md](formats/acl.md): the 25 ms move step, 1 world unit = 1 tile, and whether the hit lands at the start of the attack clip.
-- [ ] **Combat scenarios:** 100 pikemen vs 100 musketeers, 100 hussars vs 100 musketeers, cavalry vs pikemen, archers vs infantry, a cannon against an infantry block. Record duration, survivors and hit points left.
-- [ ] **Economy:** gathering rate per resource and the number of peasants, build times, train times, upkeep, all at the default game speed.
-- [ ] **Random maps:** for fixed settings (each terrain type, the sizes, relief, mines), save the generated map as `.map` plus a screenshot. Our RNG differs, so compare statistics with our generator through `MapTerrainReader`: water share, relief and forest density, mine distances, start-point spacing.
-- [ ] **Rendering:** reference frames from fixed camera positions, to add to `build/references/`.
+**Step 1: harness on the Mac (1 week)**
+- [ ] `tests/parity/`: one CSV per area (`timing.csv`, `combat.csv`, `naval.csv`, `economy.csv`, `maps.csv`). Each row holds a scenario id, its settings, one run of the original, and the measured values. Only numbers and notes are committed: no game files, no screenshots.
+- [ ] `hussars-headless parity-run [--area combat]`: plays our side of every scenario in the CSVs, with 10 seeds each, and prints ours against the original's mean and spread. It reuses `battle`, `economy` and `mapgen`. The existing `parity` command (almanac check) keeps its name.
+- [ ] A parity test in `Hussars.Tests` that runs the same comparison on the committed numbers within the tolerances below. It is skipped while a CSV has no runs, so CI stays green until the numbers arrive.
+- [ ] The measuring mod: a small DWScript mod in the style of Hussars AI, written by us. From a scenario file it spawns two blocks of units (or a set of peasants and a storehouse), gives the orders, and writes the time, survivors, hit points and resources to the game log once a second and at the end. Map stats: a mod command that saves the generated map as `.map`. Written on the Mac, debugged on Windows.
+- [ ] A one-page run sheet (`tests/parity/README.md`): game settings (speed normal, no peace time, resources and start units by scenario), how to start each scenario, and where the log lands.
 
-Storage: only measured numbers and our notes are committed, as CSV/JSON in `tests/parity/`. No game files and no screenshots go into the repo; screenshots stay in the gitignored `build/references/`. Parity tests in `Hussars.Tests` read the committed numbers and check our results against them within tolerances, so they run in CI without the game.
+**Step 2: setup on Windows (first days of the visit)**
+- [ ] A Windows PC (x64) with Cossacks 3 from Steam at the **same build** as the Mac (Steam build 3154226, or update both). `hussars-headless info` shows the same import fingerprint on both machines.
+- [ ] Clone the repo and install the .NET SDK. `dotnet test` passes, and `hussars-headless import` finds the Windows install (`InstallLocator`'s Windows Steam and GOG paths are untested). Unity is not needed on Windows.
+- [ ] The mod loads, and one pilot scenario (100 pikemen vs 100 musketeers) logs end to end. Where a mod can't reach, fall back to the scenario editor and a stopwatch (or screen recording counted frame by frame).
 
-**Exit:** the P5 combat scenarios and economy rates match the original within the agreed tolerances (survivors and duration within the spread of the original's own runs). P4 map statistics are close for every terrain type. The acl.md timing questions are answered.
+**Step 3: measure the original (10 runs a scenario unless noted)**
+
+Single units, mostly one run each, from screen recordings at 60 fps:
+- [ ] Walk speed over 20 tiles for infantry, peasant, hard horse, fast horse, cannon. Settles the 25 ms move step and 1 world unit = 1 tile (acl.md "likely").
+- [ ] Melee hit interval and reload for a pikeman, a swordsman and a musketeer, and the frame on which damage lands (start of the attack clip, or its `OnAclAnimationReachedAttack` point).
+- [ ] Turning: a musketeer told to fire at a target behind it. Turn rate, and how far off its facing it still fires (the 5° epsilon, `World.cs`; walking turns at once).
+- [ ] A unit without an attack clip, if any fights (the 0.5 s fallback, `UnitType.cs`).
+
+Land combat (`combat.csv`):
+- [ ] 100 pikemen vs 100 musketeers; 100 hussars vs 100 musketeers; 100 hussars vs 100 pikemen; 100 archers vs 100 pikemen; 5 cannon vs 100 pikemen. Duration, survivors, total hit points left. Ours, for reference: 88–90 pikemen left in 23–25 s, no hussars lost, 94 hussars left, archers win with 13 left in 54 s, cannon kill all.
+- [ ] The same fight with sides swapped (120 vs 120 pikemen). Ours always lets side B win, because of the script's scan order. Mirror it to see whether the original does too.
+- [ ] 120 vs 120 pikemen with B in a LINE120 squad, then in hold mode. Ours: 97–102 left, and 120–122 in hold. Also note which side of a formation faces the enemy (the front-rank row guess, `Squads.cs`) and how long hold mode takes to appear.
+- [ ] A cannon and a mortar firing at a block from fixed distances: hits and kills per shot (our ballistic solution and fragments, `Projectiles.cs`).
+
+Ships (`naval.csv`):
+- [ ] 5 galleys vs 5 frigates, 5 frigates vs 5 yachts, 3 battleships vs 5 frigates. Ours: galleys win with no losses in 125 s; frigates win in 111 s; the last hits the time limit.
+- [ ] One frigate's speed, how long it takes to turn 180°, and whether it passes a 1-tile channel (hull clearance and the missing turning circle, `World.cs`).
+
+Economy (`economy.csv`, game speed normal):
+- [ ] 10 peasants gathering each of food (a mill's fields), wood and stone, 6 tiles from the storehouse, over 5 minutes. Ours: 1197 food, 958 wood and 1208 stone a minute.
+- [ ] A gold mine with 1, 3 and 5 peasants inside (ours: 499 gold a minute with 5). Income over 5 minutes, to see the step size (`Economy.cs`, income run once per player progress).
+- [ ] Build times: a house with 1 and 10 peasants (ours: 35.3 s and 3.7 s), a barracks, a mill. Train time of a peasant and a musketeer, and the price of the 1st, 10th and 50th unit (costpercent).
+- [ ] Upkeep: food used by 100 musketeers in 5 minutes. Famine: food at 0 with 100 units, count deaths over 5 minutes (no one dies in ours, `Economy.cs`).
+- [ ] How long a field lasts and how sowing works, for P7 (not modelled yet).
+
+Random maps (`maps.csv`, one run a setting):
+- [ ] Each of the nine terrain types at 4 players, size normal, relief and mines default, plus Islands at each size, and one winter and one desert map. Save `.map` and a top-down screenshot. Compare statistics with ours through `MapTerrainReader`, since our random numbers differ: water share, height spread, forest objects per 100 tiles, mine distances from start points, start-point spacing.
+- [ ] Desert: do big forests stand, given `generator.cfg` names patterns that don't exist (mapgen.md)? Do lakes hold water at about −0.83?
+- [ ] Do the straight ridges at pattern edges appear in the original (mapgen.md, "Edge ridges")?
+
+Rendering, while there:
+- [ ] Reference frames from fixed camera positions on a saved map and a desert map, into the gitignored `build/references/`.
+
+**Step 4: tune on the Mac (2 weeks)**
+- [ ] Run `parity-run` and work down the list, largest difference first. Each fix names its CSV row in the commit and drops or rewrites the `shortcut:` comment it settles.
+- [ ] Update acl.md, sim.md and mapgen.md: "likely" becomes "confirmed" or is corrected; questions answered move out of "Open".
+- [ ] What is still off after two weeks goes in sim.md with the numbers, and the parity test's tolerance for it is noted there.
+
+**Tolerances:**
+- Single-unit timings within 5%.
+- Combat and naval: our mean survivors and duration fall inside the original's range over its 10 runs, widened by 10%.
+- Economy rates and build and train times within 5%.
+- Map statistics within 15% per terrain type.
+
+**Exit:** the parity test passes on the committed numbers. The acl.md timing questions are answered. P4 map statistics are close for every terrain type. No later phase needs the Windows machine, except for the P7 fields and sowing notes, if missed.
 
 ### P7 — Playable skirmish (2–3 months)
 - [ ] Orders, hotkeys, control groups; HUD; lobby with the original map settings and 5 AI difficulties; pause and game speed; victory/defeat; sound and music.
