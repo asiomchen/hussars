@@ -193,6 +193,8 @@ One person, part-time, with AI coding help. Each phase has an exit check.
 
 **Exit (parity tests):** fixed scenarios match the original within tolerances (e.g. 100 pikemen vs 100 musketeers; gathering rates; build and train times). The same seed on the same machine replays identically.
 
+**Status:** first slice in `src/Hussars.Sim/Core/`. It has a 32-tick world with a seeded RNG, unit types read from the imported script records, enemy search, attack timing from the acl attack cycles and reload pauses, `_misc_DoDamage` (armour, shield, head shots), and flow-field paths on the map's collision grid. `hussars-headless battle --a 100 pikeman --b 100 musketeer` plays a fight in under 0.1 s. The same seed gives the same checksum. Projectiles, target ranking, formations, economy and water are not done, and no fight has been compared with the original yet. Details and simplifications: [sim.md](sim.md).
+
 ### P6 — Playable skirmish (2–3 months)
 - [ ] Orders, hotkeys, control groups; HUD; lobby with the original map settings and 5 AI difficulties; pause and game speed; victory/defeat; sound and music.
 - [ ] **Save and load** (versioned).

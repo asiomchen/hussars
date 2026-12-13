@@ -1,0 +1,78 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using Hussars.Importer;
+using Hussars.Sim;
+
+namespace Hussars.Headless
+{
+    /// <summary><c>hussars-headless battle</c>: two blocks of units meet in an open field; prints who is left. The P5 parity scenarios.</summary>
+    internal static class BattleCommand
+    {
+        public const string Usage =
+            "  hussars-headless battle [--a 100 pikeman] [--b 100 musketeer] [--nation eng] [--seed N] [--gap 20] [--minutes 5] [game-folder]\n";
+
+        public static int Run(string[] args, Func<string?, GameInstall> findInstall)
+        {
+            var sides = new[] { (Count: 100, Sid: "pikeman"), (Count: 100, Sid: "musketeer") };
+            string nation = "eng";
+            int seed = 1;
+            float gap = 20, minutes = 5;
+            string? folder = null;
+            for (var i = 0; i < args.Length; i++)
+            {
+                string Next() => i + 1 < args.Length ? args[++i] : throw new ArgumentException($"{args[i]} needs a value");
+                switch (args[i])
+                {
+                    case "--a": sides[0] = (int.Parse(Next()), Next()); break;
+                    case "--b": sides[1] = (int.Parse(Next()), Next()); break;
+                    case "--nation": nation = Next(); break;
+                    case "--seed": seed = int.Parse(Next()); break;
+                    case "--gap": gap = float.Parse(Next(), System.Globalization.CultureInfo.InvariantCulture); break;
+                    case "--minutes": minutes = float.Parse(Next(), System.Globalization.CultureInfo.InvariantCulture); break;
+                    default: folder = args[i]; break;
+                }
+            }
+
+            var data = GameImporter.Import(findInstall(folder));
+            var types = sides.Select(s => Type(data, nation, s.Sid)).ToArray();
+            var world = new World(seed);
+            for (var p = 0; p < 2; p++)
+            {
+                var dir = p == 0 ? -1 : 1;
+                for (var i = 0; i < sides[p].Count; i++)   // 10 wide, 0.6 tiles apart, facing the other side
+                    world.Spawn(types[p], p, dir * (gap / 2 + i / 10 * 0.6f), (i % 10 - 4.5f) * 0.6f);
+            }
+            foreach (var u in world.Units) world.Order(u, -Math.Sign(u.X) * gap, 0, attack: true);
+
+            var sw = Stopwatch.StartNew();
+            var limit = (int)(minutes * 60 * World.TicksPerSecond);
+            int Alive(int p) => world.Units.Count(u => u.Player == p && !u.Dead);
+            while (world.Tick < limit && Alive(0) > 0 && Alive(1) > 0) world.Step();
+
+            Console.WriteLine($"Battle {sides[0].Count} {types[0].Sid} vs {sides[1].Count} {types[1].Sid} ({nation}), gap {gap} tiles, seed {seed}");
+            foreach (var (t, w) in types.Select((t, p) => (t, p)))
+                Console.WriteLine($"  {t.Sid,-12} hp {t.MaxHp}, speed {t.Speed:0.##} tiles/s, weapons {string.Join("; ", t.Weapons.Select(x => $"kind {x.Kind} dmg {x.Damage} range {x.RangeMin:0.#}-{x.RangeMax:0.#} pause {x.Pause:0.###}s prepare {x.PrepareTime:0.###}s cycle {x.CycleTime:0.###}s"))}");
+            Console.WriteLine($"  ended at {world.Time:0.0} game-seconds ({world.Tick} ticks, {sw.Elapsed.TotalMilliseconds:0} ms)");
+            for (var p = 0; p < 2; p++)
+            {
+                var mine = world.Units.Where(u => u.Player == p).ToList();
+                var alive = mine.Where(u => !u.Dead).ToList();
+                Console.WriteLine($"  side {(char)('A' + p)}: {alive.Count}/{mine.Count} alive, hp left {alive.Sum(u => u.Hp)}, hits {mine.Sum(u => u.Hits)}, kills {mine.Sum(u => u.Kills)}");
+            }
+            Console.WriteLine($"  checksum {world.Checksum():x16}");
+            return 0;
+        }
+
+        private static UnitType Type(GameData data, string nation, string sid)
+        {
+            var n = data.Nations.FirstOrDefault(x => x.Sid == nation) ?? throw new ArgumentException($"no nation '{nation}' ({string.Join(", ", data.Nations.Select(x => x.Sid))})");
+            var o = n.Objects.FirstOrDefault(x => x.Sid == sid && !x.IsBuilding) ?? throw new ArgumentException($"{nation} has no unit '{sid}'");
+            data.Cycles.TryGetValue(o.Motion?.AclFile ?? "", out var cycles);
+            // shortcut: the clip table is looked up by unit sid, then acl lib name; the real link goes through the actor (ActorCatalog)
+            if (!data.Animations.TryGetValue(sid, out var clips)) data.Animations.TryGetValue(o.Motion?.AclLib ?? "", out clips);
+            return UnitType.FromScript(sid, o.Base, o.Prop, o.Motion?.WalkUnitsPerSecond ?? 0, cycles, clips);
+        }
+    }
+}
