@@ -90,7 +90,7 @@ The replay contains Hussars' unit positions, headings and HP, sampled eight time
 - `e_build_*`: `seconds` from the first hammer hit to the finished building, N peasants.
 - `e_train_*`: `seconds` from ordering to the unit standing, with living places free.
 - `e_price_*`: the price shown when ordering the 1st, 10th and 50th unit (`have` = how many you own). Fill the resource columns that are not zero.
-- `e_upkeep_musketeer`: food used by 100 musketeers over 5 minutes with no peasants working. `e_famine_musketeer`: food 0, `deaths` over 5 minutes.
+- `e_upkeep_musketeer`: food used by 100 musketeers over 1.5 minutes with no peasants working (a fixed rate, one run). `e_famine_musketeer`: food 0, `deaths` of 300 musketeers in 1 minute (3 runs).
 - Not in the CSV: how long a field lasts and how sowing works (P7). Note what you see.
 
 **maps.csv** (one run a setting)

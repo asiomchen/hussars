@@ -60,9 +60,7 @@ e_price_house_50,price,unit=enghou;have=49;nation=eng,1,,,,,,0,683,683,0,0,0
 e_price_barracks_1,price,unit=engbar;have=0;nation=eng,1,"price shown for the 1st, 10th and 50th barracks (have = how many you already own). costpercent: musketeer 100 (flat), archer 100.5, house 104, barracks 500",,,,,0,100,100,500,0,0
 e_price_barracks_10,price,unit=engbar;have=9;nation=eng,1,,,,,,0,2000000,2000000,10000000,0,0
 e_price_barracks_50,price,unit=engbar;have=49;nation=eng,1,,,,,,0,2000000,2000000,10000000,0,0
-e_upkeep_musketeer,upkeep,unit=musketeer;count=100;minutes=5;nation=eng,1,"food used by 100 musketeers over 5 minutes, no peasants working",,,,,,,,,,
-e_upkeep_musketeer,upkeep,unit=musketeer;count=100;minutes=5;nation=eng,2,,,,,,,,,,,
-e_upkeep_musketeer,upkeep,unit=musketeer;count=100;minutes=5;nation=eng,3,,,,,,,,,,,
-e_famine_musketeer,famine,unit=musketeer;count=100;minutes=5;nation=eng,1,"food at 0, count deaths in 5 minutes (ours: none die)",,,,,,,,,,
-e_famine_musketeer,famine,unit=musketeer;count=100;minutes=5;nation=eng,2,,,,,,,,,,,
-e_famine_musketeer,famine,unit=musketeer;count=100;minutes=5;nation=eng,3,,,,,,,,,,,
+e_upkeep_musketeer,upkeep,unit=musketeer;count=100;minutes=1.5;nation=eng,1,"food used by 100 musketeers over 1.5 minutes, no peasants working (a fixed rate, so one run; the editor does not run player upkeep, the runner calls the game's _player_ProcessResourceConsume every tick)",,,432,,,,,,,
+e_famine_musketeer,famine,unit=musketeer;count=300;minutes=1;nation=eng,1,"food at 0, deaths of 300 musketeers in 1 minute (the editor skips the famine rule, the runner lets it run and calls _player_ProcessResourceConsume)",,,,21,,,,,,
+e_famine_musketeer,famine,unit=musketeer;count=300;minutes=1;nation=eng,2,,,,,16,,,,,,
+e_famine_musketeer,famine,unit=musketeer;count=300;minutes=1;nation=eng,3,,,,,19,,,,,,

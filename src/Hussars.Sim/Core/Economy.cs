@@ -223,7 +223,6 @@ namespace Hussars.Sim
                         }
                         pl.ConsumeRem[i] = (int)Math.Floor((bank - value) * speed * 100);
                     }
-                    // shortcut: famine is flagged but kills nobody; the per-unit odds depend on the unit state interval, measure in P6
                 }
             foreach (var pl in _players)
             {

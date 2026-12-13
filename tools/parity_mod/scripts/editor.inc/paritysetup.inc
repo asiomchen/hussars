@@ -84,6 +84,10 @@ section.begin
       [*] = ;   end;
       [*] = ;   Log('PARITY spawned side ' + IntToStr(side) + ': ' + IntToStr(count) + ' ' + sid);
       [*] = ;end;
+      [*] = ;_control_MoveCameraToPosition(0, 0, 0, True);
+      [*] = ;var hzcx, hzcy, hzcz : Float;
+      [*] = ;GetCameraTargetPosition(hzcx, hzcy, hzcz);
+      [*] = ;Log('PARITY camera x=' + FloatToStr(hzcx) + ' y=' + FloatToStr(hzcy) + ' z=' + FloatToStr(hzcz));
       [*] = ;_unit_IdleGridResetUnits;
       [*] = ;// What the game does after loading a map (data\scripts\common.inc\onloadfull.inc), which the editor's empty map skips.
       [*] = ;_misc_UpdateTopologyZoneSizeToMapSize(True);

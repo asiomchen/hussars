@@ -45,6 +45,8 @@ namespace Hussars.Sim
         /// <summary>TObj.uniqrnd: a per-unit random number fixed at birth.</summary>
         internal readonly float UniqRnd;
         internal float NextSearch;
+        /// <summary>When this unit next rolls for starving while its player is in famine.</summary>
+        internal float NextHunger;
         internal float CorpseUntil;   // a gun keeps shooting at its dead target's spot until then
         internal float NextCapture;               // when a gun next looks for enemies that could capture it
         internal float StandTime;                 // seconds since it last walked (TObj.standtime)
@@ -95,6 +97,9 @@ namespace Hussars.Sim
         private const float TurnStepInterval = 0.05f;   // acl TrackPointTurnStep period
         private const float TurnStartDelay = 0.04f;   // shortcut: measured offset of the first step (turn_musketeer rows), not read from the script
         private const float CorpseAim = 20f;
+        /// <summary>Famine (units/unit.inc/nothing.inc): a hungry unit dies when _misc_RandomInt (0..32767) is under 5 on easy difficulty, the editor's default. fitted to 0.14 s (deaths of 300 musketeers in 60 s: 21, 16, 19), the unit state interval itself is not public.</summary>
+        private const float FamineCheckInterval = 0.14f;
+        private const int FamineChance = 5;
         private const float RunAwayDelay = 1.3f;           // gc_unit_runawaydelay
         // shortcut: the original's archers stand and shoot while pikemen close in (a third of them still between 18 and 24 s, ours almost none),
         // so they back off only after standing through a whole shot cycle. The script offers no such rule; measured on c_archer_pike.
@@ -187,6 +192,11 @@ namespace Hussars.Sim
         {
             u.Walking = false;
             if (u.Inside != null) return;
+            if (!u.Type.IsBuilding && !u.Type.NoHungry && Player(u.Player).Famine && Time >= u.NextHunger)
+            {
+                u.NextHunger = Time + FamineCheckInterval;
+                if (_rng.Next() * 32768 < FamineChance) { u.Hp = 0; u.Target = null; Died(u); return; }
+            }
             // shortcut: buildings don't shoot (towers, forts and ships' guns come later); they only train
             if (u.Type.IsBuilding) { StepBuilding(u); return; }
             if (u.Job != Job.None) { Work(u); u.StandTime = 0; return; }

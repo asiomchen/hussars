@@ -53,7 +53,23 @@ The `e_price_*` rows of [economy.csv](../../tests/parity/economy.csv) need no ba
 
 Script compiler notes: `_country_GetIDBySID` and `_unit_ConvertObjSIDToID` take `var sid : String`, so pass a string variable, never a literal (a literal makes the whole section fail with `Compile script error`). Declare each local once and assign it per row.
 
-## What the first Windows try showed (2026-12-13)
+## Upkeep and famine
+
+`run-economy.ps1` runs the `e_upkeep_*` and `e_famine_*` rows of [economy.csv](../../tests/parity/economy.csv): `count` musketeers for player 0 in peace mode, the food stock read at game time 3 and after `minutes`, and the units still alive. A line `PARITY eco tick` every 30 game seconds shows progress in the editor's log pane.
+
+```powershell
+& .\tools\parity_mod\run-economy.ps1 -GameFolder 'D:\SteamLibrary\steamapps\common\Cossacks 3' -Runs 3 -Speed 14
+```
+
+What the editor does not do, and what the runner adds:
+- The editor does not run player upkeep (`counter.resconsumeremains` stays 0 and the food stock never moves). The runner calls the game's own `_player_ProcessResourceConsume(0, deltatime)` every progress tick. The result is the original's arithmetic on the original's counters: 4.8 food a second for 100 musketeers (consume 3000, 30 each).
+- The famine rule in `units/unit.inc/nothing.inc` only runs in game mode (`gInterface.gamemode`). For famine rows the runner patches that one test to `if True then`, so deaths are the original's rule, not a copy of it.
+- `SetTimeSpeedFactor(10)` is normal speed. The progress loop clamps the speed to `gc_settings_gamespeed_2` (14), so a run can go at most 1.4 times faster, whatever number is set.
+- `-Minutes` and `-Count` override the row for quick probes.
+
+Every runner now moves the editor camera to the middle of the test field (`_control_MoveCameraToPosition(0, 0, 0, True)` in the shared setup), and ParitySetup logs the camera target.
+
+ (2026-12-13)
 
 - `editor.exe` exits with code 53 straight away and Steam starts the normal game instead. Putting a `steam_appid.txt` containing `333420` next to `editor.exe` makes it stay up. It opens minimized: restore the window and maximize it.
 - **How commands get into the menu:** `scripts/editor.inc/onautoruneditor.inc` (the `OnAutoRunEditor` section) calls `EditorRegisterMenu('Script\Name', 'SectionName', 'Shortcut')` for every Script-menu entry. The editor.aix registrations alone do nothing visible. Add three lines there (the install step does this, shortcuts Alt+Ctrl+Shift+F1..F3) and the commands show at the bottom of the Script menu. The editor reads these files only at start, so restart it after every edit.
