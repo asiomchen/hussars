@@ -2,26 +2,42 @@ section.begin
    Name = ParityLog
    Code : struct.begin
       [*] = ;// Hussars parity: write one snapshot line to the game log. Run once a second and at the end of a scenario.
-      [*] = ;//   PARITY t=<game seconds> p0_units=.. p1_units=.. p0_hp=.. p1_hp=.. res0=food,wood,stone,gold,iron,coal res1=...
-      [*] = ;// tests/parity/README.md says how a log becomes a CSV row. UNVERIFIED on Windows.
-      [*] = ;var line : String = 'PARITY t=' + FloatToStr(GetGameTime());
-      [*] = ;var pl : Integer;
-      [*] = ;for pl := 0 to 1 do
+      [*] = ;//   PARITY t=<game seconds> n0=.. n1=.. hp0=.. hp1=.. (units alive and total hit points per player)
+      [*] = ;// Units are found with the same radius scan ParitySetup uses (gPlayer[].unitcount stays 0 in the editor).
+      [*] = ;// tests/parity/README.md says how a log becomes a CSV row.
+      [*] = ;gIntegerList.Clear;
+      [*] = ;_misc_MakeListObjectsInRadius(0, 0, 200, True, (1 shl gc_obj_material_body), 0, False, gIntegerList);
+      [*] = ;var n0 : Integer = 0;
+      [*] = ;var n1 : Integer = 0;
+      [*] = ;var hp0 : Integer = 0;
+      [*] = ;var hp1 : Integer = 0;
+      [*] = ;var x0 : Float = 0;
+      [*] = ;var x1 : Float = 0;
+      [*] = ;var u : Integer;
+      [*] = ;for u := 0 to gIntegerList.GetCount - 1 do
       [*] = ;begin
-      [*] = ;   line := line + ' p' + IntToStr(pl) + '_units=' + IntToStr(gPlayer[pl].unitcount);
-      [*] = ;end;
-      [*] = ;for pl := 0 to 1 do
-      [*] = ;begin
-      [*] = ;   line := line + ' res' + IntToStr(pl) + '=';
-      [*] = ;   var r : Integer;
-      [*] = ;   for r := 1 to 6 do
+      [*] = ;   var pobj : Pointer = _unit_GetTObj(gIntegerList.Get(u));
+      [*] = ;   if (pobj <> nil) then
       [*] = ;   begin
-      [*] = ;      if (r > 1) then line := line + ',';
-      [*] = ;      line := line + IntToStr(gPlayer[pl].res[r]);
+      [*] = ;      if (not TObj(pobj).bdead) then
+      [*] = ;      begin
+      [*] = ;         if (TObj(pobj).pl = 0) then
+      [*] = ;         begin
+      [*] = ;            n0 := n0 + 1;
+      [*] = ;            hp0 := hp0 + TObj(pobj).hp;
+      [*] = ;            x0 := x0 + GetGameObjectPositionXByHandle(gIntegerList.Get(u));
+      [*] = ;         end;
+      [*] = ;         if (TObj(pobj).pl = 1) then
+      [*] = ;         begin
+      [*] = ;            n1 := n1 + 1;
+      [*] = ;            hp1 := hp1 + TObj(pobj).hp;
+      [*] = ;            x1 := x1 + GetGameObjectPositionXByHandle(gIntegerList.Get(u));
+      [*] = ;         end;
+      [*] = ;      end;
       [*] = ;   end;
       [*] = ;end;
-      [*] = ;// TODO(windows): hit points of every living unit per player (TObj.hp). The unit list is not in gPlayer: walk the
-      [*] = ;// map's game objects (GetGameObjectCountChildByHandle / GetGameObjectGOHandleChildByHandle) and _unit_GetTObj(hnd).hp.
-      [*] = ;Log(line);
+      [*] = ;if (n0 > 0) then x0 := x0 / n0;
+      [*] = ;if (n1 > 0) then x1 := x1 / n1;
+      [*] = ;Log('PARITY t=' + FloatToStr(GetGameTime()) + ' n0=' + IntToStr(n0) + ' n1=' + IntToStr(n1) + ' hp0=' + IntToStr(hp0) + ' hp1=' + IntToStr(hp1) + ' x0=' + FloatToStr(x0) + ' x1=' + FloatToStr(x1));
    struct.end
 section.end

@@ -3,37 +3,54 @@ section.begin
    Code : struct.begin
       [*] = ;// Hussars parity: stand up one battle scenario from the same settings string the CSV uses.
       [*] = ;//   a=100 pikeman;b=100 musketeer;nation=eng;gap=20
-      [*] = ;// Side A (player 0) stands gap/2 tiles to the left of the origin facing right, side B (player 1) to the right.
-      [*] = ;// Built on CreateUnits (scripts\editor.inc\createunits.inc). UNVERIFIED on Windows: see tools/parity_mod/README.md.
+      [*] = ;// Side A (player 0) stands gap/2 tiles to the left of the origin, side B (player 1) to the right.
+      [*] = ;// Built on CreateUnits (scripts\editor.inc\createunits.inc). Flat code only: nested routines did not compile.
       [*] = ;var settings : String = 'a=100 pikeman;b=100 musketeer;nation=eng;gap=20';
       [*] = ;EditorFormClear('ParitySetup');
       [*] = ;AddEditorFormInput('settings', 'settings', settings);
       [*] = ;if (EditorFormExecute) then settings := GetEditorFormValue('settings') else exit;
       [*] = ;
-      [*] = ;function Setting(const key, fallback : String) : String;
+      [*] = ;// GetDelimiterString* also splits on spaces, so the settings are cut with StrPos and SubStr.
+      [*] = ;var specA : String = '100 pikeman';
+      [*] = ;var specB : String = '100 musketeer';
+      [*] = ;var nation : String = 'eng';
+      [*] = ;var gap : Float = 20;
+      [*] = ;var rest : String = settings + ';';
+      [*] = ;while (StrLength(rest) > 0) do
       [*] = ;begin
-      [*] = ;   Result := fallback;
-      [*] = ;   var from : Integer = Pos(key + '=', ';' + settings + ';');
-      [*] = ;   if (from = 0) then exit;
-      [*] = ;   var rest : String = Copy(';' + settings + ';', from + Length(key) + 1, 1000);
-      [*] = ;   Result := Copy(rest, 1, Pos(';', rest) - 1);
+      [*] = ;   var semipos : Integer = StrPos(';', rest);
+      [*] = ;   var item : String = SubStr(rest, 1, semipos - 1);
+      [*] = ;   rest := SubStr(rest, semipos + 1, StrLength(rest) - semipos);
+      [*] = ;   var eqpos : Integer = StrPos('=', item);
+      [*] = ;   if (eqpos = 0) then continue;
+      [*] = ;   var key : String = SubStr(item, 1, eqpos - 1);
+      [*] = ;   var sv : String = SubStr(item, eqpos + 1, 200);
+      [*] = ;   if (key = 'a') then specA := sv;
+      [*] = ;   if (key = 'b') then specB := sv;
+      [*] = ;   if (key = 'nation') then nation := sv;
+      [*] = ;   if (key = 'gap') then gap := StrToFloat(sv);
       [*] = ;end;
+      [*] = ;Log('PARITY parsed a=[' + specA + '] b=[' + specB + '] nation=' + nation + ' gap=' + FloatToStr(gap));
       [*] = ;
-      [*] = ;procedure Spawn(side : Integer; const spec, csid : String; gap : Float);
+      [*] = ;var cid : Integer = _country_GetIDBySID(nation);
+      [*] = ;var side : Integer;
+      [*] = ;for side := 0 to 1 do
       [*] = ;begin
-      [*] = ;   var sp : Integer = Pos(' ', spec);
-      [*] = ;   var count : Integer = StrToInt(Copy(spec, 1, sp - 1));
-      [*] = ;   var sid : String = Copy(spec, sp + 1, 100);
-      [*] = ;   var cid : Integer = _country_GetIDBySID(csid);
-      [*] = ;   while (GetPlayerHandleByIndex(side) = 0) do _player_AddGamePlayer;
+      [*] = ;   var spec : String = specA;
+      [*] = ;   if (side = 1) then spec := specB;
+      [*] = ;   var sppos : Integer = StrPos(' ', spec);
+      [*] = ;   var count : Integer = StrToInt(SubStr(spec, 1, sppos - 1));
+      [*] = ;   var sid : String = SubStr(spec, sppos + 1, 100);
+      [*] = ;   if (GetPlayerHandleByIndex(side) = 0) then _player_AddGamePlayer;
       [*] = ;   var plHnd : Integer = GetPlayerHandleByIndex(side);
-      [*] = ;   var dir : Float = -1; if (side = 1) then dir := 1;
-      [*] = ;   var i : Integer;
-      [*] = ;   for i := 0 to count - 1 do
+      [*] = ;   var dir : Float = -1;
+      [*] = ;   if (side = 1) then dir := 1;
+      [*] = ;   var k : Integer;
+      [*] = ;   for k := 0 to count - 1 do
       [*] = ;   begin
       [*] = ;      // ten wide, 0.6 tiles apart, like hussars-headless battle
-      [*] = ;      var posx : Float = dir * (gap / 2 + (i div 10) * 0.6);
-      [*] = ;      var posz : Float = ((i mod 10) - 4.5) * 0.6;
+      [*] = ;      var posx : Float = dir * (gap / 2 + (k div 10) * 0.6);
+      [*] = ;      var posz : Float = ((k mod 10) - 4.5) * 0.6;
       [*] = ;      var parg : Pointer = StateMachineGetArgDataByInd(GetPlayerStateMachineHandle(plHnd), gc_argplayer_plr);
       [*] = ;      TPlayerArgs(parg).fposx := posx;
       [*] = ;      TPlayerArgs(parg).fposz := posz;
@@ -42,17 +59,36 @@ section.begin
       [*] = ;      TPlayerArgs(parg).fcid := -cid;
       [*] = ;      PlayerExecuteStateByHandle(plHnd, 'WriteNew');
       [*] = ;   end;
+      [*] = ;   Log('PARITY spawned side ' + IntToStr(side) + ': ' + IntToStr(count) + ' ' + sid);
       [*] = ;end;
-      [*] = ;
-      [*] = ;var gap : Float = StrToFloat(Setting('gap', '20'));
-      [*] = ;var nation : String = Setting('nation', 'eng');
-      [*] = ;Spawn(0, Setting('a', '100 pikeman'), nation, gap);
-      [*] = ;Spawn(1, Setting('b', '100 musketeer'), nation, gap);
       [*] = ;_unit_IdleGridResetUnits;
-      [*] = ;Log('PARITY setup ' + settings + ' t=' + FloatToStr(GetGameTime()));
-      [*] = ;// TODO(windows): collect the unit handles of each side, then give the attack-move order the headless runner gives:
-      [*] = ;//   _player_OrderUnitsToAttackPoint(GetPlayerHandleByIndex(0), listA, +gap, 0, True);
-      [*] = ;//   _player_OrderUnitsToAttackPoint(GetPlayerHandleByIndex(1), listB, -gap, 0, True);
-      [*] = ;// and start the once-a-second ParityLog (a timer or the cadencer). Until then run ParityLog by hand.
+      [*] = ;// What the game does after loading a map (data\scripts\common.inc\onloadfull.inc), which the editor's empty map skips.
+      [*] = ;_misc_UpdateTopologyZoneSizeToMapSize(True);
+      [*] = ;_misc_SetUseCollision(True);
+      [*] = ;_misc_ResetProgressPlayer;
+      [*] = ;Log('PARITY onload steps done');
+      [*] = ;// Collect every body near the middle, then send each side across: search for enemies on, walk to the other side.
+      [*] = ;gIntegerList.Clear;
+      [*] = ;_misc_MakeListObjectsInRadius(0, 0, gap + 30, True, (1 shl gc_obj_material_body), 0, False, gIntegerList);
+      [*] = ;var ordered : Integer = 0;
+      [*] = ;var u : Integer;
+      [*] = ;for u := 0 to gIntegerList.GetCount - 1 do
+      [*] = ;begin
+      [*] = ;   var hnd : Integer = gIntegerList.Get(u);
+      [*] = ;   var pobj : Pointer = _unit_GetTObj(hnd);
+      [*] = ;   if (pobj <> nil) then
+      [*] = ;   begin
+      [*] = ;      TObj(pobj).bstandground := False;
+      [*] = ;      TObj(pobj).bsearchenemy := True;
+      [*] = ;      var tx : Float = gap / 2;
+      [*] = ;      if (TObj(pobj).pl = 1) then tx := -gap / 2;
+      [*] = ;      _unit_OrderMove(hnd, tx, GetGameObjectPositionZByHandle(hnd), 0, 0, gc_obj_order_move_mode_default, False);
+      [*] = ;      ordered := ordered + 1;
+      [*] = ;   end;
+      [*] = ;end;
+      [*] = ;Log('PARITY setup done t=' + FloatToStr(GetGameTime()) + ' found=' + IntToStr(gIntegerList.GetCount) + ' ordered=' + IntToStr(ordered));
+      [*] = ;Log('PARITY pause=' + BoolToStr(GetProgressingPauseMode));
+      [*] = ;SetProgressingPauseMode(False);
+      [*] = ;// Run ParityLog by hand (or about once a second) to follow the fight.
    struct.end
 section.end

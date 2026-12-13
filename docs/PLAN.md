@@ -232,7 +232,7 @@ Each measurement below names the guess it settles: a `shortcut:` comment in the 
 **Step 2: setup on Windows (first days of the visit)**
 - [ ] A Windows PC (x64) with Cossacks 3 from Steam at the **same build** as the Mac (Steam build 3154226, or update both). `hussars-headless info` shows the same import fingerprint on both machines.
 - [ ] Clone the repo and install the .NET SDK. `dotnet test` passes, and `hussars-headless import` finds the Windows install (`InstallLocator`'s Windows Steam and GOG paths are untested). Unity is not needed on Windows.
-- [ ] The mod loads, and one pilot scenario (100 pikemen vs 100 musketeers) logs end to end. Where a mod can't reach, fall back to the scenario editor and a stopwatch (or screen recording counted frame by frame).
+- [ ] The mod loads, and one pilot scenario (100 pikemen vs 100 musketeers) logs end to end. *Partly done (2026-12-13): the commands load from the editor Script menu, spawn both armies and log counts, hit points and positions; the armies do not move or fight in the editor yet. Findings and next tries are in `tools/parity_mod/README.md` ("For later").* Where a mod can't reach, fall back to the scenario editor and a stopwatch (or screen recording counted frame by frame).
 
 **Step 3: measure the original (10 runs a scenario unless noted)**
 

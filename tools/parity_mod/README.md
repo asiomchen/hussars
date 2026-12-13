@@ -21,9 +21,30 @@ Editor commands for the Windows visit (PLAN P6, Step 1). They set a scenario up 
 ## What the first Windows try showed (2026-12-13)
 
 - `editor.exe` exits with code 53 straight away and Steam starts the normal game instead. Putting a `steam_appid.txt` containing `333420` next to `editor.exe` makes it stay up. It opens minimized: restore the window and maximize it.
-- With the files above installed, the editor started without errors in its log (`Documents\cossacks\log\cos_*.log`, written once `LogFileEnabled = true`). The `ParitySetup` and `ParityLog` commands did **not** appear in any menu. The Script menu is a fixed list, and the Tools and Advanced menus have nothing for `CreateUnits` either, so editor.aix sections are not menu items. Advanced > "Query State Machine..." and Script > "StateMachines..." (F7) open script tools, not obviously a way to run a named command. How the editor runs a section such as `CreateUnits` is not found yet.
-- Also untested: the three sections were appended after editor.aix's closing `CurrentState = PostProcessBitmap` block. Putting them before `RegisterEditorShortcuts` is the safer place.
+- **How commands get into the menu:** `scripts/editor.inc/onautoruneditor.inc` (the `OnAutoRunEditor` section) calls `EditorRegisterMenu('Script\Name', 'SectionName', 'Shortcut')` for every Script-menu entry. The editor.aix registrations alone do nothing visible. Add three lines there (the install step does this, shortcuts Alt+Ctrl+Shift+F1..F3) and the commands show at the bottom of the Script menu. The editor reads these files only at start, so restart it after every edit.
+- **What works now (verified):** Script > ParitySetup opens a form with the settings string, spawns both armies (player 0 left, player 1 right, ten wide), finds them with `_misc_MakeListObjectsInRadius`, and logs `PARITY parsed/spawned/setup done`. Script > ParityLog logs `PARITY t=.. n0=.. n1=.. hp0=.. hp1=.. x0=.. x1=..` (alive count, total hit points and mean x per side). Pikeman hp is 90 and musketeer hp 70 in the original (9000 / 7000 for 100 each).
+- **What does not work yet:** the units never move or fight in the editor. `_unit_OrderMove` with `bsearchenemy` set is accepted without an error, the progressing-pause mode is already off, and replaying the game's after-load steps (`_misc_UpdateTopologyZoneSizeToMapSize(True)`, `_misc_SetUseCollision(True)`, `_misc_ResetProgressPlayer`) changes nothing: mean x stays at -12.7 / +12.7 while game time runs on. File > Test Map (Ctrl+T) on the untitled map, and File > Open on a mission map, both end in "Access violation at address 00900A90 in module editor.exe". After that crash the editor stays up but a file dialog is stuck, so restart it.
+- **Script gotchas found:** the DWScript here has no `Pos` or `Copy`; use `StrPos(needle, text)` and `SubStr(text, start, len)` (1-based). `GetDelimiterStringByIndex` also splits on spaces, so it cannot cut `100 pikeman`. A compile failure only shows as `Compile script error: <Section>` in the log, with no line number.
+- **Next to try:** a saved map made with Advanced > Map Generator (the editor then has real terrain and topology), or an order sent the way a player's click is, through `PlayerExecuteStateByHandle` with `TPlayerArgs.fordtyp`, instead of the direct `_unit_Order*` call. If neither makes the army move, fall back to the scenario editor plus a stopwatch.
 - Undo: restore `scripts/editor.aix`, `cossacks.ini` and `editor.ini` from `build/parity_backup/` (gitignored), delete `scripts/editor.inc/parity*.inc` and `steam_appid.txt` from the install.
+
+## For later
+
+Where the Windows work stopped, and what to try next, in order:
+
+1. **Saved map first.** Build a map with Advanced > Map Generator (or open a saved skirmish map), then run ParitySetup on it. The untitled editor map has no terrain or topology, which may be why orders are ignored. File > Open of a mission map crashed once with the access violation above (the crash may come from the stuck file dialog, not the map); retry with a person typing the map name into the dialog, since the click tool cannot drive file dialogs.
+2. **Player order path.** Send the order as a click does: fill `TPlayerArgs` (`fordtyp`, `fintlst`, `fposx`, `fposz`, `fclrord`; see `_player_OrderUnitsToAttackPoint` in `data/scripts/lib/player.script`) and call `PlayerExecuteStateByHandle`. `_player_OrderUnitsToAttackPoint` itself only orders artillery.
+3. **Is the editor world ticking units at all?** Log the `Progress` state of one unit, or spawn a unit, order it to move and watch its `TObj` fields. Game time advances (about 1 s per real second) but nothing proves units are processed. View > Time and File > "Open and pause" exist in the editor and are untested.
+4. **Test Map (Ctrl+T)** crashes on an untitled map. Try it on a saved map; it probably starts the full game, where editor.aix commands are not available. If so the mod would need to be a game mod (`mods` folder) instead, with the commands bound to a hotkey or a console.
+5. **Once units fight:** call `ParityLog` about once a second (Script > Cadencer... F9, or a state with a timer), stop at one side's last unit, and give an explicit attack order on enemy handles. The CSV mapping is in `tests/parity/README.md`.
+6. **Fallback:** the scenario editor plus a stopwatch or 60 fps screen recording, as the PLAN says. The measured numbers go straight into the CSVs, so the mod is a convenience, not a blocker.
+
+Notes for the next visit:
+- Editor launch: `steam_appid.txt` (`333420`) next to `editor.exe`, restore the minimized window, maximize.
+- Restart the editor after every `.inc` edit, and copy the changed files into the install first.
+- The log is `Documents\cossacks\log\cos_*.log`; filter with `Select-String PARITY`.
+- Computer-use clicks work on the editor's menus; file dialogs are blocked for the click tool, and a crash dialog on top of one blocks it too. Close the editor process and restart it instead.
+- The mod install touches the game folder (listed above); `build/parity_backup/` holds the originals.
 
 ## Known gaps
 
