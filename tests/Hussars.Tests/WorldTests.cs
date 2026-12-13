@@ -38,6 +38,40 @@ namespace Hussars.Tests
 
         private static UnitType Dummy() => new UnitType { Sid = "dummy", MaxHp = 100000, Protection = new int[10] };
 
+        private static UnitType Gun() => new UnitType { Sid = "cannon", MaxHp = 9000, Mmask = 32, Material = 5, Protection = new int[10] };
+
+        [Fact]
+        public void EnemySoldierWithinFourTilesCapturesAGun()
+        {
+            var w = new World(1);
+            var gun = w.Spawn(Gun(), 0, 0, 0);
+            var pike = w.Spawn(Pikeman(), 1, 3.5f, 0);
+            w.Run(3 * World.TicksPerSecond);   // the gun checks every 0.5 s
+            Assert.Equal(1, gun.Player);
+            Assert.False(gun.Dead);
+            Assert.Equal(1, pike.Player);
+        }
+
+        [Fact]
+        public void AGunWithItsOwnSoldierNearbyIsNotCaptured()
+        {
+            var w = new World(1);
+            var gun = w.Spawn(Gun(), 0, 0, 0);
+            w.Spawn(Pikeman(), 0, -3, 0);   // a protector within 8 tiles
+            w.Spawn(Pikeman(), 1, 3.5f, 0);
+            w.Run(3 * World.TicksPerSecond);
+            Assert.Equal(0, gun.Player);
+        }
+
+        [Fact]
+        public void AGunOutOfCaptureRangeStaysPut()
+        {
+            var w = new World(1);
+            var gun = w.Spawn(Gun(), 0, 0, 0);
+            w.Spawn(Dummy(), 1, 5, 0);   // too far (and not a soldier that walks)
+            w.Run(3 * World.TicksPerSecond);
+            Assert.Equal(0, gun.Player);
+        }
         [Fact]
         public void FromScriptReadsStatsAndAttackTiming()
         {

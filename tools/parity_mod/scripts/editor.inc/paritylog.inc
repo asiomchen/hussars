@@ -7,7 +7,7 @@ section.begin
       [*] = ;// Units are found with the same radius scan ParitySetup uses (gPlayer[].unitcount stays 0 in the editor).
       [*] = ;// tests/parity/README.md says how a log becomes a CSV row.
       [*] = ;gIntegerList.Clear;
-      [*] = ;_misc_MakeListObjectsInRadius(0, 0, 200, True, (1 shl gc_obj_material_body), 0, False, gIntegerList);
+      [*] = ;_misc_MakeListObjectsInRadius(0, 0, 200, True, (1 shl gc_obj_material_body) or (1 shl gc_obj_material_iron), 0, False, gIntegerList);
       [*] = ;var n0 : Integer = 0;
       [*] = ;var n1 : Integer = 0;
       [*] = ;var hp0 : Integer = 0;

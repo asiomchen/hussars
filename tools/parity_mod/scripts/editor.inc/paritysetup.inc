@@ -90,7 +90,7 @@ section.begin
       [*] = ;Log('PARITY onload steps done');
       [*] = ;// Collect every body near the middle, then send each side across: search for enemies on, walk to the other side.
       [*] = ;gIntegerList.Clear;
-      [*] = ;_misc_MakeListObjectsInRadius(0, 0, gap + 30, True, (1 shl gc_obj_material_body), 0, False, gIntegerList);
+      [*] = ;_misc_MakeListObjectsInRadius(0, 0, gap + 30, True, (1 shl gc_obj_material_body) or (1 shl gc_obj_material_iron), 0, False, gIntegerList);
       [*] = ;var facingA : Float = 0;
       [*] = ;var facingB : Float = 0;
       [*] = ;var ordered : Integer = 0;

@@ -35,7 +35,7 @@ namespace Hussars.Sim
     public sealed class UnitType
     {
         public const int KindPike = 1, KindSword = 2, KindBullet = 3, KindArrow = 5, KindFireArrow = 6;
-        public const int UsageFastHorse = 8, UsageHardHorse = 22, UsageHorseShooter = 24;   // gc_obj_usage_fasthorse, _hardhorse, _horseshooter
+        public const int UsageFastHorse = 8, UsageHardHorse = 22, UsageHorseShooter = 24, UsagePeasant = 23;   // gc_obj_usage_fasthorse, _hardhorse, _horseshooter
         /// <summary>Attack clips play at the .aaf rate (aaf.md); only walk clips use walkintervalfactor.</summary>
         public const float ClipFps = 32;
         /// <summary>ontagstates.inc: while a unit attacks, <c>animinterval</c> is 0.8, so attack clips (prepare and loop) play at 25.6 frames/s. Measured in the original: pikeman loop 0.611 s (15 frames), musketeer prepare 1.071 s (27 frames).</summary>
@@ -79,6 +79,10 @@ namespace Hussars.Sim
         public bool IsBuilding { get; set; }
         /// <summary>A ship (TObjProp.media = gc_obj_media_water): moves on water only, turns before it sails.</summary>
         public bool Water { get; set; }
+        /// <summary>A gun (mmask 32): enemy soldiers that get close capture it (<c>_misc_CheckCapture</c>) instead of killing it.</summary>
+        public bool IsGun => (Mmask & 32) != 0;
+        /// <summary>Soldiers can capture (TObjProp.bcancapture) and protect against capture (bprotector): not buildings, ships, guns or peasants.</summary>
+        public bool CanCapture => !IsBuilding && !Water && !IsGun && Usage != UsagePeasant;
         /// <summary>Guns on the flanks (bshotdirection with bshotleftflank / bshotrightflank): it turns broadside to fire.</summary>
         public bool ShotFlanks { get; set; }
         /// <summary>TObjBase.price by gc_resource_type_*, and costpercent: each one the player has multiplies it by costpercent/100.</summary>

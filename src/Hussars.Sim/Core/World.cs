@@ -12,7 +12,7 @@ namespace Hussars.Sim
 
         public int Id { get; }
         public UnitType Type { get; }
-        public int Player { get; }
+        public int Player { get; internal set; }
         public float X { get; internal set; }
         public float Z { get; internal set; }
         public int Hp { get; internal set; }
@@ -44,6 +44,7 @@ namespace Hussars.Sim
         /// <summary>TObj.uniqrnd: a per-unit random number fixed at birth.</summary>
         internal readonly float UniqRnd;
         internal float NextSearch;
+        internal float NextCapture;               // when a gun next looks for enemies that could capture it
         internal float StandTime;                 // seconds since it last walked (TObj.standtime)
         internal int Stance = -1;                 // weapon slot the unit is readied with, -1 idle
         internal Phase Phase;
@@ -90,6 +91,8 @@ namespace Hussars.Sim
         private const float MeleeRadius = 3.5f;            // gc_unit_meleeattackradius
         private const float RunAwayDistance = 3.5f;        // gc_unit_runawaydist
         private const float RunAwayDelay = 1.3f;           // gc_unit_runawaydelay
+        private const float CaptureFirstCheck = 1.9f, CaptureCheckInterval = 0.5f;   // gc_unit_TimeCheckCapture, gc_unit_TimeCheckCaptureArt (the first check is random inside the first)
+        private const float CaptureRadius = 214 / 53.3333333f, CaptureBlockShotRadius = 160 / 53.3333333f, ProtectionRadius = 426 / 53.3333333f;   // gc_gameplay_*radius, pixels to tiles
         private const float EpsilonDistance = 0.25f;       // gc_objectEpsilonDist (the engine's stopping radius)
         // shortcut: the engine's epsilon angle (GetGameObjectEpsilonAngleByHandle) is not public; 5 degrees until measured
         private const float FacingEpsilon = (float)(5 * Math.PI / 180);
@@ -122,6 +125,7 @@ namespace Hussars.Sim
         {
             var u = new Unit(_units.Count, type, player, x, z, (float)_rng.Next()) { Facing = facing };
             u.NextSearch = u.UniqRnd * 0.15f;   // spreads the first searches like the script's per-unit step
+            u.NextCapture = u.UniqRnd * CaptureFirstCheck;
             _units.Add(u);
             Register(u, +1);
             return u;
@@ -179,7 +183,8 @@ namespace Hussars.Sim
             if (u.Type.IsBuilding) { StepBuilding(u); return; }
             if (u.Job != Job.None) { Work(u); u.StandTime = 0; return; }
             if (u.AttackDelay > 0) u.AttackDelay = Math.Max(0, u.AttackDelay - Dt);
-            if (u.Target != null && u.Target.Dead) { u.Target = null; u.Phase = Phase.None; }
+            if (u.Target != null && (u.Target.Dead || u.Target.Player == u.Player)) { u.Target = null; u.Phase = Phase.None; }   // a captured gun is no one's enemy any more
+            if (u.Type.IsGun && CheckCapture(u)) return;
 
             if (u.HasGoal && !u.AttackMove) { WalkToGoal(u); u.StandTime = 0; return; }
             if (u.Running) { RunAway(u); u.StandTime = u.Walking ? 0 : u.StandTime + Dt; return; }   // the run-away order is first in line: no search, no shot; standing starts counting on arrival
@@ -200,6 +205,69 @@ namespace Hussars.Sim
             if (u.Target == null) { if (u.HasGoal) WalkToGoal(u); }
             else Fight(u, u.Target);
             u.StandTime = u.Walking ? 0 : u.StandTime + Dt;
+        }
+
+        /// <summary>
+        /// <c>_misc_CheckCapture</c>, run by guns every 0.5 s: soldiers of an enemy within 4 tiles capture the gun (it changes owner and
+        /// stops) unless one of its own soldiers stands within 8 tiles; enemies within 3 tiles keep it from firing for 100 frames.
+        /// Both searches look at one random fitting unit per scan cell, like <c>_unit_SearchCapturers</c> and <c>_unit_SearchProtectors</c>.
+        /// shortcut: peasants and buildings are not captured, there is no AI-only chance of the gun being destroyed instead.
+        /// </summary>
+        private bool CheckCapture(Unit u)
+        {
+            if (Time < u.NextCapture) return false;
+            u.NextCapture = Time + CaptureCheckInterval;
+            int cx = (int)Math.Floor(u.X / ScanCell), cz = (int)Math.Floor(u.Z / ScanCell);
+            Unit? capturer = null;
+            var block = false;
+            int rx = (int)Math.Floor(CaptureRadius / ScanCell) + 1;
+            for (var i = cx - rx; i <= cx + rx; i++)
+                for (var j = cz - rx; j <= cz + rx; j++)
+                {
+                    var t = PickInCell(i, j, c => c.Player != u.Player && c.Type.CanCapture);
+                    if (t == null) continue;
+                    float dx = t.X - u.X, dz = t.Z - u.Z, d2 = dx * dx + dz * dz;
+                    if (d2 >= CaptureRadius * CaptureRadius) continue;
+                    capturer = t;
+                    if (d2 < CaptureBlockShotRadius * CaptureBlockShotRadius) block = true;
+                }
+            if (capturer == null) return false;
+            if (block) u.AttackDelay = Math.Max(u.AttackDelay, 100 * Dt);
+            int rp = (int)Math.Floor(ProtectionRadius / ScanCell) + 1;
+            for (var i = cx - rp; i <= cx + rp; i++)
+                for (var j = cz - rp; j <= cz + rp; j++)
+                {
+                    var p = PickInCell(i, j, c => c.Player == u.Player && c.Type.CanCapture);
+                    if (p == null) continue;
+                    float dx = p.X - u.X, dz = p.Z - u.Z;
+                    if (dx * dx + dz * dz < ProtectionRadius * ProtectionRadius) return false;
+                }
+            // _misc_ChangePlayer: the gun joins the capturer's side and drops its orders
+            Register(u, -1);
+            u.Player = capturer.Player;
+            Register(u, +1);
+            LeaveSquad(u);
+            u.Target = null; u.HasGoal = false; u.AttackMove = false; u.Running = false; u.Phase = Phase.None; u.Stance = -1;
+            return true;
+        }
+
+        /// <summary>One living unit of the scan cell that fits, starting at a random one in id order.</summary>
+        private Unit? PickInCell(int cellX, int cellZ, Func<Unit, bool> fits)
+        {
+            _cell.Clear();
+            for (var bx = cellX * 2; bx < cellX * 2 + 2; bx++)
+                for (var bz = cellZ * 2; bz < cellZ * 2 + 2; bz++)
+                    if (_buckets.TryGetValue(Key(bx, bz), out var list))
+                        foreach (var t in list) if (!t.Dead) _cell.Add(t);
+            if (_cell.Count == 0) return null;
+            _cell.Sort((a, b) => a.Id.CompareTo(b.Id));
+            var first = (int)Math.Floor(_rng.Next() * _cell.Count);
+            for (var k = 0; k < _cell.Count; k++)
+            {
+                var t = _cell[(first + k) % _cell.Count];
+                if (fits(t)) return t;
+            }
+            return null;
         }
 
         private void Fight(Unit u, Unit t)
