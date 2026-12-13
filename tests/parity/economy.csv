@@ -48,18 +48,18 @@ e_train_musketeer,train,unit=musketeer;producer=engbar;nation=eng,2,,,,,,,,,,,
 e_train_musketeer,train,unit=musketeer;producer=engbar;nation=eng,3,,,,,,,,,,,
 e_train_musketeer,train,unit=musketeer;producer=engbar;nation=eng,4,,,,,,,,,,,
 e_train_musketeer,train,unit=musketeer;producer=engbar;nation=eng,5,,,,,,,,,,,
-e_price_musketeer_1,price,unit=musketeer;have=0;nation=eng,1,"price shown for the 1st, 10th and 50th musketeer (have = how many you already own). costpercent: musketeer 100 (flat), archer 100.5, house 104, barracks 500",,,,,,,,,,
-e_price_musketeer_10,price,unit=musketeer;have=9;nation=eng,1,,,,,,,,,,,
-e_price_musketeer_50,price,unit=musketeer;have=49;nation=eng,1,,,,,,,,,,,
-e_price_archer_1,price,unit=archerdip;have=0;nation=eng,1,"price shown for the 1st, 10th and 50th archer (have = how many you already own). costpercent: musketeer 100 (flat), archer 100.5, house 104, barracks 500",,,,,,,,,,
-e_price_archer_10,price,unit=archerdip;have=9;nation=eng,1,,,,,,,,,,,
-e_price_archer_50,price,unit=archerdip;have=49;nation=eng,1,,,,,,,,,,,
-e_price_house_1,price,unit=enghou;have=0;nation=eng,1,"price shown for the 1st, 10th and 50th house (have = how many you already own). costpercent: musketeer 100 (flat), archer 100.5, house 104, barracks 500",,,,,,,,,,
-e_price_house_10,price,unit=enghou;have=9;nation=eng,1,,,,,,,,,,,
-e_price_house_50,price,unit=enghou;have=49;nation=eng,1,,,,,,,,,,,
-e_price_barracks_1,price,unit=engbar;have=0;nation=eng,1,"price shown for the 1st, 10th and 50th barracks (have = how many you already own). costpercent: musketeer 100 (flat), archer 100.5, house 104, barracks 500",,,,,,,,,,
-e_price_barracks_10,price,unit=engbar;have=9;nation=eng,1,,,,,,,,,,,
-e_price_barracks_50,price,unit=engbar;have=49;nation=eng,1,,,,,,,,,,,
+e_price_musketeer_1,price,unit=musketeer;have=0;nation=eng,1,"price shown for the 1st, 10th and 50th musketeer (have = how many you already own). costpercent: musketeer 100 (flat), archer 100.5, house 104, barracks 500",,,,,45,0,0,6,5,0
+e_price_musketeer_10,price,unit=musketeer;have=9;nation=eng,1,,,,,,45,0,0,6,5,0
+e_price_musketeer_50,price,unit=musketeer;have=49;nation=eng,1,,,,,,45,0,0,6,5,0
+e_price_archer_1,price,unit=archerdip;have=0;nation=eng,1,"price shown for the 1st, 10th and 50th archer (have = how many you already own). costpercent: musketeer 100 (flat), archer 100.5, house 104, barracks 500",,,,,0,0,0,15,0,0
+e_price_archer_10,price,unit=archerdip;have=9;nation=eng,1,,,,,,0,0,0,15,0,0
+e_price_archer_50,price,unit=archerdip;have=49;nation=eng,1,,,,,,0,0,0,19,0,0
+e_price_house_1,price,unit=enghou;have=0;nation=eng,1,"price shown for the 1st, 10th and 50th house (have = how many you already own). costpercent: musketeer 100 (flat), archer 100.5, house 104, barracks 500",,,,,0,100,100,0,0,0
+e_price_house_10,price,unit=enghou;have=9;nation=eng,1,,,,,,0,142,142,0,0,0
+e_price_house_50,price,unit=enghou;have=49;nation=eng,1,,,,,,0,683,683,0,0,0
+e_price_barracks_1,price,unit=engbar;have=0;nation=eng,1,"price shown for the 1st, 10th and 50th barracks (have = how many you already own). costpercent: musketeer 100 (flat), archer 100.5, house 104, barracks 500",,,,,0,100,100,500,0,0
+e_price_barracks_10,price,unit=engbar;have=9;nation=eng,1,,,,,,0,2000000,2000000,10000000,0,0
+e_price_barracks_50,price,unit=engbar;have=49;nation=eng,1,,,,,,0,2000000,2000000,10000000,0,0
 e_upkeep_musketeer,upkeep,unit=musketeer;count=100;minutes=5;nation=eng,1,"food used by 100 musketeers over 5 minutes, no peasants working",,,,,,,,,,
 e_upkeep_musketeer,upkeep,unit=musketeer;count=100;minutes=5;nation=eng,2,,,,,,,,,,,
 e_upkeep_musketeer,upkeep,unit=musketeer;count=100;minutes=5;nation=eng,3,,,,,,,,,,,

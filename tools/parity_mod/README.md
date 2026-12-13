@@ -43,6 +43,16 @@ Use the same editor setup to run the pikeman walk and the pikeman and musketeer 
 
 Walk time runs from the move order to the native endpoint event. The runner checks the endpoint against the unit's own stopping radius. First-hit time runs from the attack order to the first HP loss on a stationary, passive target. Hit cadence uses the mean interval between the remaining HP-loss events. The runner restores the game files after capture.
 
+## Reading prices
+
+The `e_price_*` rows of [economy.csv](../../tests/parity/economy.csv) need no battle: the game computes the price in `_unit_GetCostByID` from the player's unit counter. `run-price.ps1` sets the counter to `have`, calls that function from the progress state at game time 3 and logs one `PARITY price` line per row. It restores the game files when done. The result is deterministic, so one run per row is enough.
+
+```powershell
+& .\tools\parity_mod\run-price.ps1 -GameFolder 'D:\SteamLibrary\steamapps\common\Cossacks 3'
+```
+
+Script compiler notes: `_country_GetIDBySID` and `_unit_ConvertObjSIDToID` take `var sid : String`, so pass a string variable, never a literal (a literal makes the whole section fail with `Compile script error`). Declare each local once and assign it per row.
+
 ## What the first Windows try showed (2026-12-13)
 
 - `editor.exe` exits with code 53 straight away and Steam starts the normal game instead. Putting a `steam_appid.txt` containing `333420` next to `editor.exe` makes it stay up. It opens minimized: restore the window and maximize it.

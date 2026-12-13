@@ -32,6 +32,7 @@ hussars-headless economy --nation eng --peasants 10 --dist 6 --minutes 5
 
 The economy scenarios for P6. Ten peasants gather each resource 6 tiles from the storehouse: 1197 food, 958 wood and 1208 stone a minute. A gold mine with 5 peasants inside gives 499 gold a minute. The command also prints build times with 1 and 10 peasants (a house: 35.3 s and 3.7 s) and the train times and prices from the script records.
 
+Prices (`e_price_*`) were read from the original with `tools/parity_mod/run-price.ps1`: musketeer 45 food 6 gold 5 iron flat; archer 15 gold, 19 at 50 owned; house 100 wood 100 stone, 142 at 10 owned, 683 at 50; barracks 100/100/500, then the 20000x cap (2,000,000 wood and stone, 10,000,000 gold). Our `Cost` already matched, so no sim change was needed.
 ## Model
 
 | Rule | Source in the scripts | Ours |
