@@ -1,22 +1,34 @@
 # Parity measuring mod
 
-Editor commands for the Windows visit (PLAN P6, Step 1). They set a scenario up and write numbers to the game log, so that the original's results land in `tests/parity/*.csv`. **Written on the Mac, not run yet:** nothing here has been loaded by the game. Every game function it calls was found in the install's own scripts (so the names and signatures are real), but how they behave in the editor is what Step 2 debugs.
+These editor commands set up P6 scenarios and write observations to the game log for `tests/parity/*.csv`. The Windows editor has logged a full pilot battle. Saving a random map still needs verification.
 
 | Command | File | What it does |
 |---|---|---|
 | `ParitySetup` | `scripts/editor.inc/paritysetup.inc` | Reads the same `settings` string as a CSV row (`a=100 pikeman;b=100 musketeer;nation=eng;gap=20`) and spawns the two blocks the way `hussars-headless battle` does. Modelled on the editor's own `CreateUnits`. |
-| `ParityLog` | `scripts/editor.inc/paritylog.inc` | Writes one `PARITY t=… p0_units=… res0=…` line to the game log. Meant to run once a second and at the end. |
+| `ParityLog` | `scripts/editor.inc/paritylog.inc` | Logs game time, surviving units, total surviving hit points and mean x position for each side. |
 | `ParitySaveMap` | `scripts/editor.inc/paritysavemap.inc` | Saves the generated map as `<scenario>.map` (`UserProfileSaveMap`), for `hussars-headless map-stats`. |
 
 ## Install (by hand, on the Windows PC)
 
-1. Back up `scripts/editor.aix` in the Cossacks 3 folder.
+1. Back up `scripts/editor.aix`, `scripts/editor.inc/onautoruneditor.inc`, `editor.ini` and `cossacks.ini` in the Cossacks 3 folder.
 2. Copy `scripts/editor.inc/parity*.inc` next to the game's own `scripts/editor.inc/*.inc`.
 3. Append the contents of `scripts/editor.aix.append` to `scripts/editor.aix`.
-4. Turn the game log on in `cossacks.ini`: `LogFileEnabled = true` (it is `false` in a fresh install).
-5. Start `editor.exe`. The commands should be reachable like the other editor scripts (`CreateUnits`, `SaveMapAs`).
+4. Add an `EditorRegisterMenu` call to `OnAutoRunEditor` in `scripts/editor.inc/onautoruneditor.inc` for each of the three commands.
+5. Set `LogFileEnabled = true` in `editor.ini` and `cossacks.ini`, then start `editor.exe`. The commands appear under **Script**.
 
 (If the game has a proper mod folder mechanism, `mods/` is empty in the install and `modman.exe` manages it; this overlay is the smallest thing that could work. Which is right is a Step 2 finding.)
+
+## Running the pilot without the editor window
+
+Enable editor logging and ensure `steam_appid.txt` contains `333420` next to `editor.exe`. With Cossacks 3 and the editor closed, run from the repository root in PowerShell.
+
+```powershell
+& .\tools\parity_mod\run-pilot.ps1 -GameFolder 'D:\SteamLibrary\steamapps\common\Cossacks 3' -Runs 10
+```
+
+The script launches a fresh editor for each seed. It builds topology on the flat map, spawns the two English armies, checks their starting headings, then issues orders once the units are playable. It returns each seed's duration, survivor counts, total HP and source log path. It reads the measuring scripts from the repository and restores the two game scripts it temporarily edits when it finishes or reports an error.
+
+The editor needs all regular player slots before it can create the service player that processes movement paths. Without that service, the test observed 200 queued paths and a stationary battle even though the game clock and unit ticks advanced.
 
 ## What the first Windows try showed (2026-12-13)
 
@@ -26,18 +38,13 @@ Editor commands for the Windows visit (PLAN P6, Step 1). They set a scenario up 
 - **What does not work yet:** the units never move or fight in the editor. `_unit_OrderMove` with `bsearchenemy` set is accepted without an error, the progressing-pause mode is already off, and replaying the game's after-load steps (`_misc_UpdateTopologyZoneSizeToMapSize(True)`, `_misc_SetUseCollision(True)`, `_misc_ResetProgressPlayer`) changes nothing: mean x stays at -12.7 / +12.7 while game time runs on. File > Test Map (Ctrl+T) on the untitled map, and File > Open on a mission map, both end in "Access violation at address 00900A90 in module editor.exe". After that crash the editor stays up but a file dialog is stuck, so restart it.
 - **Script gotchas found:** the DWScript here has no `Pos` or `Copy`; use `StrPos(needle, text)` and `SubStr(text, start, len)` (1-based). `GetDelimiterStringByIndex` also splits on spaces, so it cannot cut `100 pikeman`. A compile failure only shows as `Compile script error: <Section>` in the log, with no line number.
 - **Next to try:** a saved map made with Advanced > Map Generator (the editor then has real terrain and topology), or an order sent the way a player's click is, through `PlayerExecuteStateByHandle` with `TPlayerArgs.fordtyp`, instead of the direct `_unit_Order*` call. If neither makes the army move, fall back to the scenario editor plus a stopwatch.
-- Undo: restore `scripts/editor.aix`, `cossacks.ini` and `editor.ini` from `build/parity_backup/` (gitignored), delete `scripts/editor.inc/parity*.inc` and `steam_appid.txt` from the install.
+- Undo the overlay by restoring the four backed-up files from `build/parity_backup/` (gitignored) and removing the three parity scripts and the `steam_appid.txt` added for this editor launch.
 
-## For later
+## Remaining measurement work
 
-Where the Windows work stopped, and what to try next, in order:
-
-1. **Saved map first.** Build a map with Advanced > Map Generator (or open a saved skirmish map), then run ParitySetup on it. The untitled editor map has no terrain or topology, which may be why orders are ignored. File > Open of a mission map crashed once with the access violation above (the crash may come from the stuck file dialog, not the map); retry with a person typing the map name into the dialog, since the click tool cannot drive file dialogs.
-2. **Player order path.** Send the order as a click does: fill `TPlayerArgs` (`fordtyp`, `fintlst`, `fposx`, `fposz`, `fclrord`; see `_player_OrderUnitsToAttackPoint` in `data/scripts/lib/player.script`) and call `PlayerExecuteStateByHandle`. `_player_OrderUnitsToAttackPoint` itself only orders artillery.
-3. **Is the editor world ticking units at all?** Log the `Progress` state of one unit, or spawn a unit, order it to move and watch its `TObj` fields. Game time advances (about 1 s per real second) but nothing proves units are processed. View > Time and File > "Open and pause" exist in the editor and are untested.
-4. **Test Map (Ctrl+T)** crashes on an untitled map. Try it on a saved map; it probably starts the full game, where editor.aix commands are not available. If so the mod would need to be a game mod (`mods` folder) instead, with the commands bound to a hotkey or a console.
-5. **Once units fight:** call `ParityLog` about once a second (Script > Cadencer... F9, or a state with a timer), stop at one side's last unit, and give an explicit attack order on enemy handles. The CSV mapping is in `tests/parity/README.md`.
-6. **Fallback:** the scenario editor plus a stopwatch or 60 fps screen recording, as the PLAN says. The measured numbers go straight into the CSVs, so the mod is a convenience, not a blocker.
+- Verify `ParitySaveMap` on a generated skirmish map with starting units for every player.
+- Extend the pilot capture to the remaining scenarios in `tests/parity/README.md`. The current runner uses the default pikemen vs. musketeers setup.
+- Use the scenario editor and a stopwatch or a 60 fps recording for scenarios that still need manual capture.
 
 Notes for the next visit:
 - Editor launch: `steam_appid.txt` (`333420`) next to `editor.exe`, restore the minimized window, maximize.
@@ -48,13 +55,13 @@ Notes for the next visit:
 
 ## Known gaps
 
-- `ParitySetup` spawns but does not yet order the attack-move or start the clock: the unit handles of each side must be collected first (`_player_OrderUnitsToAttackPoint(plhnd, list, x, z, bClearOrders)` takes a `TIntegerList` of handles).
-- `ParityLog` has unit counts and resources (`gPlayer[pl].unitcount`, `.res[]`) but not hit points: units are not listed in `gPlayer`; walk the map's game objects and read `TObj.hp` via `_unit_GetTObj`.
-- Nothing calls `ParityLog` once a second. A cadencer or timer machine is needed; until then run it by hand, or read the numbers off screen.
+- The unattended pilot builds topology and issues attack-move orders after the units have finished spawning. The editor menu still relies on the current map and immediate order timing.
+- `ParityLog` reads living units and hit points directly from the game objects. Economy resources still need a separate capture path.
+- The unattended pilot samples about once a second. In the editor menu, `ParityLog` still takes one snapshot per invocation.
 - Positions are written as tiles; check the editor's unit against `gc_pixels_to_tile` (53.33 px per tile).
 
 If a number cannot be had this way, `tests/parity/README.md` allows the scenario editor and a stopwatch or a frame-by-frame screen recording.
 
 ## Turning a log into a CSV row
 
-`PARITY` lines carry game seconds and per-side unit counts, so a fight's `duration_s` is the `t` of the last line before one side reaches 0, and `alive_a` / `alive_b` are the units at the end. Copy them into the row by hand; the log format is simple on purpose.
+Subtract the `PARITY setup done` timestamp from the first snapshot where either side reaches zero, or use the five-minute limit. For a fight ending between snapshots, the first zero-count snapshot gives an upper bound on the duration. Copy `n0` and `n1` into `alive_a` and `alive_b`, and `hp0` and `hp1` into `hp_a` and `hp_b`. Record the sampling interval in `notes`.

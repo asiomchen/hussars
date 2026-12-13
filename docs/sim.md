@@ -43,7 +43,7 @@ The economy scenarios for P6. Ten peasants gather each resource 6 tiles from the
 | turning | acl `TrackPointTurnStep` every 50 ms (11.125° → 222.5°/s for infantry and cavalry, 44.5°/s for guns); `_unit_TryAttack` turns first | a unit turns to its target before it attacks, within 5° |
 | projectiles | `misc/projectile.inc`, `_misc_DoExplode`, `_misc_DoRoundDamage` | `Projectiles.cs`: analytic arcs for fly, angle and random throws (gravity by code, speed in tiles/s, dispersion), explode on landing or timer, round damage to everyone but the owner (at most 1 + (r/0.35)² units), custom explosions by ground, children and fragments |
 | weapon choice | `_unit_GetWeaponToAttackIndex` | first enabled weapon whose `[radiusmin, radiusmax)` holds the distance, else the one with the nearest range edge |
-| too close | `_unit_TryAttack` result 2 clears the order | target dropped. A musketeer (no melee weapon, min range 7.5) does not fight back in melee |
+| too close | `_unit_DoSearchVictim` and `_unit_TryAttack` can issue a retreat order through `_unit_DoRunAway` | target dropped. A musketeer has no melee weapon and a minimum range of 7.5 |
 | attack timing | acl `attackN` loop: `OnAclAnimationReachedAttack` is the first item, then the clip, then `...AttackEnd` → `_unit_TryAttack` | first hit after the `attackN from idle` clip (prepare). After that, one hit at the start of each loop when `attackdelay` = 0. Clips at 32 frames/s |
 | reload | `_unit_ApplyAttackPause`: `attackdelay = weapon.pause`, counted down in `Nothing` | same; a musketeer fires every 4.6875 s, a pikeman every 15-frame loop (0.469 s) |
 | damage | `_misc_DoDamage` | `World.Damage`: −5 for a bullet or arrow hitting a walking fast horse, minus shield, minus `protection[kind]`, a 5% head shot for bullets and arrows (+ floor(attacker uniqrnd × 500), the attacker's fixed random), at least 1 |
@@ -65,6 +65,7 @@ The economy scenarios for P6. Ten peasants gather each resource 6 tiles from the
 - Projectiles never hit a unit directly (the scripts aim only at buildings); the ballistic solution is ours, the engine's throw behaviour is not public; fragments draw from the world stream.
 - The long-range random-cell search for guns is a full scan. Walking turns at once; the 5° facing epsilon is a guess.
 - A unit chasing a target walks straight at it, not along the path grid.
+- Musketeers in the original `c_pike_musk` pilot backed away as pikemen closed in. Hussars has no equivalent of the original's short retreat order for enemies inside minimum range. The pilot measures the combined effect of movement, targeting and attack timing.
 - Ships have no acceleration or turning circle, and the hull clearance is our guess. AI ships don't target buildings, and shells landing on water explode as on grass. No ferries (transport), fishing boats, ports or boarding.
 - Squad members fight on their own once in their slots and chase targets out of formation. Which mask row is the front rank is our guess (row 0). Squads don't close gaps (`_squad_RebuildGrid`) or disband, formations aren't picked by unit count, and cavalry formations aren't set up. No peace mode, priests or capture. Buildings don't shoot.
 - No building footprints or resource and exit points: peasants work, drop off and enter within 1.5 tiles of a building's centre, and trained units appear 1.5 tiles in +z.
@@ -74,5 +75,5 @@ The economy scenarios for P6. Ten peasants gather each resource 6 tiles from the
 
 ## Open
 
-- **Parity with the original** (PLAN P6). Run the same fights in Cossacks 3 on a Windows PC: 100 pikemen against 100 musketeers, 100 hussars against 100 musketeers, gathering rates, build and train times. Then put the survivors and durations in `tests/parity/` (templates and a run sheet are there; `hussars-headless parity-run` compares ours with them, `--ours` prints our baseline). Until the numbers are in, the tests only check our own rules (cadence, damage, determinism, paths).
+- **Parity with the original** (PLAN P6). The 10 recorded `c_pike_musk` battles averaged 50.525 s in Cossacks 3 and 23.038 s in Hussars. The duration is outside tolerance. Survivor counts and surviving HP pass. The other scenarios still need measurements in [the parity run sheet](../tests/parity/README.md).
 - Whether the hit lands at the start of the attack clip or at a frame inside it (acl.md, "Open questions").

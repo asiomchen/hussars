@@ -32,6 +32,23 @@ section.begin
       [*] = ;end;
       [*] = ;Log('PARITY parsed a=[' + specA + '] b=[' + specB + '] nation=' + nation + ' gap=' + FloatToStr(gap));
       [*] = ;
+      [*] = ;// The editor starts without the service player that processes movement paths.
+      [*] = ;var slot : Integer;
+      [*] = ;for slot := 0 to gc_MaxPlayerCount - 1 do
+      [*] = ;   if (GetPlayerHandleByIndex(slot) = 0) then _player_AddGamePlayer;
+      [*] = ;if (GetPlayerHandleByName(gc_racename_progress) = 0) then
+      [*] = ;begin
+      [*] = ;   _player_AddServicePlayers;
+      [*] = ;   var progressPlayer : Integer = GetPlayerHandleByName(gc_racename_progress);
+      [*] = ;   if (progressPlayer = 0) then
+      [*] = ;   begin
+      [*] = ;      Log('PARITY setup failed: movement service player unavailable');
+      [*] = ;      exit;
+      [*] = ;   end;
+      [*] = ;   PlayerExecuteStateByHandle(progressPlayer, 'Initial');
+      [*] = ;end;
+      [*] = ;gbool_editor_peacemode := False;
+      [*] = ;gbool_peacemode := False;
       [*] = ;var cid : Integer = _country_GetIDBySID(nation);
       [*] = ;var side : Integer;
       [*] = ;for side := 0 to 1 do
@@ -41,8 +58,12 @@ section.begin
       [*] = ;   var sppos : Integer = StrPos(' ', spec);
       [*] = ;   var count : Integer = StrToInt(SubStr(spec, 1, sppos - 1));
       [*] = ;   var sid : String = SubStr(spec, sppos + 1, 100);
-      [*] = ;   if (GetPlayerHandleByIndex(side) = 0) then _player_AddGamePlayer;
       [*] = ;   var plHnd : Integer = GetPlayerHandleByIndex(side);
+      [*] = ;   gPlayer[side].bexists := True;
+      [*] = ;   gPlayer[side].enemyplmask := 1 shl (1 - side);
+      [*] = ;   AddPlayerEnemyPlayerByHandle(plHnd, GetPlayerHandleByIndex(1 - side));
+      [*] = ;   var resource : Integer;
+      [*] = ;   for resource := 0 to gc_ResCount - 1 do _res_SetResToPlayerByIndex(side, resource, 1000000);
       [*] = ;   var dir : Float = -1;
       [*] = ;   if (side = 1) then dir := 1;
       [*] = ;   var k : Integer;
@@ -70,22 +91,37 @@ section.begin
       [*] = ;// Collect every body near the middle, then send each side across: search for enemies on, walk to the other side.
       [*] = ;gIntegerList.Clear;
       [*] = ;_misc_MakeListObjectsInRadius(0, 0, gap + 30, True, (1 shl gc_obj_material_body), 0, False, gIntegerList);
+      [*] = ;var facingA : Float = 0;
+      [*] = ;var facingB : Float = 0;
       [*] = ;var ordered : Integer = 0;
       [*] = ;var u : Integer;
       [*] = ;for u := 0 to gIntegerList.GetCount - 1 do
       [*] = ;begin
       [*] = ;   var hnd : Integer = gIntegerList.Get(u);
       [*] = ;   var pobj : Pointer = _unit_GetTObj(hnd);
-      [*] = ;   if (pobj <> nil) then
+      [*] = ;   if (pobj <> nil) and ((TObj(pobj).pl = 0) or (TObj(pobj).pl = 1)) then
       [*] = ;   begin
       [*] = ;      TObj(pobj).bstandground := False;
       [*] = ;      TObj(pobj).bsearchenemy := True;
-      [*] = ;      var tx : Float = gap / 2;
-      [*] = ;      if (TObj(pobj).pl = 1) then tx := -gap / 2;
-      [*] = ;      _unit_OrderMove(hnd, tx, GetGameObjectPositionZByHandle(hnd), 0, 0, gc_obj_order_move_mode_default, False);
+      [*] = ;      var tx : Float = gap;
+      [*] = ;      var dirx : Float = 1;
+      [*] = ;      if (TObj(pobj).pl = 1) then
+      [*] = ;      begin
+      [*] = ;         tx := -gap;
+      [*] = ;         dirx := -1;
+      [*] = ;      end;
+      [*] = ;      var oldx : Float = GetGameObjectTransformedVirtualDirectionXByHandle(hnd);
+      [*] = ;      var oldz : Float = GetGameObjectTransformedVirtualDirectionZByHandle(hnd);
+      [*] = ;      var turn : Float = VectorAngle(dirx, 0, 0, oldx, 0, oldz);
+      [*] = ;      if (dirx * oldz > 0) then turn := -turn;
+      [*] = ;      if (turn <> 0) then GameObjectVirtualTurnByHandle(hnd, turn);
+      [*] = ;      var facing : Float = GetGameObjectTransformedVirtualDirectionXByHandle(hnd);
+      [*] = ;      if (TObj(pobj).pl = 0) then facingA := facingA + facing else facingB := facingB + facing;
+      [*] = ;      _unit_OrderMove(hnd, tx, 0, dirx, 0, gc_obj_order_move_mode_attack, True);
       [*] = ;      ordered := ordered + 1;
       [*] = ;   end;
       [*] = ;end;
+      [*] = ;Log('PARITY facing sums x0=' + FloatToStr(facingA) + ' x1=' + FloatToStr(facingB));
       [*] = ;Log('PARITY setup done t=' + FloatToStr(GetGameTime()) + ' found=' + IntToStr(gIntegerList.GetCount) + ' ordered=' + IntToStr(ordered));
       [*] = ;Log('PARITY pause=' + BoolToStr(GetProgressingPauseMode));
       [*] = ;SetProgressingPauseMode(False);

@@ -43,7 +43,7 @@ The test `ParityAgainstOriginalTests` (in `Hussars.Tests`) does the same compari
 
 - Game speed **normal**, **no peace time**, no fog or victory conditions getting in the way.
 - Nation England (`eng`) unless `settings` says otherwise (the Scottish swordsman is `sco`).
-- Fights: both sides start with all resources high so shot costs never stop the guns; flat open ground, no trees; sides start `gap` tiles apart (20) facing each other in blocks 10 wide, 0.6 tiles between men, then both get an **attack-move to the other side**. Time zero is that order.
+- Fights use flat, open ground and enough resources to pay for every shot. The front ranks start at `x=-gap/2` and `x=+gap/2`, facing each other in blocks 10 wide with 0.6 tiles between men. At time zero, side A attack-moves to `(+gap, 0)` and side B to `(-gap, 0)`.
 - Economy: scenario by scenario, start with plenty of the other resources. Peasants on the order named. Game speed normal, so game-seconds are real seconds.
 - Recordings at 60 fps if a stopwatch is needed; count frames, not wall-clock.
 
@@ -85,7 +85,7 @@ Start points are read as the centre of each owner's units, so the saved map must
 
 ## Measuring mod
 
-`tools/parity_mod/` (see its README). If it cannot reach a number, use the scenario editor and a stopwatch or a frame-by-frame recording, and say so in `notes`.
+The [measuring mod](../../tools/parity_mod/README.md) includes an unattended runner for `c_pike_musk`. Its duration is the time to the first zero-survivor snapshot, sampled about once a game second. For other scenarios, use the scenario editor and a stopwatch or a frame-by-frame recording where needed, and record the method in `notes`.
 
 ## After the visit
 
