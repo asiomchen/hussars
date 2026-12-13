@@ -18,7 +18,21 @@ namespace Hussars.Sim
         public int Hp { get; internal set; }
         public bool Dead => Hp <= 0;
         /// <summary>The unit being attacked or chased (the engine's STO).</summary>
-        public Unit? Target { get; internal set; }
+        public Unit? Target
+        {
+            get => _target;
+            internal set
+            {
+                if (_target != null) _target.Attackers--;
+                _target = value;
+                if (value != null) value.Attackers++;
+            }
+        }
+        private Unit? _target;
+        /// <summary>How many units have this one as their target (the length of its STO list).</summary>
+        public int Attackers { get; private set; }
+        /// <summary>Facing in radians, 0 along +x, counter-clockwise towards +z.</summary>
+        public float Facing { get; internal set; }
         public int Kills { get; internal set; }
         /// <summary>Seconds of reload left (TObj.attackdelay).</summary>
         public float AttackDelay { get; internal set; }
@@ -30,12 +44,27 @@ namespace Hussars.Sim
         /// <summary>TObj.uniqrnd: a per-unit random number fixed at birth.</summary>
         internal readonly float UniqRnd;
         internal float NextSearch;
+        internal float StandTime;                 // seconds since it last walked (TObj.standtime)
         internal int Stance = -1;                 // weapon slot the unit is readied with, -1 idle
         internal Phase Phase;
         internal float PhaseLeft;
         internal WeaponType? Weapon;
         internal float GoalX, GoalZ;
         internal bool HasGoal, AttackMove;
+
+        /// <summary>False for a foundation until its build progress reaches 1.</summary>
+        public bool Built { get; internal set; } = true;
+        /// <summary>Gathered load: resource type and hits so far (TObj.restype, resamount).</summary>
+        public int ResType { get; internal set; }
+        public int ResAmount { get; internal set; }
+        /// <summary>The mine this peasant works inside, off the map.</summary>
+        public Unit? Inside { get; internal set; }
+        public int InsideCount { get; internal set; }
+        internal float Progress, TrainProgress, WorkLeft, JobX, JobZ;
+        internal Job Job;
+        internal ResourceNode? Node;
+        internal Unit? Site;
+        internal Queue<UnitType>? Queue;
     }
 
     internal enum Phase { None, Prepare, Cycle }
@@ -45,11 +74,15 @@ namespace Hussars.Sim
     /// calls give the same game on the same machine (ground rule 5). Rules follow the game's unit scripts
     /// (<c>units/unit.inc</c>, <c>_misc_DoDamage</c>); what is simplified is listed in docs/sim.md.
     /// </summary>
-    public sealed class World
+    public sealed partial class World
     {
         public const int TicksPerSecond = 32;              // gc_frames_to_time = 1/32
         public const float Dt = 1f / TicksPerSecond;
         private const float BucketSize = 2;
+        private const int ScanCell = 4;                    // gc_scangrid_size, two buckets wide
+        private const float MeleeRadius = 3.5f;            // gc_unit_meleeattackradius
+        // shortcut: the engine's epsilon angle (GetGameObjectEpsilonAngleByHandle) is not public; 5 degrees until measured
+        private const float FacingEpsilon = (float)(5 * Math.PI / 180);
 
         private readonly SimRandom _rng;
         private readonly List<Unit> _units = new List<Unit>();
@@ -67,17 +100,19 @@ namespace Hussars.Sim
         public int Tick { get; private set; }
         public float Time => Tick * Dt;
 
-        public Unit Spawn(UnitType type, int player, float x, float z)
+        public Unit Spawn(UnitType type, int player, float x, float z, float facing = 0)
         {
-            var u = new Unit(_units.Count, type, player, x, z, (float)_rng.Next());
+            var u = new Unit(_units.Count, type, player, x, z, (float)_rng.Next()) { Facing = facing };
             u.NextSearch = u.UniqRnd * 0.15f;   // spreads the first searches like the script's per-unit step
             _units.Add(u);
+            Register(u, +1);
             return u;
         }
 
         /// <summary>Walk to (x, z). With <paramref name="attack"/> the unit fights what it meets on the way (move mode attack).</summary>
         public void Order(Unit u, float x, float z, bool attack = false)
         {
+            if (u.Job != Job.None) ClearJob(u);
             u.GoalX = x; u.GoalZ = z; u.HasGoal = true; u.AttackMove = attack;
             if (!attack) { u.Target = null; u.Phase = Phase.None; }
         }
@@ -86,9 +121,11 @@ namespace Hussars.Sim
         {
             Tick++;
             FillBuckets();
-            foreach (var u in _units)
-                if (!u.Dead) Update(u);
+            for (int i = 0, n = _units.Count; i < n; i++)   // units trained this tick start next tick
+                if (!_units[i].Dead) Update(_units[i]);
             Separate();
+            StepProjectiles();
+            StepEconomy();
         }
 
         public void Run(int ticks) { for (var i = 0; i < ticks; i++) Step(); }
@@ -98,6 +135,7 @@ namespace Hussars.Sim
         {
             var h = 14695981039346656037UL;
             void Mix(int v) { h = (h ^ (uint)v) * 1099511628211UL; }
+            foreach (var pl in _players) foreach (var r in pl.Res) Mix(r);
             foreach (var u in _units)
             {
                 Mix(u.Id); Mix(u.Hp); Mix(BitConverter.SingleToInt32Bits(u.X)); Mix(BitConverter.SingleToInt32Bits(u.Z));
@@ -108,10 +146,14 @@ namespace Hussars.Sim
         private void Update(Unit u)
         {
             u.Walking = false;
+            if (u.Inside != null) return;
+            // shortcut: buildings don't shoot (towers, forts and ships' guns come later); they only train
+            if (u.Type.IsBuilding) { StepBuilding(u); return; }
+            if (u.Job != Job.None) { Work(u); u.StandTime = 0; return; }
             if (u.AttackDelay > 0) u.AttackDelay = Math.Max(0, u.AttackDelay - Dt);
             if (u.Target != null && u.Target.Dead) { u.Target = null; u.Phase = Phase.None; }
 
-            if (u.HasGoal && !u.AttackMove) { WalkToGoal(u); return; }
+            if (u.HasGoal && !u.AttackMove) { WalkToGoal(u); u.StandTime = 0; return; }
 
             // unit.inc Nothing: idle units look for an enemy every 0.3 to 0.45 s
             if (u.Target == null && Time >= u.NextSearch)
@@ -119,8 +161,9 @@ namespace Hussars.Sim
                 u.NextSearch = Time + 0.3f + u.UniqRnd * 0.15f;
                 u.Target = FindEnemy(u);
             }
-            if (u.Target == null) { if (u.HasGoal) WalkToGoal(u); return; }
-            Fight(u, u.Target);
+            if (u.Target == null) { if (u.HasGoal) WalkToGoal(u); }
+            else Fight(u, u.Target);
+            u.StandTime = u.Walking ? 0 : u.StandTime + Dt;
         }
 
         private void Fight(Unit u, Unit t)
@@ -140,7 +183,7 @@ namespace Hussars.Sim
                 u.Phase = Phase.None;   // OnAclAnimationReachedAttackEnd: _unit_TryAttack again, this tick
             }
 
-            var w = PickWeapon(u.Type, dist);
+            var w = u.Type.Kills(t.Type.Material) ? PickWeapon(u.Type, dist) : null;   // bCanTarget
             if (w == null || dist < w.RangeMin) { u.Target = null; return; }   // too close: the order is cleared (_unit_TryAttack res 2)
             if (dist >= w.RangeMax)
             {
@@ -149,7 +192,8 @@ namespace Hussars.Sim
                 Walk(u, t.X, t.Z, dist - w.RangeMax * 0.9f);
                 return;
             }
-            if (u.AttackDelay > 0) return;
+            if (!TurnTowards(u, (float)Math.Atan2(dz, dx))) return;   // _unit_TryAttack: bTurn first
+            if (u.AttackDelay > 0 || !Player(u.Player).CanPay(w.Cost)) return;   // _unit_EnoughResForShot
             u.Weapon = w;
             if (u.Stance != w.Slot && w.PrepareTime > 0)
             {
@@ -169,11 +213,20 @@ namespace Hussars.Sim
         {
             var w = u.Weapon!;
             if (t.Dead || dist < w.RangeMin || dist >= w.RangeMax || u.AttackDelay > 0) return;
-            // shortcut: every shot hits at once (the musket's gc_weapon_propagation_immediate); flying projectiles (arrows, cannon) and weapon costs come later
+            Player(u.Player).Pay(w.Cost);   // _unit_ApplyWeaponCost
             u.AttackDelay = w.Pause;   // _unit_ApplyAttackPause
             u.Hits++;
-            t.Hp -= Damage(u, t, w, _rng);
-            if (t.Dead) { u.Kills++; t.Target = null; }
+            ProjectileType? p = null;
+            if (w.ProjectileId != 0 && Projectiles != null) Projectiles.TryGetValue(w.ProjectileId, out p);
+            if (p == null || p.Propagation == ProjectileType.Immediate) Apply(u, t, w.Damage, w.Kind);   // melee and the musket's immediate shot
+            else Shoot(u, t, w, p);
+        }
+
+        private void Apply(Unit attacker, Unit target, int damage, int kind)
+        {
+            if (target.Dead) return;
+            target.Hp -= Damage(attacker, target, damage, kind, _rng);
+            if (target.Dead) { attacker.Kills++; target.Target = null; Died(target); }
         }
 
         /// <summary>
@@ -181,17 +234,27 @@ namespace Hussars.Sim
         /// minus 5 for a bullet or arrow on a walking fast horse, minus the shield, minus the armour for the weapon kind,
         /// a 5% head shot for bullets and arrows (plus floor(uniqrnd * 500)), at least 1.
         /// </summary>
-        public static int Damage(Unit attacker, Unit target, WeaponType w, SimRandom rng)
+        public static int Damage(Unit attacker, Unit target, int damage, int kind, SimRandom rng)
         {
-            var damage = w.Damage;
-            var canHeadShot = w.Kind == UnitType.KindArrow || w.Kind == UnitType.KindBullet;
+            var canHeadShot = kind == UnitType.KindArrow || kind == UnitType.KindBullet;
             var fastHorseBullet = canHeadShot && target.Type.Usage == UnitType.UsageFastHorse && target.Walking;
             if (fastHorseBullet) damage -= 5;
             damage -= target.Type.Shield;
             var headShot = canHeadShot && rng.Next() < 0.05 && !fastHorseBullet;
-            damage -= target.Type.Protection[w.Kind];
+            damage -= target.Type.Protection[kind];
             if (headShot) damage += (int)Math.Floor(attacker.UniqRnd * 500);
             return Math.Max(1, damage);
+        }
+
+        /// <summary>Turns at the unit's turn rate; true once it faces <paramref name="angle"/> within the epsilon.</summary>
+        private static bool TurnTowards(Unit u, float angle)
+        {
+            var diff = (float)Math.IEEERemainder(angle - u.Facing, 2 * Math.PI);
+            if (Math.Abs(diff) <= FacingEpsilon) return true;
+            var step = u.Type.TurnRate > 0 ? u.Type.TurnRate * (float)(Math.PI / 180) * Dt : float.MaxValue;
+            if (Math.Abs(diff) <= step) { u.Facing = angle; return true; }
+            u.Facing += Math.Sign(diff) * step;
+            return false;
         }
 
         /// <summary><c>_unit_GetWeaponToAttackIndex</c>: the first weapon whose range holds the distance, else the one whose range is nearest.</summary>
@@ -209,21 +272,65 @@ namespace Hussars.Sim
             return nearest;
         }
 
-        /// <summary>The nearest enemy it can kill within its search radius, not nearer than its minimum attack radius.</summary>
+        /// <summary>
+        /// <c>_unit_SearchVictimOnProgress</c> → <c>_unit_SearchEnemyScanCells</c>: one random enemy per 4-tile scan cell
+        /// (soldiers and guns its kill mask allows), then the nearest by distance; melee units weigh each candidate by
+        /// 1 + 0.125 per unit already attacking it, so attackers spread out. Ranged units that have not stood still for
+        /// 0.25 s reach 3 * uniqrnd tiles less.
+        /// </summary>
         private Unit? FindEnemy(Unit u)
         {
-            // shortcut: plain nearest-first; the script's _unit_SearchEnemy ranks targets further (threat, buildings) and is not ported yet
-            var r = u.Type.SearchRadius;
+            // shortcut: guns and anything searching past 5 cells use the script's long-range random-cell search; we scan every cell for them too
+            float search = u.Type.SearchRadius, min = u.Type.MinAttackRadius;
+            var melee = min < MeleeRadius;
+            var max = melee || u.StandTime > 0.25f ? search : search - 3 * u.UniqRnd;
+            float min2 = min * min, max2 = max * max, bestDist = float.MaxValue, bestRel = float.MaxValue;
             Unit? best = null;
-            var bestD2 = float.MaxValue;
-            ForNear(u.X, u.Z, r, t =>
+            int rx = (int)Math.Floor(search / ScanCell) + 1, cx = (int)Math.Floor(u.X / ScanCell), cz = (int)Math.Floor(u.Z / ScanCell);
+            for (var i = cx - rx; i <= cx + rx; i++)
+                for (var j = cz - rx; j <= cz + rx; j++)
+                {
+                    var t = CellCandidate(u, i, j);
+                    if (t == null) continue;
+                    float dx = t.X - u.X, dz = t.Z - u.Z, d2 = dx * dx + dz * dz;
+                    if (d2 <= min2 || d2 >= max2) continue;
+                    if (d2 < bestDist) bestDist = d2;
+                    var rel = melee ? d2 * (1 + t.Attackers * 0.125f) : d2;
+                    if (rel >= bestRel) continue;
+                    bestRel = rel; best = t;
+                    if (melee && bestDist < ScanCell / 2f * (ScanCell / 2f)) goto done;
+                }
+            done:
+            if (best == null) return null;
+            float bx = best.X - u.X, bz = best.Z - u.Z;
+            return bx * bx + bz * bz < search * search ? best : null;
+        }
+
+        private readonly List<Unit> _cell = new List<Unit>();
+
+        /// <summary><c>_unit_SearchEnemyInCell</c>: per enemy player in order, a random start in its units of the cell, the first that qualifies.</summary>
+        private Unit? CellCandidate(Unit u, int cellX, int cellZ)
+        {
+            _cell.Clear();
+            for (var bx = cellX * 2; bx < cellX * 2 + 2; bx++)
+                for (var bz = cellZ * 2; bz < cellZ * 2 + 2; bz++)
+                    if (_buckets.TryGetValue(Key(bx, bz), out var list))
+                        foreach (var t in list) if (t.Player != u.Player && !t.Dead) _cell.Add(t);
+            if (_cell.Count == 0) return null;
+            _cell.Sort((a, b) => a.Player != b.Player ? a.Player.CompareTo(b.Player) : a.Id.CompareTo(b.Id));
+            for (var start = 0; start < _cell.Count;)
             {
-                if (t.Player == u.Player || t.Dead || !u.Type.Kills(t.Type.Material)) return;
-                float dx = t.X - u.X, dz = t.Z - u.Z, d2 = dx * dx + dz * dz;
-                if (d2 > r * r || d2 < u.Type.MinAttackRadius * u.Type.MinAttackRadius) return;
-                if (d2 < bestD2 || (d2 == bestD2 && t.Id < best!.Id)) { best = t; bestD2 = d2; }
-            });
-            return best;
+                var end = start;
+                while (end < _cell.Count && _cell[end].Player == _cell[start].Player) end++;
+                int count = end - start, first = (int)Math.Floor(_rng.Next() * count);
+                for (var k = 0; k < count; k++)
+                {
+                    var t = _cell[start + (first + k) % count];
+                    if ((t.Type.Mmask & u.Type.Kmask) != 0 && (t.Type.Material == 1 || t.Type.Material == 5)) return t;   // body or iron
+                }
+                start = end;
+            }
+            return null;
         }
 
         private void WalkToGoal(Unit u)
@@ -255,6 +362,7 @@ namespace Hussars.Sim
             if (d < 1e-6f || step <= 0) return;
             u.Phase = Phase.None;
             u.Walking = true;
+            u.Facing = (float)Math.Atan2(dz, dx);   // shortcut: walking turns at once; the engine turns at the turn step while it walks
             Place(u, u.X + dx / d * step, u.Z + dz / d * step);
         }
 
@@ -271,10 +379,10 @@ namespace Hussars.Sim
             FillBuckets();
             foreach (var a in _units)
             {
-                if (a.Dead) continue;
+                if (a.Dead || a.Type.IsBuilding) continue;
                 ForNear(a.X, a.Z, a.Type.Radius * 2, b =>
                 {
-                    if (b.Id <= a.Id || b.Dead) return;
+                    if (b.Id <= a.Id || b.Dead || b.Type.IsBuilding) return;
                     float dx = b.X - a.X, dz = b.Z - a.Z, d2 = dx * dx + dz * dz, min = a.Type.Radius + b.Type.Radius;
                     if (d2 >= min * min) return;
                     var d = (float)Math.Sqrt(d2);
@@ -295,7 +403,7 @@ namespace Hussars.Sim
             _buckets.Clear();
             foreach (var u in _units)
             {
-                if (u.Dead) continue;
+                if (u.Dead || u.Inside != null) continue;
                 var key = Key((int)Math.Floor(u.X / BucketSize), (int)Math.Floor(u.Z / BucketSize));
                 if (!_buckets.TryGetValue(key, out var list))
                 {

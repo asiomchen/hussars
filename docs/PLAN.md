@@ -160,7 +160,7 @@ One person, part-time, with AI coding help. Each phase has an exit check.
 | P2 3D formats | Done: all four test models animate in Unity |
 | P3 Rendering | Features in; exit (10,000 units at 60 fps on a MacBook Air) not yet measured on an Air |
 | P4 Map generator | Ported except desert; comparison with the original waits for P6 |
-| P5 Simulation core | First slice (combat, movement, paths); economy, projectiles, formations, water open |
+| P5 Simulation core | Combat (with projectiles), movement, paths, economy; formations, water and the full headless game open |
 | P6 Parity on Windows | Not started; can start now |
 | P7–P10 | Not started |
 
@@ -207,15 +207,15 @@ Everything since P1 has been checked only against our own reading of the scripts
 ### P5 — Simulation core (3–4 months)
 - [x] 32 ticks/s, seeded RNG; land movement with flow-field paths on the map's collision grid.
 - [x] Combat, first slice: enemy search, weapon choice, attack timing from the acl cycles, reload pauses, `_misc_DoDamage`; `hussars-headless battle`.
-- [ ] Combat, the rest: flying projectiles (arrows, cannon, mortars), target ranking (`_unit_SearchEnemy`), turning, weapon costs.
+- [x] Combat, the rest: flying projectiles (arrows, cannon, mortars), target ranking (`_unit_SearchEnemy`), turning, weapon costs.
 - [ ] Formations and squads (their shield and damage bonuses).
-- [ ] Economy: gathering, building, training, upkeep, with formulas from the scripts.
+- [x] Economy: gathering, building, training, upkeep, with formulas from the scripts (fields, mills and building footprints wait for P7).
 - [ ] Water movement and pathfinding.
 - [ ] `Hussars.Headless`: `hussars-headless --seed 42 --map islands --ai 2 --minutes 30`.
 
 **Exit:** the P6 scenarios run headless (combat, gathering rates, build and train times). The same seed on the same machine replays identically. Matching the original is P6's exit.
 
-**Status:** first slice in `src/Hussars.Sim/Core/`. It has a 32-tick world with a seeded RNG, unit types read from the imported script records, enemy search, attack timing from the acl attack cycles and reload pauses, `_misc_DoDamage` (armour, shield, head shots), and flow-field paths on the map's collision grid. `hussars-headless battle --a 100 pikeman --b 100 musketeer` plays a fight in under 0.1 s. The same seed gives the same checksum. Projectiles, target ranking, formations, economy and water are not done, and no fight has been compared with the original yet. Details and simplifications: [sim.md](sim.md).
+**Status:** in `src/Hussars.Sim/Core/`. It has a 32-tick world with a seeded RNG, and unit types read from the imported script records. Combat covers the scan-cell target ranking, turning, attack timing from the acl cycles, reload pauses and shot costs. It also has `_misc_DoDamage` (armour, shield, head shots), flying projectiles with explosions and shrapnel, and flow-field paths on the map's collision grid. The economy covers gathering, building, training, mine income and upkeep. `hussars-headless battle --a 100 pikeman --b 100 musketeer` plays a fight in under 0.2 s. `hussars-headless economy` prints gathering rates and build and train times. The same seed gives the same checksum. Formations, water and the full headless game are not done, and nothing has been compared with the original yet. Details and simplifications: [sim.md](sim.md).
 
 ### P6 — Parity on Windows (about 1 month, can start now)
 The original only runs on Windows: there is no Mac executable, and the Mac Steam download carries only the data. This phase moves to a Windows PC and measures the original game, so that P4 and P5 can be checked against it rather than against our reading of the scripts. It can start before P5 is finished: the combat and timing numbers are needed to tune P5. A single visit should capture the economy numbers too, so later phases don't need the Windows machine again.

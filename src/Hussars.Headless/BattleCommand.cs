@@ -37,24 +37,36 @@ namespace Hussars.Headless
 
             var data = GameImporter.Import(findInstall(folder));
             var types = sides.Select(s => Type(data, nation, s.Sid)).ToArray();
-            var world = new World(seed);
+            var world = new World(seed) { Projectiles = ProjectileType.FromScript(data.Weapons) };
             for (var p = 0; p < 2; p++)
             {
                 var dir = p == 0 ? -1 : 1;
                 for (var i = 0; i < sides[p].Count; i++)   // 10 wide, 0.6 tiles apart, facing the other side
-                    world.Spawn(types[p], p, dir * (gap / 2 + i / 10 * 0.6f), (i % 10 - 4.5f) * 0.6f);
+                    world.Spawn(types[p], p, dir * (gap / 2 + i / 10 * 0.6f), (i % 10 - 4.5f) * 0.6f, p == 0 ? 0 : (float)Math.PI);
             }
             foreach (var u in world.Units) world.Order(u, -Math.Sign(u.X) * gap, 0, attack: true);
+            // a field battle, not an economy: both sides start rich so shot costs (iron, coal) never stop the guns
+            for (var p = 0; p < 2; p++) Array.Fill(world.Player(p).Res, 1_000_000);
 
             var sw = Stopwatch.StartNew();
             var limit = (int)(minutes * 60 * World.TicksPerSecond);
             int Alive(int p) => world.Units.Count(u => u.Player == p && !u.Dead);
-            while (world.Tick < limit && Alive(0) > 0 && Alive(1) > 0) world.Step();
+            // stop when one side is gone, or nobody has lost hit points for 30 s (guns can't be attacked by pikemen: they are captured)
+            int Hp() => world.Units.Sum(u => Math.Max(0, u.Hp));
+            int lastHp = Hp(), lastChange = 0;
+            while (world.Tick < limit && Alive(0) > 0 && Alive(1) > 0 && world.Tick - lastChange < 30 * World.TicksPerSecond)
+            {
+                world.Step();
+                if (world.Tick % World.TicksPerSecond != 0) continue;
+                var hp = Hp();
+                if (hp != lastHp) { lastHp = hp; lastChange = world.Tick; }
+            }
 
             Console.WriteLine($"Battle {sides[0].Count} {types[0].Sid} vs {sides[1].Count} {types[1].Sid} ({nation}), gap {gap} tiles, seed {seed}");
             foreach (var (t, w) in types.Select((t, p) => (t, p)))
-                Console.WriteLine($"  {t.Sid,-12} hp {t.MaxHp}, speed {t.Speed:0.##} tiles/s, weapons {string.Join("; ", t.Weapons.Select(x => $"kind {x.Kind} dmg {x.Damage} range {x.RangeMin:0.#}-{x.RangeMax:0.#} pause {x.Pause:0.###}s prepare {x.PrepareTime:0.###}s cycle {x.CycleTime:0.###}s"))}");
-            Console.WriteLine($"  ended at {world.Time:0.0} game-seconds ({world.Tick} ticks, {sw.Elapsed.TotalMilliseconds:0} ms)");
+                Console.WriteLine($"  {t.Sid,-12} hp {t.MaxHp}, speed {t.Speed:0.##} tiles/s, weapons {string.Join("; ", t.Weapons.Select(x => $"kind {x.Kind} proj {x.ProjectileId} dmg {x.Damage} range {x.RangeMin:0.#}-{x.RangeMax:0.#} pause {x.Pause:0.###}s prepare {x.PrepareTime:0.###}s cycle {x.CycleTime:0.###}s"))}");
+            var why = Alive(0) == 0 || Alive(1) == 0 ? "one side gone" : world.Tick >= limit ? "time limit" : "no damage for 30 s";
+            Console.WriteLine($"  ended at {world.Time:0.0} game-seconds, {why} ({world.Tick} ticks, {sw.Elapsed.TotalMilliseconds:0} ms)");
             for (var p = 0; p < 2; p++)
             {
                 var mine = world.Units.Where(u => u.Player == p).ToList();
@@ -65,10 +77,10 @@ namespace Hussars.Headless
             return 0;
         }
 
-        private static UnitType Type(GameData data, string nation, string sid)
+        internal static UnitType Type(GameData data, string nation, string sid)
         {
             var n = data.Nations.FirstOrDefault(x => x.Sid == nation) ?? throw new ArgumentException($"no nation '{nation}' ({string.Join(", ", data.Nations.Select(x => x.Sid))})");
-            var o = n.Objects.FirstOrDefault(x => x.Sid == sid && !x.IsBuilding) ?? throw new ArgumentException($"{nation} has no unit '{sid}'");
+            var o = n.Objects.FirstOrDefault(x => x.Sid == sid) ?? throw new ArgumentException($"{nation} has no unit or building '{sid}'");
             data.Cycles.TryGetValue(o.Motion?.AclFile ?? "", out var cycles);
             // shortcut: the clip table is looked up by unit sid, then acl lib name; the real link goes through the actor (ActorCatalog)
             if (!data.Animations.TryGetValue(sid, out var clips)) data.Animations.TryGetValue(o.Motion?.AclLib ?? "", out clips);

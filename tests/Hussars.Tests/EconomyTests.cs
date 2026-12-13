@@ -1,0 +1,105 @@
+using System.Linq;
+using Hussars.Sim;
+using Xunit;
+
+namespace Hussars.Tests
+{
+    public sealed class EconomyTests
+    {
+        // the eng peasant's clips: workwood 18 frames, construct 13 frames
+        private static UnitType Peasant() => new UnitType
+        {
+            Sid = "peaeng", MaxHp = 50, Speed = 1.2f, Price = new[] { 0, 100 }, BuildTime = 12.5f,
+            WorkTime = new[] { 0, 22 / 32f, 18 / 32f, 18 / 32f, 0, 0, 0 }, ConstructTime = 13 / 32f,
+        };
+
+        private static UnitType Storehouse() => new UnitType
+        {
+            Sid = "eursto", MaxHp = 10000, IsBuilding = true, Material = 2, NoHungry = true,
+            ResourceBase = new[] { false, false, true, true },
+        };
+
+        [Fact]
+        public void PeasantCarries28WoodAfter14WorkLoops()
+        {
+            var world = new World(1);
+            var peasant = world.Spawn(Peasant(), 0, 0, 0);
+            world.Spawn(Storehouse(), 0, -1, 0);
+            world.Gather(peasant, world.AddResource(PlayerState.Wood, 0.5f, 0, 100));
+            world.Run(14 * 18);   // the 14th hit lands on tick 252, the load is dropped the tick after
+            Assert.Equal(0, world.Player(0).Res[PlayerState.Wood]);
+            Assert.Equal(14, peasant.ResAmount);
+            world.Run(1);
+            Assert.Equal(28, world.Player(0).Res[PlayerState.Wood]);
+            Assert.Equal(86, world.Resources[0].Hp);
+        }
+
+        [Fact]
+        public void OnePeasantBuildsAHouseIn87HammerHits()
+        {
+            var world = new World(1);
+            world.Player(0).Res[PlayerState.Wood] = 100;
+            world.Player(0).Res[PlayerState.Stone] = 100;
+            var house = new UnitType { Sid = "enghou", MaxHp = 5000, IsBuilding = true, Material = 2, NoHungry = true, Farm = 25, BuildTime = 31.25f, Price = new[] { 0, 0, 100, 100 } };
+            var site = world.Found(house, 0, 1, 0)!;
+            Assert.Null(world.Found(house, 0, 3, 0));   // the price is gone
+            world.Build(world.Spawn(Peasant(), 0, 0, 0), site);
+            world.Run(87 * 13 - 1);   // 0.359375 / 31.25 of progress per hit: 86.96 hits
+            Assert.False(site.Built);
+            world.Run(1);
+            Assert.True(site.Built);
+            Assert.Equal(25, world.Player(0).Farm);
+            Assert.Equal(5000, site.Hp);
+        }
+
+        [Fact]
+        public void TrainingTakesBuildTimeAndNeedsALivingPlace()
+        {
+            var world = new World(1);
+            var centre = world.Spawn(new UnitType { Sid = "engcen", MaxHp = 4030, IsBuilding = true, Material = 2, NoHungry = true }, 0, 0, 0);
+            world.Player(0).Res[PlayerState.Food] = 150;
+            Assert.True(world.Train(centre, Peasant()));
+            Assert.False(world.Train(centre, Peasant()));   // 50 food left
+            world.Run(13 * World.TicksPerSecond);
+            Assert.Single(world.Units);   // no living place, no peasant
+            world.Player(0).Farm = 10;
+            world.Run((int)(12.5f * World.TicksPerSecond) - 1);
+            Assert.Single(world.Units);
+            world.Run(1);
+            Assert.Equal(2, world.Units.Count);
+            Assert.Equal(1, world.Player(0).FarmUsed);
+        }
+
+        [Fact]
+        public void MineAndUpkeepRatesFollowTheBankFormulas()
+        {
+            var world = new World(1);
+            var mine = world.Spawn(new UnitType { Sid = "eurgol", MaxHp = 2500, IsBuilding = true, Material = 2, NoHungry = true, PeasantAbsorber = 5, Produce = new[] { 0, 0, 0, 0, 13 } }, 0, 0, 0);
+            for (var i = 0; i < 6; i++) world.Enter(world.Spawn(Peasant(), 0, 0.5f, 0), mine);
+            world.Player(0).Res[PlayerState.Food] = 1000;
+            world.Run(10 * World.TicksPerSecond);
+            Assert.Equal(5, mine.InsideCount);   // the sixth doesn't fit
+            Assert.InRange(world.Player(0).Res[PlayerState.Gold], 82, 83);   // 5 * 13 * 32 / 250 = 8.32 a second
+            Assert.InRange(1000 - world.Player(0).Res[PlayerState.Food], 2, 3);    // 6 * 30 * 32 / 20000 = 0.288 a second
+        }
+
+        [Fact]
+        public void MusketNeedsIronAndCoalForEachShot()
+        {
+            var world = new World(1);
+            var musket = world.Spawn(new UnitType
+            {
+                Sid = "musketeer", MaxHp = 70, SearchRadius = 15, MinAttackRadius = 7.5f,
+                Weapons = new[] { new WeaponType { Slot = 1, Kind = UnitType.KindBullet, Damage = 12, RangeMin = 7.5f, RangeMax = 15, Pause = 4.6875f, CycleTime = 0.8125f, Cost = new[] { 0, 0, 0, 0, 0, 2, 4 } } },
+            }, 0, 0, 0);
+            world.Spawn(new UnitType { Sid = "dummy", MaxHp = 100000 }, 1, 10, 0);
+            world.Run(10 * World.TicksPerSecond);
+            Assert.Equal(0, musket.Hits);
+            world.Player(0).Res[PlayerState.Iron] = 3;
+            world.Player(0).Res[PlayerState.Coal] = 100;
+            world.Run(20 * World.TicksPerSecond);
+            Assert.Equal(1, musket.Hits);   // 1 iron left
+            Assert.Equal(1, world.Player(0).Res[PlayerState.Iron]);
+        }
+    }
+}

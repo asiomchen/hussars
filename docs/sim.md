@@ -1,6 +1,6 @@
 # Simulation core (P5)
 
-**Status:** first slice. Units fight and walk in plain C# (`src/Hussars.Sim/Core/`). Not yet in it: economy, buildings, formations, water movement, and the Unity view. Not yet compared with the original game.
+**Status:** units fight, shoot, walk, gather, build and train in plain C# (`src/Hussars.Sim/Core/`). Not yet in it: formations, water movement, fields and mills, building footprints, and the Unity view. Not yet compared with the original game.
 
 ## Run it
 
@@ -10,7 +10,13 @@ hussars-headless battle --a 100 pikeman --b 100 musketeer --nation eng --seed 1 
 
 The command sets up two blocks of 10-wide ranks, 0.6 tiles apart and `gap` tiles from each other. Both sides attack-move towards each other. It prints the unit stats it used, who is left, and a checksum of the final state. Unit data comes straight from the import (`GameImporter.Import`), so the install is read on every run (about 6 s).
 
-Results on Steam build 3154226 (eng, gap 20): seed 1 leaves 78 of 100 pikemen alive after 19.2 game-seconds and seed 2 leaves 80. The musketeers get about two volleys off, about 205 hits. 100 hussars beat 100 musketeers with no losses. 1,000 against 1,000 takes 1.8 ms per tick on an M4, 18 times faster than real time. These are our numbers. The original's numbers for the same fights are still needed (see Open).
+Results on Steam build 3154226 (eng, gap 20), with turning and target ranking: seed 1 leaves 90 of 100 pikemen alive after 23.2 game-seconds and seed 2 leaves 88 after 25.0 s. The musketeers land about 210 hits. 100 hussars beat 100 musketeers with no losses, and 94 of 100 hussars survive 100 pikemen. 100 archers (`archerdip`) beat 100 pikemen in 53.6 s with 13 left; arrows hurt anyone near where they land except the shooter, friends included. 5 cannon kill 100 pikemen without loss. 1,000 against 1,000 (gap 40) takes 1.7 ms per tick on an M4. Both sides start with 1,000,000 of everything, so shot costs never stop a fight. These are our numbers. The original's numbers for the same fights are still needed (see Open).
+
+```
+hussars-headless economy --nation eng --peasants 10 --dist 6 --minutes 5
+```
+
+The economy scenarios for P6. Ten peasants gather each resource 6 tiles from the storehouse: 1197 food, 958 wood and 1208 stone a minute. A gold mine with 5 peasants inside gives 499 gold a minute. The command also prints build times with 1 and 10 peasants (a house: 35.3 s and 3.7 s) and the train times and prices from the script records.
 
 ## Model
 
@@ -19,7 +25,9 @@ Results on Steam build 3154226 (eng, gap 20): seed 1 leaves 78 of 100 pikemen al
 | tick | `gc_frames_to_time` = 1/32 s | `World.Dt`; units update in id order, one `SimRandom` (SplitMix64) stream |
 | unit stats | `_unit_InitBase` (TObjBase/TObjProp, imported) | `UnitType.FromScript`: hp, shield, protection per weapon kind, weapons, search radius, min attack radius, material/cankill, usage |
 | speed | `.acl` walk step (acl.md) | `ObjectData.Motion.WalkUnitsPerSecond` × `TObjBase.speed` |
-| enemy search | `units/unit.inc/nothing.inc`: idle units search every `0.3 + uniqrnd·0.15` s | nearest living enemy the unit can kill, within `searchradius`, not nearer than `minattackradius`; ties go to the lower id |
+| enemy search | `units/unit.inc/nothing.inc`: idle units search every `0.3 + uniqrnd·0.15` s; `_unit_SearchEnemyScanCells` | one random candidate per 4-tile scan cell (per enemy player, `mmask & kmask` ≠ 0, body or iron), nearest wins; melee weighs distance² × (1 + 0.125 × attackers) and stops early under 2 tiles; ranged units that have walked in the last 0.25 s reach 3 × uniqrnd less |
+| turning | acl `TrackPointTurnStep` every 50 ms (11.125° → 222.5°/s for infantry and cavalry, 44.5°/s for guns); `_unit_TryAttack` turns first | a unit turns to its target before it attacks, within 5° |
+| projectiles | `misc/projectile.inc`, `_misc_DoExplode`, `_misc_DoRoundDamage` | `Projectiles.cs`: analytic arcs for fly, angle and random throws (gravity by code, speed in tiles/s, dispersion), explode on landing or timer, round damage to everyone but the owner (at most 1 + (r/0.35)² units), custom explosions by ground, children and fragments |
 | weapon choice | `_unit_GetWeaponToAttackIndex` | first enabled weapon whose `[radiusmin, radiusmax)` holds the distance, else the one with the nearest range edge |
 | too close | `_unit_TryAttack` result 2 clears the order | target dropped. A musketeer (no melee weapon, min range 7.5) does not fight back in melee |
 | attack timing | acl `attackN` loop: `OnAclAnimationReachedAttack` is the first item, then the clip, then `...AttackEnd` → `_unit_TryAttack` | first hit after the `attackN from idle` clip (prepare). After that, one hit at the start of each loop when `attackdelay` = 0. Clips at 32 frames/s |
@@ -28,13 +36,20 @@ Results on Steam build 3154226 (eng, gap 20): seed 1 leaves 78 of 100 pikemen al
 | musket shot | `SHOTMUSKET` propagation `immediate` | damage applies when the shot is fired |
 | movement | engine track-point mover | straight steps at the unit's speed; move orders follow a flow field (`PathGrid`: half-tile collision grid, 8 neighbours, integer costs, no corner cutting); overlapping units are pushed apart |
 | passability | map collision grid | `PathGrid.FromCollision(GeneratedMap.Collision)` (water, slopes); trees and buildings do not block yet |
+| shot costs | `_unit_EnoughResForShot`, `_unit_ApplyWeaponCost` | a unit won't fire without the weapon's cost (musket 2 iron 4 coal); it is paid when the shot lands, never below 0 |
+| gathering | `OnAclAnimationReachedWork`, `_unit_TryExtractResource`, `_res_GetHitsNeeded`, `_unit_GetPeasantResPortion` | one hit at the end of each work loop (clip workfood/workwood/workstone); 22 / 14 / 20 hits, then 45 food / 28 wood / 40 stone to the nearest storehouse that takes it; trees lose 1 hp a hit, stone never runs out; next node within 6 tiles when one is gone |
+| building | `OnAclAnimationReachedConstruct` | each hammer loop (clip construct) adds 0.359375 / buildtime of progress and as much of max hp; built at 1, then its farm and consume count |
+| training | `DoProgressOrders` | price charged when ordered (times costpercent/100 per unit the player has); takes buildtime seconds while `farmused < farm` |
+| upkeep, mines | `_player_ProcessResourceIncome` / `Consume` | income bank: produce per peasant inside × 32 / 250 a second; upkeep: (consume + 30 food per hungry unit) × 32 / 20000 a second; famine and rebellion flags |
 
 ## Simplified or missing (each has a `shortcut:` comment in the code)
 
-- Every weapon hits as soon as it fires. Arrows, cannon and grenades fly in the original (`_unit_DoProjectile`, ballistic children). Weapon costs (`_unit_ApplyWeaponCost`: musket shots use iron and coal) are ignored.
-- Target choice is nearest-first. `_unit_SearchEnemy` also ranks targets and looks at buildings, and that ranking is not ported.
+- Projectiles never hit a unit directly (the scripts aim only at buildings); the ballistic solution is ours, the engine's throw behaviour is not public; fragments draw from the world stream.
+- The long-range random-cell search for guns is a full scan. Walking turns at once; the 5° facing epsilon is a guess.
 - A unit chasing a target walks straight at it, not along the path grid.
-- No turning (`rotatespeed`, acl `TrackPointTurnStep`), no squads or formations (`TSquad` shield and damage bonuses in `_misc_DoDamage`), no peace mode, priests, buildings or capture.
+- No squads or formations (`TSquad` shield and damage bonuses in `_misc_DoDamage`), no peace mode, priests or capture. Buildings don't shoot.
+- No building footprints or resource and exit points: peasants work, drop off and enter within 1.5 tiles of a building's centre, and trained units appear 1.5 tiles in +z.
+- Fields don't grow or wear out, and there are no mills sowing them. Famine is flagged but kills no one. Income and upkeep run every tick, while the script runs them once per player progress.
 - Units without an attack clip get a 0.5 s attack loop. The clip table is found by unit sid, then by acl lib name, not through the actor.
 - The flow-field cache is cleared once it holds 64 goals.
 

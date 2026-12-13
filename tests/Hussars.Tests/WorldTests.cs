@@ -58,9 +58,9 @@ namespace Hussars.Tests
             var world = new World(1);
             var pike = world.Spawn(Pikeman(), 0, 0, 0);
             var other = world.Spawn(Pikeman(), 1, 1, 0);
-            Assert.Equal(8 - 3, World.Damage(pike, other, pike.Type.Weapons[0], new SimRandom(1)));
+            Assert.Equal(8 - 3, World.Damage(pike, other, 8, UnitType.KindPike, new SimRandom(1)));
             var armoured = world.Spawn(new UnitType { MaxHp = 10, Shield = 20 }, 1, 2, 0);
-            Assert.Equal(1, World.Damage(pike, armoured, pike.Type.Weapons[0], new SimRandom(1)));
+            Assert.Equal(1, World.Damage(pike, armoured, 8, UnitType.KindPike, new SimRandom(1)));
         }
 
         [Fact]
@@ -70,7 +70,7 @@ namespace Hussars.Tests
             var musket = world.Spawn(Musketeer(), 0, 0, 0);
             var target = world.Spawn(Pikeman(), 1, 10, 0);
             var rng = new SimRandom(7);
-            var damage = Enumerable.Range(0, 10000).Select(_ => World.Damage(musket, target, musket.Type.Weapons[0], rng)).ToList();
+            var damage = Enumerable.Range(0, 10000).Select(_ => World.Damage(musket, target, 12, UnitType.KindBullet, rng)).ToList();
             Assert.All(damage, d => Assert.True(d == 12 - 4 || d > 12 - 4));
             Assert.InRange(damage.Count(d => d > 8), 400, 600);
         }
@@ -132,6 +132,63 @@ namespace Hussars.Tests
                 Assert.False(world.Grid!.Blocked(u.X, u.Z));
             }
             Assert.Equal((5f, -5f), (u.X, u.Z));
+        }
+
+        // a cut-down registry in the script's shape: an arrow, a cannon launcher with its ball, and the ball's shrapnel
+        private static Dictionary<int, ProjectileType> Registry() => ProjectileType.FromScript(new List<IDictionary<string, object?>>
+        {
+            new Dictionary<string, object?> { ["id"] = 20L, ["sid"] = "STRELA", ["damage"] = 25L, ["radius"] = 0.375, ["gravity"] = 2L, ["propagation"] = 3L, ["speed"] = 25L, ["time"] = -1L, ["buseownerdamage"] = true },
+            new Dictionary<string, object?> { ["id"] = 26L, ["sid"] = "PPOINTT", ["propagation"] = 1L, ["time"] = 0L, ["syncweaponslist"] = new List<object?> { 9L } },
+            new Dictionary<string, object?>
+            {
+                ["id"] = 9L, ["sid"] = "NUCL2P", ["damage"] = 340L, ["radius"] = 0.65625, ["gravity"] = 2L, ["propagation"] = 5L, ["angle"] = 10L, ["time"] = -1L,
+                ["customexplosions"] = new List<object?> { null, null, null, null, new Dictionary<string, object?> { ["mincount"] = 1L, ["maxcount"] = 1L, ["list"] = new List<object?> { 50L } } },
+            },
+            new Dictionary<string, object?>
+            {
+                ["id"] = 50L, ["sid"] = "PUEXP", ["damage"] = 900L, ["radius"] = 0.1875, ["propagation"] = 1L, ["time"] = 0L,
+                ["childs"] = new Dictionary<string, object?> { ["mincount"] = 20L, ["maxcount"] = 40L, ["list"] = new List<object?> { 24L } },
+            },
+            new Dictionary<string, object?> { ["id"] = 24L, ["sid"] = "POINTOTVZRIV", ["damage"] = 100L, ["radius"] = 0.28125, ["gravity"] = 3L, ["propagation"] = 7L, ["speed"] = 3L, ["time"] = -1L },
+        });
+
+        [Fact]
+        public void RegistryReadsTheScriptRecords()
+        {
+            var r = Registry();
+            Assert.Equal(15f, r[20].SpeedTilesPerSecond, 2);   // 25 px/frame -> 15 tiles/s
+            Assert.Equal(11.5f, r[20].Gravity);                // flying arrows fall faster
+            Assert.Equal(new[] { 9 }, r[26].Sync);
+            Assert.Equal((20, 40), (r[50].Children.Min, r[50].Children.Max));
+            Assert.Equal(new[] { 50 }, r[9].CustomExplosions[4].List);
+        }
+
+        [Fact]
+        public void ArrowFliesThenHitsWhatIsNearWhereItLands()
+        {
+            var world = new World(1) { Projectiles = Registry() };
+            var archer = world.Spawn(new UnitType { MaxHp = 20, SearchRadius = 13, Weapons = new[] { new WeaponType { Kind = UnitType.KindArrow, Damage = 25, RangeMin = 6, RangeMax = 13, Pause = 2.5f, CycleTime = 0.875f, ProjectileId = 20 } } }, 0, 0, 0);
+            var target = world.Spawn(Dummy(), 1, 10, 0);
+            while (archer.Hits == 0) world.Step();
+            Assert.Equal(target.Type.MaxHp, target.Hp);   // in the air for 10 / 15 s
+            Assert.Equal(1, world.ProjectilesInFlight);
+            world.Run(World.TicksPerSecond);
+            Assert.Equal(target.Type.MaxHp - 25, target.Hp);
+            Assert.Equal(0, world.ProjectilesInFlight);
+        }
+
+        [Fact]
+        public void CannonBallExplodesAndThrowsShrapnelAtFriendAndFoe()
+        {
+            var world = new World(2) { Projectiles = Registry() };
+            var cannon = world.Spawn(new UnitType { MaxHp = 9000, SearchRadius = 40, Material = 5, Weapons = new[] { new WeaponType { Kind = 7, Damage = 1800, RangeMin = 10, RangeMax = 40, Pause = 11, CycleTime = 1, ProjectileId = 26 } } }, 0, 0, 0);
+            var block = new List<Unit>();
+            for (var i = 0; i < 25; i++) block.Add(world.Spawn(new UnitType { MaxHp = 90, Protection = new int[10] }, 1, 20 + i % 5 * 0.4f, (i / 5 - 2) * 0.4f));
+            world.Run(3 * World.TicksPerSecond);   // one shot: fly about 1 s, then the shrapnel lands within 0.64 s
+            Assert.Equal(1, cannon.Hits);
+            Assert.Equal(0, world.ProjectilesInFlight);
+            Assert.InRange(block.Count(u => u.Dead), 2, 25);
+            Assert.True(cannon.Kills > 0);
         }
     }
 }

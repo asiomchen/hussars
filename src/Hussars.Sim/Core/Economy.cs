@@ -1,0 +1,331 @@
+using System;
+using System.Collections.Generic;
+
+namespace Hussars.Sim
+{
+    /// <summary>A player's stock and rate counters (TPlayer.res, farm, counter.resincome / resconsume).</summary>
+    public sealed class PlayerState
+    {
+        public const int Food = 1, Wood = 2, Stone = 3, Gold = 4, Iron = 5, Coal = 6, Count = 7;   // gc_resource_type_*
+
+        public int[] Res { get; } = new int[Count];
+        /// <summary>Living places from built houses and centres (TPlayer.farm), and units using them.</summary>
+        public int Farm { get; set; }
+        public int FarmUsed { get; internal set; }
+        /// <summary>Mine output per second is Income * 32 / 250; upkeep per second is Consume * 32 / 20000.</summary>
+        public int[] Income { get; } = new int[Count];
+        public int[] Consume { get; } = new int[Count];
+        /// <summary>Everything gathered and mined (stat.restotal).</summary>
+        public int[] Gathered { get; } = new int[Count];
+        public bool Famine { get; internal set; }
+        public bool Rebellion { get; internal set; }
+        internal readonly int[] IncomeRem = new int[Count], ConsumeRem = new int[Count];
+
+        public bool CanPay(int[] cost)
+        {
+            for (var i = 0; i < Math.Min(cost.Length, Count); i++) if (Res[i] < cost[i]) return false;
+            return true;
+        }
+
+        /// <summary>Takes the cost, never below 0 (the script clamps weapon costs the same way).</summary>
+        public void Pay(int[] cost)
+        {
+            for (var i = 0; i < Math.Min(cost.Length, Count); i++) Res[i] = Math.Max(0, Res[i] - cost[i]);
+        }
+    }
+
+    /// <summary>A tree, stone or field (env.inc TRes): <see cref="Hp"/> is how many hits are left.</summary>
+    public sealed class ResourceNode
+    {
+        internal ResourceNode(int type, float x, float z, int hp) { Type = type; X = x; Z = z; Hp = hp; }
+        public int Type { get; }
+        public float X { get; }
+        public float Z { get; }
+        public int Hp { get; internal set; }
+        public bool Gone => Hp <= 0;
+    }
+
+    internal enum Job { None, Gather, Build, Mine }
+
+    /// <summary>
+    /// The economy, from the unit and player scripts: <c>OnAclAnimationReachedWork</c> and <c>_unit_TryExtractResource</c>
+    /// (a hit per work loop, back to the storehouse after 22 food / 14 wood / 20 stone hits with 45 / 28 / 40),
+    /// <c>OnAclAnimationReachedConstruct</c> (0.359375 / buildtime of progress per hammer loop), <c>DoProgressOrders</c>
+    /// (training takes buildtime seconds), <c>_player_ProcessResourceIncome</c> / <c>Consume</c> (mines and upkeep)
+    /// and <c>_unit_ApplyWeaponCost</c>.
+    /// </summary>
+    public sealed partial class World
+    {
+        private const float ProgressPerHit = 10 * Dt * 1.15f;   // gc_buildtime_progressperhit
+        private const float DropRadius2 = 0.5f;                 // gc_gameplay_resourceDropRadiusSqr
+        private const float ResSearchRadius = 6;                // gc_obj_res_searchradius
+        private const int FoodPerUnit = 30;                     // gc_obj_foodperunit
+        // shortcut: building footprints and their resource and exit points (gCustomObjPoints) are not imported; peasants
+        // work and drop off within this of the centre and trained units appear this far in +z, until footprints exist
+        private const float BuildingReach = 1.5f;
+
+        private readonly List<PlayerState> _players = new List<PlayerState>();
+        private readonly List<ResourceNode> _resources = new List<ResourceNode>();
+
+        public IReadOnlyList<ResourceNode> Resources => _resources;
+
+        public PlayerState Player(int p)
+        {
+            while (_players.Count <= p) _players.Add(new PlayerState());
+            return _players[p];
+        }
+
+        public ResourceNode AddResource(int type, float x, float z, int hp)
+        {
+            var r = new ResourceNode(type, x, z, hp);
+            _resources.Add(r);
+            return r;
+        }
+
+        /// <summary>Lays a building's foundation and charges its price; null when the player can't pay.</summary>
+        public Unit? Found(UnitType type, int player, float x, float z)
+        {
+            var pl = Player(player);
+            var cost = Cost(type, player);
+            if (!pl.CanPay(cost)) return null;
+            pl.Pay(cost);
+            var b = new Unit(_units.Count, type, player, x, z, (float)_rng.Next()) { Built = false, Hp = 1 };
+            _units.Add(b);
+            return b;
+        }
+
+        public void Gather(Unit u, ResourceNode node) { ClearJob(u); u.Job = Job.Gather; u.Node = node; u.JobX = node.X; u.JobZ = node.Z; }
+        public void Build(Unit u, Unit site) { ClearJob(u); u.Job = Job.Build; u.Site = site; }
+        public void Enter(Unit u, Unit mine) { ClearJob(u); u.Job = Job.Mine; u.Site = mine; }
+
+        /// <summary>Orders one unit from a built building and charges it now; false when the player can't pay.</summary>
+        public bool Train(Unit building, UnitType type)
+        {
+            if (!building.Built || building.Dead) return false;
+            var pl = Player(building.Player);
+            var cost = Cost(type, building.Player);
+            if (!pl.CanPay(cost)) return false;
+            pl.Pay(cost);
+            (building.Queue ??= new Queue<UnitType>()).Enqueue(type);
+            return true;
+        }
+
+        /// <summary><c>_unit_GetCostByID</c>: the price times costpercent/100 to the power of how many the player has.</summary>
+        public int[] Cost(UnitType type, int player)
+        {
+            var mult = 1.0;
+            if (type.CostPercent != 100 && type.CostPercent != 0)
+            {
+                var count = 0;
+                foreach (var v in _units) if (v.Player == player && v.Type == type && !v.Dead) count++;
+                mult = Math.Min(20000, Math.Pow(type.CostPercent / 100, count));
+            }
+            var cost = new int[PlayerState.Count];
+            for (var i = 0; i < Math.Min(type.Price.Length, cost.Length); i++) cost[i] = (int)Math.Floor(type.Price[i] * mult);
+            return cost;
+        }
+
+        private void ClearJob(Unit u)
+        {
+            u.Job = Job.None; u.Node = null; u.Site = null; u.WorkLeft = 0; u.HasGoal = false;
+            u.Target = null; u.Phase = Phase.None;
+        }
+
+        /// <summary>The counters a living unit or a finished building adds (unit.script _unit_AddObjToPlayer); -1 takes them back.</summary>
+        private void Register(Unit u, int sign)
+        {
+            var pl = Player(u.Player);
+            for (var i = 0; i < Math.Min(u.Type.Consume.Length, PlayerState.Count); i++) pl.Consume[i] += sign * u.Type.Consume[i];
+            if (u.Type.IsBuilding) { pl.Farm += sign * u.Type.Farm; return; }
+            pl.FarmUsed += sign;
+            if (!u.Type.NoHungry) pl.Consume[PlayerState.Food] += sign * FoodPerUnit;
+        }
+
+        private void MineIncome(Unit mine, int sign)
+        {
+            var pl = Player(mine.Player);
+            for (var i = 0; i < Math.Min(mine.Type.Produce.Length, PlayerState.Count); i++) pl.Income[i] += sign * mine.Type.Produce[i];
+        }
+
+        private void Died(Unit u)
+        {
+            if (!u.Type.IsBuilding || u.Built) Register(u, -1);
+            // shortcut: peasants inside a mine that dies are not let out (they stay counted); fix with sieges in P7
+            if (u.Inside != null) { MineIncome(u.Inside, -1); u.Inside.InsideCount--; u.Inside = null; }
+            ClearJob(u);
+        }
+
+        /// <summary><c>_player_ProcessResourceIncome</c> and <c>_player_ProcessResourceConsume</c> with deltatime = one tick.</summary>
+        private void StepEconomy()
+        {
+            // shortcut: the script runs this once per player progress (interval not public) and keeps floor(bank*100) between
+            // runs; per tick the truncation loses a little more, measure in P6
+            foreach (var pl in _players)
+                for (var i = 0; i < PlayerState.Count; i++)
+                {
+                    if (pl.Income[i] > 0)
+                    {
+                        const float speed = 256 / 1.024f;
+                        var bank = (pl.IncomeRem[i] / 100f + pl.Income[i] * TicksPerSecond * Dt) / speed;
+                        var value = (int)Math.Floor(bank);
+                        pl.Res[i] += value; pl.Gathered[i] += value;
+                        pl.IncomeRem[i] = (int)Math.Floor((bank - value) * speed * 100);
+                    }
+                    if (pl.Consume[i] > 0)
+                    {
+                        const float speed = 20000;
+                        var bank = (pl.ConsumeRem[i] / 100f + pl.Consume[i] * TicksPerSecond * Dt) / speed;
+                        var value = (int)Math.Floor(bank);
+                        if (value != 0)
+                        {
+                            var starve = pl.Res[i] < value;
+                            pl.Res[i] = Math.Max(0, pl.Res[i] - value);
+                            if (i == PlayerState.Food) pl.Famine = starve;
+                            if (i == PlayerState.Gold) pl.Rebellion = starve && pl.Consume[i] > pl.Income[i];
+                        }
+                        pl.ConsumeRem[i] = (int)Math.Floor((bank - value) * speed * 100);
+                    }
+                    // shortcut: famine is flagged but kills nobody; the per-unit odds depend on the unit state interval, measure in P6
+                }
+            foreach (var pl in _players)
+            {
+                if (pl.Rebellion && (pl.Res[PlayerState.Gold] >= 2 || pl.Consume[PlayerState.Gold] <= 0)) pl.Rebellion = false;
+                if (pl.Famine && (pl.Res[PlayerState.Food] > 0 || pl.Consume[PlayerState.Food] <= 0)) pl.Famine = false;
+            }
+        }
+
+        /// <summary>Building Nothing → DoProgressOrders: one queued unit at a time, while a living place is free.</summary>
+        private void StepBuilding(Unit b)
+        {
+            if (!b.Built || b.Queue == null || b.Queue.Count == 0) return;
+            var pl = Player(b.Player);
+            if (pl.FarmUsed >= pl.Farm) return;   // bFarmOk
+            var type = b.Queue.Peek();
+            b.TrainProgress += type.BuildTime > 0 ? Dt / type.BuildTime : 1;
+            if (b.TrainProgress < 1 - 1e-5f) return;   // float steps of Dt / buildtime fall just short of 1
+            b.TrainProgress = 0;
+            b.Queue.Dequeue();
+            Spawn(type, b.Player, b.X, b.Z + BuildingReach, (float)(Math.PI / 2));
+        }
+
+        private void Work(Unit u)
+        {
+            switch (u.Job)
+            {
+                case Job.Gather: GatherStep(u); break;
+                case Job.Build: BuildStep(u); break;
+                case Job.Mine: MineStep(u); break;
+            }
+        }
+
+        private static int HitsNeeded(int type) =>   // _res_GetHitsNeeded
+            type == PlayerState.Food ? 22 : type == PlayerState.Wood ? 14 : type == PlayerState.Stone ? 20 : 10;
+
+        private static int Portion(int type) =>      // _unit_GetPeasantResPortion
+            type == PlayerState.Food ? 45 : type == PlayerState.Wood ? 28 : type == PlayerState.Stone ? 40 : 20;
+
+        private static float ExtractRadius(int type) =>   // gc_obj_extract_*_radiusmax: 80, 40, 50 pixels
+            (type == PlayerState.Food ? 80 : type == PlayerState.Stone ? 50 : 40) * 0.75f / 40;
+
+        /// <summary><c>_unit_TryExtractResource</c>: work the node until the load is full, carry it to the nearest storehouse, go back.</summary>
+        private void GatherStep(Unit u)
+        {
+            if (u.ResAmount >= HitsNeeded(u.ResType))
+            {
+                u.WorkLeft = 0;
+                if (u.Site == null || u.Site.Dead || !Stores(u.Site, u.ResType)) u.Site = NearestStore(u);
+                if (u.Site == null) { ClearJob(u); return; }   // gc_result_trystorehouse_notavailable
+                if (Dist2(u, u.Site.X, u.Site.Z) >= Math.Max(DropRadius2, BuildingReach * BuildingReach)) { MoveTo(u, u.Site.X, u.Site.Z); return; }
+                var pl = Player(u.Player);
+                var amount = Portion(u.ResType);   // * resefficiency / 100, which starts at 100 (upgrades raise it)
+                pl.Res[u.ResType] += amount; pl.Gathered[u.ResType] += amount;
+                u.ResType = 0; u.ResAmount = 0;
+                return;
+            }
+            if (u.Node == null || u.Node.Gone)
+            {
+                u.Node = NearestResource(u.JobX, u.JobZ, u.Node?.Type ?? u.ResType);
+                if (u.Node == null) { ClearJob(u); return; }
+            }
+            var r = ExtractRadius(u.Node.Type);
+            if (Dist2(u, u.Node.X, u.Node.Z) > r * r) { u.WorkLeft = 0; MoveTo(u, u.Node.X, u.Node.Z); return; }
+            u.HasGoal = false;
+            if (u.WorkLeft <= 0) u.WorkLeft = u.Type.WorkTime[u.Node.Type];
+            if ((u.WorkLeft -= Dt) > 0) return;
+            // OnAclAnimationReachedWork, at the end of each work loop
+            // shortcut: fields neither grow nor wear out (food nodes keep their hp); mills, sowing and field stages come with buildings in P7
+            if (u.Node.Type != PlayerState.Food) u.Node.Hp--;
+            u.ResType = u.Node.Type;
+            u.ResAmount++;
+        }
+
+        private void BuildStep(Unit u)
+        {
+            var b = u.Site;
+            if (b == null || b.Dead || b.Built) { ClearJob(u); return; }
+            if (Dist2(u, b.X, b.Z) > BuildingReach * BuildingReach) { u.WorkLeft = 0; MoveTo(u, b.X, b.Z); return; }
+            u.HasGoal = false;
+            if (u.WorkLeft <= 0) u.WorkLeft = u.Type.ConstructTime;
+            if ((u.WorkLeft -= Dt) > 0) return;
+            // OnAclAnimationReachedConstruct
+            var delta = b.Type.BuildTime > 0 ? ProgressPerHit / b.Type.BuildTime : 1;
+            b.Progress += delta;
+            b.Hp = Math.Min(b.Type.MaxHp, b.Hp + (int)Math.Round(b.Type.MaxHp * delta, MidpointRounding.AwayFromZero));
+            if (b.Progress < 1) return;
+            b.Built = true;
+            Register(b, +1);
+        }
+
+        private void MineStep(Unit u)
+        {
+            var m = u.Site;
+            if (m == null || m.Dead || !m.Built || m.InsideCount >= m.Type.PeasantAbsorber) { ClearJob(u); return; }
+            if (Dist2(u, m.X, m.Z) > BuildingReach * BuildingReach) { MoveTo(u, m.X, m.Z); return; }
+            u.HasGoal = false;
+            u.Inside = m;
+            m.InsideCount++;
+            MineIncome(m, +1);   // _unit_AddInside
+            u.Job = Job.None;
+        }
+
+        private void MoveTo(Unit u, float x, float z)
+        {
+            // shortcut: a node or building on a blocked cell can't be pathed to; the walk ends next to it once footprints exist
+            u.GoalX = x; u.GoalZ = z; u.HasGoal = true;
+            WalkToGoal(u);
+        }
+
+        private static bool Stores(Unit b, int type) =>
+            b.Type.IsBuilding && b.Built && type < b.Type.ResourceBase.Length && b.Type.ResourceBase[type];
+
+        /// <summary><c>_unit_GetNearestStorehouse</c>.</summary>
+        private Unit? NearestStore(Unit u)
+        {
+            Unit? best = null;
+            var bestD = float.MaxValue;
+            foreach (var b in _units)
+            {
+                if (b.Player != u.Player || b.Dead || !Stores(b, u.ResType)) continue;
+                var d = Dist2(u, b.X, b.Z);
+                if (d < bestD) { bestD = d; best = b; }
+            }
+            return best;
+        }
+
+        /// <summary><c>_unit_SearchResourceInRadius</c> without its random wait: the nearest node of the type near the order point.</summary>
+        private ResourceNode? NearestResource(float x, float z, int type)
+        {
+            ResourceNode? best = null;
+            var bestD = ResSearchRadius * ResSearchRadius;
+            foreach (var r in _resources)
+            {
+                if (r.Gone || r.Type != type) continue;
+                float dx = r.X - x, dz = r.Z - z, d = dx * dx + dz * dz;
+                if (d < bestD) { bestD = d; best = r; }
+            }
+            return best;
+        }
+
+        private static float Dist2(Unit u, float x, float z) { float dx = x - u.X, dz = z - u.Z; return dx * dx + dz * dz; }
+    }
+}

@@ -21,8 +21,14 @@ namespace Hussars.Sim
         public float Pause { get; set; }
         /// <summary>The stance change before the first hit: the clips of the acl entry attackN from idle.</summary>
         public float PrepareTime { get; set; }
+        /// <summary>Projectile registry id (TObjProp.weapon.weaponid); 0 for melee. See <see cref="ProjectileType"/>.</summary>
+        public int ProjectileId { get; set; }
+        /// <summary>TObjBase.weapon.dispertion in tiles: the aim point moves by up to distance * dispersion * 53.33 / 2000 in x and z.</summary>
+        public float Dispersion { get; set; }
         /// <summary>One attack loop (attackN from attackN). The hit lands at its start (OnAclAnimationReachedAttack is its first item).</summary>
         public float CycleTime { get; set; } = 0.5f;
+        /// <summary>Resources each shot takes (TObjProp.weapon.cost, by gc_resource_type_*); muskets 2 iron and 4 coal.</summary>
+        public int[] Cost { get; set; } = Array.Empty<int>();
     }
 
     /// <summary>The rules the simulation needs from a unit's script records (<c>_unit_InitBase</c>), typed.</summary>
@@ -46,10 +52,40 @@ namespace Hussars.Sim
         public float Speed { get; set; }
         public int Usage { get; set; }
         public int Material { get; set; } = 1;
+        /// <summary>Added to an explosion's radius when it tests this unit (TObjProp.explradius; guns 0.47).</summary>
+        public float ExplRadius { get; set; }
+        /// <summary>gc_obj_explmedia_* an explosion on this unit counts as (0 default, 5 wood for guns).</summary>
+        public int ExplMedia { get; set; }
+        /// <summary>What this unit is, as a bit mask (TObjProp.mmask; 2 = soldier, 32 = gun).</summary>
+        public int Mmask { get; set; } = 2;
+        /// <summary>What it searches for (TObjProp.kmask): an enemy qualifies when <c>enemy.Mmask &amp; Kmask</c> is not 0.</summary>
+        public int Kmask { get; set; } = 2;
+        /// <summary>Degrees per second: the acl TrackPointTurnStep once per 50 ms (refunit.prop TurnStepInterval). 0 turns at once.</summary>
+        public float TurnRate { get; set; }
         /// <summary>Which target materials this unit attacks (TObjProp.cankill).</summary>
         public bool[] CanKill { get; set; } = { false, true };
         /// <summary>Enabled weapons in slot order.</summary>
         public IReadOnlyList<WeaponType> Weapons { get; set; } = Array.Empty<WeaponType>();
+
+        public bool IsBuilding { get; set; }
+        /// <summary>TObjBase.price by gc_resource_type_*, and costpercent: each one the player has multiplies it by costpercent/100.</summary>
+        public int[] Price { get; set; } = Array.Empty<int>();
+        public float CostPercent { get; set; } = 100;
+        /// <summary>Seconds to train, or build with one hammer hit per <see cref="ConstructTime"/> (TObjBase.buildtime, converted).</summary>
+        public float BuildTime { get; set; }
+        /// <summary>Living places a finished building gives (TObjProp.farm).</summary>
+        public int Farm { get; set; }
+        /// <summary>Upkeep and mine output counters by resource (TObjProp.consume, produce: per peasant inside).</summary>
+        public int[] Consume { get; set; } = Array.Empty<int>();
+        public int[] Produce { get; set; } = Array.Empty<int>();
+        public int PeasantAbsorber { get; set; }
+        /// <summary>Which resources peasants may drop off here (TObjProp.resourcebase).</summary>
+        public bool[] ResourceBase { get; set; } = Array.Empty<bool>();
+        /// <summary>Eats no food (TObjProp.bnohungry).</summary>
+        public bool NoHungry { get; set; }
+        /// <summary>One work loop per resource type (the workfood / workwood / workstone clips), and one hammer loop (construct).</summary>
+        public float[] WorkTime { get; set; } = new float[7];
+        public float ConstructTime { get; set; }
 
         public bool Kills(int material) => material >= 0 && material < CanKill.Length && CanKill[material];
 
@@ -90,9 +126,12 @@ namespace Hussars.Sim
                     DetectMin = (float)Num(p, "detectradiusmin"),
                     DetectMax = p.ContainsKey("detectradiusmax") ? (float)Num(p, "detectradiusmax") : float.MaxValue,
                     Pause = (float)Num(b, "pause"),
+                    ProjectileId = (int)Num(p, "weaponid"),
+                    Dispersion = (float)Num(b, "dispertion"),
                     PrepareTime = EntrySeconds(anim, "idle"),
                     // shortcut: units without an attack clip (or without cycles) get 0.5 s, check them when they first fight
                     CycleTime = cycle > 0 ? cycle : 0.5f,
+                    Cost = Ints(p, "cost"),
                 });
             }
             var protection = new int[10];
@@ -110,8 +149,26 @@ namespace Hussars.Sim
                 Speed = (float)(speed * Num(objBase, "speed", 1)),
                 Usage = (int)Num(objProp, "usage"),
                 Material = (int)Num(objProp, "material"),
+                ExplRadius = (float)Num(objProp, "explradius"),
+                ExplMedia = (int)Num(objProp, "explmedia"),
+                Mmask = (int)Num(objProp, "mmask", 2),
+                Kmask = (int)Num(objProp, "kmask", 2),
+                TurnRate = (float)(1000 / 50.0 * (cycles?.FirstOrDefault(c => c.Name == "idle" && c.IsLoop)?.TurnStep
+                    ?? cycles?.FirstOrDefault(c => c.Name == "walk" && c.IsLoop)?.TurnStep ?? 0)),
                 CanKill = List(objProp, "cankill").Cast<object?>().Select(o => o is bool v && v).ToArray(),
                 Weapons = weapons,
+                IsBuilding = Bool(objProp, "bbuilding"),
+                Price = Ints(objBase, "price"),
+                CostPercent = (float)Num(objProp, "costpercent", 100),
+                BuildTime = (float)Num(objBase, "buildtime"),
+                Farm = (int)Num(objProp, "farm"),
+                Consume = Ints(objProp, "consume"),
+                Produce = Ints(objProp, "produce"),
+                PeasantAbsorber = (int)Num(objProp, "peasantabsorber"),
+                ResourceBase = List(objProp, "resourcebase").Cast<object?>().Select(o => o is bool v && v).ToArray(),
+                NoHungry = Bool(objProp, "bnohungry"),
+                WorkTime = new[] { 0, ClipSeconds("workfood"), ClipSeconds("workwood"), ClipSeconds("workstone"), 0, 0, 0 },
+                ConstructTime = ClipSeconds("construct"),
             };
         }
 
@@ -120,6 +177,9 @@ namespace Hussars.Sim
 
         private static double Num(IDictionary<string, object?>? d, string key, double fallback = 0) =>
             d != null && d.TryGetValue(key, out var v) && v != null && !(v is string) && !(v is IList) ? Convert.ToDouble(v) : fallback;
+
+        private static int[] Ints(IDictionary<string, object?>? d, string key) =>
+            List(d, key).Cast<object?>().Select(o => (int)Convert.ToDouble(o ?? 0)).ToArray();
 
         private static bool Bool(IDictionary<string, object?> d, string key) => d.TryGetValue(key, out var v) && v is bool b && b;
     }
