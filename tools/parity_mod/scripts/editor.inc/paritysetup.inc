@@ -88,6 +88,7 @@ section.begin
       [*] = ;_misc_SetUseCollision(True);
       [*] = ;_misc_ResetProgressPlayer;
       [*] = ;Log('PARITY onload steps done');
+      [*] = ;Log('PARITY map ' + IntToStr(GetMapWidth) + 'x' + IntToStr(GetMapHeight));
       [*] = ;// Collect every body near the middle, then send each side across: search for enemies on, walk to the other side.
       [*] = ;gIntegerList.Clear;
       [*] = ;_misc_MakeListObjectsInRadius(0, 0, gap + 30, True, (1 shl gc_obj_material_body) or (1 shl gc_obj_material_iron), 0, False, gIntegerList);
