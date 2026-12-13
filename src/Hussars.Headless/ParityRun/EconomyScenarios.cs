@@ -56,17 +56,24 @@ namespace Hussars.Headless.ParityRun
             return world.Player(0).Gathered.Sum();
         }
 
-        /// <summary>Game-seconds until <paramref name="count"/> peasants have built the building, or -1 after three hours.</summary>
+        /// <summary>Game-seconds from the first hammer hit to the finished building when <paramref name="count"/> peasants build it, or -1 after three hours.</summary>
         public static double BuildSeconds(GameData data, string nation, UnitType building, int count, int seed)
         {
             var peasant = Peasant(data, nation);
             var world = new World(seed);
             Array.Fill(world.Player(0).Res, 1_000_000);
             var site = world.Found(building, 0, 0, 0)!;
-            for (var i = 0; i < count; i++) world.Build(world.Spawn(peasant, 0, 1, (i - count / 2f) * 0.3f), site);
+            // the original's runs start the peasants like ParitySetup does: ten wide, 0.6 apart, 3 tiles from the site
+            for (var i = 0; i < count; i++) world.Build(world.Spawn(peasant, 0, -(3 + i / 10 * 0.6f), (i % 10 - 4.5f) * 0.6f), site);
             var limit = 3 * 3600 * World.TicksPerSecond;
-            while (!site.Built && world.Tick < limit) world.Step();
-            return site.Built ? world.Time : -1;
+            var startHp = site.Hp;
+            var firstHit = -1.0;   // the original's rows count from the first hammer hit to the finished building
+            while (!site.Built && world.Tick < limit)
+            {
+                world.Step();
+                if (firstHit < 0 && site.Hp > startHp) firstHit = world.Time;
+            }
+            return site.Built ? world.Time - firstHit : -1;
         }
 
         /// <summary>Game-seconds from ordering one unit at a finished building until it stands on the map (living places free).</summary>

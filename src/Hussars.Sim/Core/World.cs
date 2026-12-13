@@ -72,6 +72,7 @@ namespace Hussars.Sim
         internal Job Job;
         internal ResourceNode? Node;
         internal Unit? Site;
+        internal Unit? SwungAt;   // the site this builder has already swung at (its first swing there starts late)
         internal Queue<UnitType>? Queue;
         public Squad? Squad { get; internal set; }
         /// <summary>No job, no order, no target, not inside a building: free for new work.</summary>

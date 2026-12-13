@@ -63,6 +63,8 @@ namespace Hussars.Sim
         // shortcut: building footprints and their resource and exit points (gCustomObjPoints) are not imported; peasants
         // work and drop off within this of the centre and trained units appear this far in +z, until footprints exist
         private const float BuildingReach = 1.5f;
+        /// <summary>Builders on one site: each swing takes this much longer per other builder in reach, and a peasant's first swing starts this much later per builder already there. Fitted to ten peasants on a house, barracks and mill: the original's swings come every 0.46 s instead of 0.4375 s once ten are hammering, and it takes about 2 s after the first hit until all of them are.</summary>
+        private const float CrowdSwing = 0.0025f, CrowdArrival = 0.2f;
 
         private readonly List<PlayerState> _players = new List<PlayerState>();
         private readonly List<ResourceNode> _resources = new List<ResourceNode>();
@@ -302,7 +304,14 @@ namespace Hussars.Sim
             if (b == null || b.Dead || b.Built) { ClearJob(u); return; }
             if (Dist2(u, b.X, b.Z) > BuildingReach * BuildingReach) { u.WorkLeft = 0; MoveTo(u, b.X, b.Z); return; }
             u.HasGoal = false;
-            if (u.WorkLeft <= 0) u.WorkLeft = u.Type.ConstructTime;
+            // shortcut: the original swings every 14 frames (0.4375 s measured on a house with one peasant), the construct clip has 13; one extra frame per swing
+            if (u.WorkLeft <= 0)
+            {
+                var others = 0;
+                foreach (var v in _units) if (v != u && v.Job == Job.Build && v.Site == b && !v.Dead && Dist2(v, b.X, b.Z) <= BuildingReach * BuildingReach) others++;
+                u.WorkLeft = u.Type.ConstructTime + Dt + CrowdSwing * others;
+                if (u.SwungAt != b) { u.SwungAt = b; u.WorkLeft += CrowdArrival * others; }
+            }
             if ((u.WorkLeft -= Dt) > 0) return;
             // OnAclAnimationReachedConstruct
             var delta = b.Type.BuildTime > 0 ? ProgressPerHit / b.Type.BuildTime : 1;

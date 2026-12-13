@@ -79,6 +79,18 @@ Every runner now moves the editor camera to the middle of the test field (`_cont
 - **Next to try:** a saved map made with Advanced > Map Generator (the editor then has real terrain and topology), or an order sent the way a player's click is, through `PlayerExecuteStateByHandle` with `TPlayerArgs.fordtyp`, instead of the direct `_unit_Order*` call. If neither makes the army move, fall back to the scenario editor plus a stopwatch.
 - Undo the overlay by restoring the four backed-up files from `build/parity_backup/` (gitignored) and removing the three parity scripts and the `steam_appid.txt` added for this editor launch.
 
+## Building time
+
+`run-build.ps1` runs the `e_build_*` rows: peasants for player 0 stand 3 tiles left of the map middle (ten wide, 0.6 apart, as ParitySetup places every group), and at game time 3 the game's own `_player_ConstructBuildingList` places the site and orders all of them to build it. The progress state logs the first tick the site's hit points rise above the 10 it starts with (the first hammer hit) and the tick `bbuilt` turns true; the row's seconds are done minus first hit. `-Trace` also logs every hit point change, one line per round of hammer hits.
+
+```powershell
+& .\tools\parity_mod\run-build.ps1 -GameFolder 'D:\SteamLibrary\steamapps\common\Cossacks 3' -Runs 2 -Speed 40
+```
+
+What it found: a lone peasant swings every 0.4375 s (a house is 86 hits, 37.2 s). The sites allow 15 (house), 22 (barracks) and 10 (mill) builders (`gCustomObjPoints[cid][id].builderCount`), so ten peasants are not capped. In rounds of hammer hits with ten peasants the house gets 1, 3, 5, 9, 9, then 10 or more hits: full speed comes about 2 s after the first hit, and a round takes about 0.46 s. The mill (10 builder points for 10 peasants) varies most: 12.5, 12.6, 12.7 and once 15.6 s.
+
+The game's clock runs at 1.4 times normal speed at most because the progress loop caps it with `gc_settings_gamespeed_0/1/2` (7, 10, 14). The runner rewrites those three names to the `-Speed` number in its patched copy, and speed 40 gives the same result as 14 within 0.3 % at about 3.5 times the pace. Builders are only ordered once the player's resources have synced (a tick or two after the start), or the order fails with site 0.
+
 ## Training time
 
 `run-train.ps1` runs the `e_train_*` rows: a finished producer building for player 0, one unit ordered at game time 3 with the game's own `_unit_OrderProduce`, and the moment the player's counter of that unit first goes above 0. The progress state logs it once (it uses `gPlayer[1].stat.resonlife[0]` as the "already logged" flag), so the time is exact to one progress tick.

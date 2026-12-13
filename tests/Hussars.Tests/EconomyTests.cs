@@ -44,7 +44,7 @@ namespace Hussars.Tests
             var site = world.Found(house, 0, 1, 0)!;
             Assert.Null(world.Found(house, 0, 3, 0));   // the price is gone
             world.Build(world.Spawn(Peasant(), 0, 0, 0), site);
-            world.Run(87 * 13 - 1);   // 0.359375 / 31.25 of progress per hit: 86.96 hits
+            world.Run(87 * 14 - 1);   // 0.359375 / 31.25 of progress per hit: 86.96 hits, one swing every 14 ticks (0.4375 s, as measured on the original)
             Assert.False(site.Built);
             world.Run(1);
             Assert.True(site.Built);

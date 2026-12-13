@@ -87,7 +87,7 @@ The replay contains Hussars' unit positions, headings and HP, sampled eight time
 **economy.csv**
 - `e_gather_*`: 10 peasants, the resource 6 tiles from the storehouse (food: from a mill's fields), 5 minutes. `per_min` = total / 5.
 - `e_mine_gold_N`: gold mine with N peasants inside, 5 minutes, `per_min` = total / 5. Note the size and rhythm of each income step.
-- `e_build_*`: `seconds` from the first hammer hit to the finished building, N peasants.
+- `e_build_*`: `seconds` from the first hammer hit to the finished building, N peasants (3 runs each; the third came from the builder-count probe).
 - `e_train_*`: `seconds` from ordering to the unit standing, with living places free.
 - `e_price_*`: the price shown when ordering the 1st, 10th and 50th unit (`have` = how many you own). Fill the resource columns that are not zero.
 - `e_upkeep_musketeer`: food used by 100 musketeers over 1.5 minutes with no peasants working (a fixed rate, one run). `e_famine_musketeer`: food 0, `deaths` of 300 musketeers in 1 minute (3 runs).
