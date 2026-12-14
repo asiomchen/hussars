@@ -14,7 +14,7 @@ namespace Hussars.Game
     /// The player's hands in a skirmish (PLAN R1): click or drag a box to select your units and buildings; right-click to order: the ground is a move
     /// (Ctrl: attack-move), an enemy is an attack, a tree, stone or field is gathering, an unfinished building of yours is help with building, a mine of
     /// yours is going in; with only buildings selected it sets their rally point. With peasants selected the panel lists the buildings to place; with a building selected it lists what it trains and researches.
-    /// S stops, Space pauses, + and - change the speed, Esc cancels placing, 0-9 are control groups (Ctrl sets, Shift adds), Ctrl+P or ` (or the button under the population) selects the idle peasants. Everything goes through <see cref="SkirmishSession"/>'s commands.
+    /// S stops, Space pauses, + and - change the speed, Esc cancels placing, 0-9 are control groups (Ctrl sets, Shift adds), Ctrl+P or ` (or the button under the population) selects the idle peasants. A lone officer's panel forms a squad of nearby soldiers (with a drummer); J, K and L set line, column and square; clicking a squad member selects the squad and squads move as a block. Everything goes through <see cref="SkirmishSession"/>'s commands.
     /// </summary>
     public sealed class SkirmishInput : MonoBehaviour
     {
@@ -126,6 +126,9 @@ namespace Hussars.Game
             if (Input.GetKeyDown(KeyCode.Minus) || Input.GetKeyDown(KeyCode.KeypadMinus)) _game.Speed = Mathf.Max(0.25f, _game.Speed / 2);
             if (Input.GetKeyDown(KeyCode.S) && !alt) _game.Stop(_selected);
             ControlGroups(ctrl, shift);
+            if (!ctrl && Input.GetKeyDown(KeyCode.J)) ChooseFormation(0);
+            if (!ctrl && Input.GetKeyDown(KeyCode.K)) ChooseFormation(1);
+            if (!ctrl && Input.GetKeyDown(KeyCode.L)) ChooseFormation(2);
             if ((ctrl && Input.GetKeyDown(KeyCode.P)) || (!ctrl && Input.GetKeyDown(KeyCode.BackQuote)) || (overIdle && Input.GetMouseButtonDown(0))) SelectIdlePeasants();
 
             if (Input.GetMouseButtonDown(0) && !alt && !overPanel)
@@ -150,8 +153,36 @@ namespace Hussars.Game
         {
             if (!add) _selected.Clear();
             var hit = Pick(pixel, u => u.Player == Human && !u.Type.IsBuilding) ?? Pick(pixel, u => u.Player == Human && u.Type.IsBuilding);
-            if (hit != null && !_selected.Contains(hit)) _selected.Add(hit);
+            if (hit == null) return;
+            // a squad member selects its whole squad (TSquad.fSelected)
+            foreach (var u in hit.Squad?.Members ?? new List<Unit> { hit })
+                if (!u.Dead && !_selected.Contains(u)) _selected.Add(u);
         }
+
+        // ---- squads and formations (docs/ui/input.md "Formations", docs/ui/unitpanel.md "Squad and formation buttons") ----
+
+        // gint_gui_officer_selectedformation: the formation type and size the next squad is formed in.
+        // shortcut: starts at line, 15 soldiers; the original's starting preset is not read yet
+        private int _formType, _formSize;
+
+        private List<Squad> SelectedSquads() => _selected.Where(u => u.Squad != null).Select(u => u.Squad!).Distinct().ToList();
+
+        /// <summary>J / K / L (squad|rank, column, square): selected squads change formation; with none, it presets the officer's next squad.</summary>
+        private void ChooseFormation(int type)
+        {
+            if (SelectedSquads().Count > 0) _game.SetFormation(_selected, type);
+            else _formType = type;
+        }
+
+        private void FormSquadFrom(Unit officer, string sid)
+        {
+            var sq = _game.FormSquad(officer, sid, _formType, _formSize);
+            if (sq == null) return;
+            _selected.Clear();
+            _selected.AddRange(sq.Members);
+        }
+
+        private UiIcons.Icon? ControlIcon(string name) => _icons.TryGet("icons.control." + name, out var ic) ? ic : (UiIcons.Icon?)null;
 
         private void Box(Rect rect, bool add)
         {
@@ -497,6 +528,41 @@ namespace Hussars.Game
             // the control side: icons in three rows, filled by column
             var buttons = new List<(string Text, float Alpha, bool Dark, System.Action Click, UiIcons.Icon? Icon, string Corner, float Progress, string Tip)>();
             var peasants = mobile.Where(u => u.Type.Usage == UnitType.UsagePeasant).ToList();
+            var squads = SelectedSquads();
+            var officer = single && mobile.Count == 1 && lead.Squad == null && SkirmishSession.IsOfficer(lead.Type) ? lead : null;
+            if (squads.Count > 0 || officer != null)
+            {
+                // line, column, square in the first column; the current one (the squad's, else the officer's preset) fully lit
+                var current = squads.Count > 0 ? System.Array.FindIndex(SkirmishSession.FormationTypes, t => squads[0].Formation.Sid == t + squads[0].BaseCount) : _formType;
+                var names = new[] { ("lineformation", "squadformline", "Assume Rank Formation", "J"), ("columnformation", "squadformcolumn", "Assume Column Formation", "K"), ("squareformation", "squadformsquare", "Assume Square Formation", "L") };
+                for (var t = 0; t < 3; t++)
+                {
+                    var type = t;
+                    var hint = _game.Types.Text("gui", "control.btn." + names[t].Item2, names[t].Item3) + " (" + names[t].Item4 + ")";
+                    buttons.Add((hint, t == current ? 1 : 0.5f, false, () => ChooseFormation(type), ControlIcon(names[t].Item1), "", 0, "<color=#FFFFFF>" + hint + "</color>"));
+                }
+            }
+            if (officer != null)
+            {
+                var size = SkirmishSession.FormationSizes[_formSize];
+                buttons.Add(("-", _formSize > 0 ? 1 : 0.3f, false, () => _formSize = Mathf.Max(0, _formSize - 1), ControlIcon("decreaseformationsize"), "", 0,
+                    "<color=#FFFFFF>" + _game.Types.Text("gui", "control.btn.officerdecreasesize", "Decrease formation size") + $"</color> ({size})"));
+                buttons.Add(("+", _formSize < SkirmishSession.FormationSizes.Length - 1 ? 1 : 0.3f, false, () => _formSize = Mathf.Min(SkirmishSession.FormationSizes.Length - 1, _formSize + 1), ControlIcon("increaseformationsize"), "", 0,
+                    "<color=#FFFFFF>" + _game.Types.Text("gui", "control.btn.officerincreasesize", "Increase formation size") + $"</color> ({size})"));
+                var formation = _game.FormationFor(_formType, _formSize);
+                var need = formation == null ? 0 : SkirmishSession.SoldierSlots(formation);
+                var drummer = _game.DrummerFor(officer);
+                foreach (var sid in _game.SquadUnits(officer))
+                {
+                    var have = _game.SquadCandidates(officer, sid).Count;
+                    var ok = drummer != null && formation != null && have >= need;
+                    var s = sid;
+                    var why = drummer == null ? _game.Types.Text("gui", "control.btn.createsquad.requiredrummer", "Needs a drummer nearby")
+                        : have < need ? _game.Types.Text("gui", "control.btn.createsquad.requiremoreunits", "Needs more units nearby") + $" ({have}/{need})" : "";
+                    buttons.Add((_game.Types.DisplayName(sid), ok ? 1 : 0.25f, false, () => { if (ok) FormSquadFrom(officer, s); }, _icons.Unit(sid, out var ic) ? ic : (UiIcons.Icon?)null,
+                        $"{have}/{need}", 0, $"<color=#FFFFFF>{_game.Types.DisplayName(sid)}</color>" + (why.Length > 0 ? $"\n<color=#FF0000>{why}</color>" : "")));
+                }
+            }
             if (!single)
             {
                 foreach (var g in types)

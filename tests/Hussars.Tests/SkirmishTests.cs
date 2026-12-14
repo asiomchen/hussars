@@ -240,6 +240,32 @@ namespace Hussars.Tests
         }
 
         [SkirmishFact]
+        public void AnOfficerFormsASquadOfNearbySoldiersAndItChangesFormationAndMovesAsABlock()
+        {
+            var game = New();
+            var (sx, sz) = game.Map.Starts[game.Human];
+            var officer = game.World.Spawn(game.Types.Get("officer"), game.Human, sx, sz);
+            game.World.Spawn(game.Types.Get("drummer"), game.Human, sx + 1, sz);
+            var pike = game.Types.Get("pikeman");
+            for (var i = 0; i < 10; i++) game.World.Spawn(pike, game.Human, sx + 2 + i % 5, sz + 2 + i / 5);
+            Assert.Contains("pikeman", game.SquadUnits(officer));
+            Assert.Null(game.FormSquad(officer, "pikeman", 0, 0));   // LINE15 needs 15 soldiers within 24 tiles
+            for (var i = 0; i < 6; i++) game.World.Spawn(pike, game.Human, sx - 2 - i, sz);
+            var sq = game.FormSquad(officer, "pikeman", 0, 0);
+            Assert.NotNull(sq);
+            Assert.Equal("LINE15", sq!.Formation.Sid);
+            Assert.Equal(17, sq.Members.Count);   // officer, drummer and the 15 nearest pikemen; one stays out
+            Assert.Equal(1, game.World.Units.Count(u => u.Type.Sid == "pikeman" && u.Squad == null));
+
+            game.SetFormation(sq.Members, 2);   // L: square
+            Assert.Equal("KARE15", sq.Formation.Sid);
+            game.Move(sq.Members.Take(1), sx, sz + 12);   // one member ordered moves the whole squad
+            game.Advance(25);
+            Assert.All(sq.Members, u => Assert.True(System.Math.Abs(u.X - sx) < 4 && System.Math.Abs(u.Z - (sz + 12)) < 4, $"{u.Type.Sid} at {u.X}, {u.Z}"));
+            Assert.True(System.Math.Abs(sq.Facing - System.Math.PI / 2) < 0.3, $"facing {sq.Facing}");   // turned to face the way it went (+z)
+        }
+
+        [SkirmishFact]
         public void PeasantsSentIntoAMineStayInsideAfterALoad()
         {
             var game = New();

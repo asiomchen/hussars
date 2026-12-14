@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using Hussars.Formats;
 
 namespace Hussars.Sim
@@ -63,7 +64,11 @@ namespace Hussars.Sim
     {
         internal Squad(int player, Formation formation) { Player = player; Formation = formation; }
         public int Player { get; }
-        public Formation Formation { get; }
+        public Formation Formation { get; internal set; }
+        public Unit? Officer { get; internal set; }
+        public Unit? Drummer { get; internal set; }
+        /// <summary>Soldiers the squad was formed with, without officer and drummer (fBaseCount).</summary>
+        public int BaseCount { get; internal set; }
         public Unit?[,] Grid { get; internal set; } = new Unit?[0, 0];
         public List<Unit> Members { get; } = new List<Unit>();
         /// <summary>The stand-ground order (fStandGround). Only a standing squad builds up to hold mode.</summary>
@@ -95,30 +100,44 @@ namespace Hussars.Sim
         public Squad FormSquad(Formation formation, Unit? officer, Unit? drummer, IReadOnlyList<Unit> soldiers, float facing)
         {
             var player = officer?.Player ?? soldiers[0].Player;
-            var sq = new Squad(player, formation) { Grid = new Unit?[formation.Height, formation.Width], Facing = facing };
+            var sq = new Squad(player, formation) { Facing = facing, Officer = officer, Drummer = drummer, BaseCount = soldiers.Count };
             if (officer != null) sq.Members.Add(officer);
             if (drummer != null) sq.Members.Add(drummer);
             sq.Members.AddRange(soldiers);
-            int ind = 0;
-            bool needOfficer = officer != null, needDrummer = drummer != null;
-            for (var i = formation.Height - 1; i >= 0; i--)
-                for (var j = 0; j < formation.Width; j++)
-                {
-                    if (ind >= soldiers.Count && !needOfficer && !needDrummer) goto done;
-                    if (ind < soldiers.Count && formation.Mask[i, j]) sq.Grid[i, j] = soldiers[ind++];
-                    if (formation.OfficerMask[i, j])
-                    {
-                        if (needOfficer) { sq.Grid[i, j] = officer; needOfficer = false; }
-                        else if (needDrummer) { sq.Grid[i, j] = drummer; needDrummer = false; }
-                    }
-                }
-            done:
-            // shortcut: soldiers beyond the formation's slots stay in the squad without a slot; the script never makes such a squad
+            Fill(sq, soldiers);
             float cx = 0, cz = 0;
             foreach (var u in sq.Members) { cx += u.X; cz += u.Z; u.Squad = sq; }
             _squads.Add(sq);
             MoveSquad(sq, cx / sq.Members.Count, cz / sq.Members.Count, facing);
             return sq;
+        }
+
+        /// <summary><c>_player_SetSquadFormation</c> on a standing squad: the same members refill the new mask and walk to their slots where it stands.</summary>
+        public void SetSquadFormation(Squad sq, Formation formation)
+        {
+            sq.Formation = formation;
+            Fill(sq, sq.Members.Where(u => !u.Dead && u != sq.Officer && u != sq.Drummer).ToList());
+            MoveSquad(sq, sq.X, sq.Z, sq.Facing);
+        }
+
+        private static void Fill(Squad sq, IReadOnlyList<Unit> soldiers)
+        {
+            var formation = sq.Formation;
+            sq.Grid = new Unit?[formation.Height, formation.Width];
+            int ind = 0;
+            bool needOfficer = sq.Officer != null && !sq.Officer.Dead, needDrummer = sq.Drummer != null && !sq.Drummer.Dead;
+            for (var i = formation.Height - 1; i >= 0; i--)
+                for (var j = 0; j < formation.Width; j++)
+                {
+                    if (ind >= soldiers.Count && !needOfficer && !needDrummer) return;
+                    if (ind < soldiers.Count && formation.Mask[i, j]) sq.Grid[i, j] = soldiers[ind++];
+                    if (formation.OfficerMask[i, j])
+                    {
+                        if (needOfficer) { sq.Grid[i, j] = sq.Officer; needOfficer = false; }
+                        else if (needDrummer) { sq.Grid[i, j] = sq.Drummer; needDrummer = false; }
+                    }
+                }
+            // shortcut: soldiers beyond the formation's slots stay in the squad without a slot; the script never makes such a squad
         }
 
         /// <summary>Every member walks to its slot around (x, z) with the squad facing <paramref name="facing"/>; ends hold mode (WriteMove).</summary>

@@ -95,6 +95,8 @@ namespace Hussars.Skirmish
         public UnitType Centre { get; private set; } = null!;
         public UnitType House { get; private set; } = null!;
         public UnitType Mill { get; private set; } = null!;
+        /// <summary>formations.cfg by id (LINE15, KARE120, ...).</summary>
+        public IReadOnlyDictionary<string, Formation> Formations { get; private set; } = new Dictionary<string, Formation>();
         public bool Paused { get; set; }
         /// <summary>Game seconds per real second.</summary>
         public float Speed { get; set; } = 1;
@@ -124,6 +126,7 @@ namespace Hussars.Skirmish
                 Centre = types.First(o => o.IsBuilding && TypeCatalog.UsageOf(o) == 3),
                 House = types.First(o => o.IsBuilding && TypeCatalog.UsageOf(o) == 2),
                 Mill = types.First(o => o.IsBuilding && TypeCatalog.UsageOf(o) == 1),
+                Formations = Formation.Load(install.Root),
             };
             var ores = Hussars.AI.OreSpots.From(map.Objects.Select(o => (o.Type, o.X, o.Z)));
             session._ores = ores;
@@ -191,6 +194,14 @@ namespace Hussars.Skirmish
         {
             var list = Mine(units).ToList();
             Record('M', list, F(x) + "|" + F(z) + "|" + (attackMove ? 1 : 0));
+            // a squad keeps its formation and turns to face the way it goes (WriteMove with the squad's slots).
+            // shortcut: several squads sent together stack on the same point; the original's stretch brush lines them up side by side
+            foreach (var sq in list.Where(u => u.Squad != null).Select(u => u.Squad!).Distinct().ToList())
+            {
+                float dx = x - sq.X, dz = z - sq.Z;
+                World.MoveSquad(sq, x, z, dx * dx + dz * dz > 0.25f ? (float)Math.Atan2(dz, dx) : sq.Facing, attackMove);
+            }
+            list = list.Where(u => u.Squad == null).ToList();
             for (var i = 0; i < list.Count; i++)
             {
                 // a loose block around the click, so the men do not all aim at one point
@@ -357,6 +368,83 @@ namespace Hussars.Skirmish
             foreach (var u in crew) World.Build(u, site);
         }
 
+        // ---- squads (docs/behavior/combat.md "Creating a named squad", docs/ui/input.md "Formations") ----
+
+        /// <summary>gc_gameplay_officersearchradius: 1280 px / 53.33 = 24 tiles (the client's; the server allows 1.25 times that).</summary>
+        public const float OfficerSearchRadius = 24;
+        /// <summary>An officer's formation types: J line, K column (SQUARE), L square (KARE), the order of <c>AddOfficersFormationInf</c>.</summary>
+        public static readonly string[] FormationTypes = { "LINE", "SQUARE", "KARE" };
+        /// <summary>The six mask sizes of each type (LINE15 ... LINE400).</summary>
+        public static readonly int[] FormationSizes = { 15, 36, 72, 120, 196, 400 };
+
+        /// <summary><c>_country_InitOfficerFormations</c> (country.script 2523-2528): each infantry officer, its drummer and the soldiers it leads.
+        /// shortcut: infantry only; cavalry and artillery squads have no officer and are not formed by the player yet.</summary>
+        private static readonly (string Officer, string Drummer, string[] Units)[] Officers =
+        {
+            ("officer", "drummer", new[] { "pikeman", "pikemanpol", "roundshier", "musketeer", "musketeeraus", "musketeerpol", "musketeerspa", "grenadierdip", "roundshierdip", "musketeernet", "gauduk", "pikemanpor", "pikemanspa", "pikemanswi" }),
+            ("officerrus", "drummerrus", new[] { "pikemanrus", "strelet", "grenadierdip", "roundshierdip" }),
+            ("officertur", "drummertur", new[] { "pikemantur", "lightinfantry", "archer", "archertur", "jannisary", "grenadierdip", "roundshierdip" }),
+            ("officer18", "drummer18", new[] { "pikeman18", "pikeman18swe", "pandur", "chasseur", "highlander", "musketeer18", "musketeer18pru", "grenadier", "musketeer18den", "grenadierden", "grenadierpru", "musketeer18bav", "grenadierbav", "musketeer18sax", "grenadiersax", "grenadierhun", "pandurhun", "jagerpor", "jagerswi" }),
+            ("officer18", "bagpiper", new[] { "pikeman18", "pikeman18swe", "pandur", "chasseur", "highlander", "musketeer18", "musketeer18pru", "grenadier", "musketeer18den", "grenadierden", "grenadierpru", "musketeer18bav", "grenadierbav", "musketeer18sax", "grenadiersax" }),
+            ("officersco", "bagpiper", new[] { "pikemansco", "musketeersco", "grenadierdip", "roundshierdip" }),
+        };
+
+        public static bool IsOfficer(UnitType type) => Officers.Any(o => o.Officer == type.Sid);
+
+        /// <summary>The soldier types this officer forms squads of, in the table's order (only those the nation has).</summary>
+        public IEnumerable<string> SquadUnits(Unit officer) =>
+            Officers.Where(o => o.Officer == officer.Type.Sid).SelectMany(o => o.Units).Distinct().Where(Types.Has);
+
+        private static bool Near(Unit a, Unit b) => (a.X - b.X) * (a.X - b.X) + (a.Z - b.Z) * (a.Z - b.Z) <= OfficerSearchRadius * OfficerSearchRadius;
+        private static float Dist2(Unit a, Unit b) => (a.X - b.X) * (a.X - b.X) + (a.Z - b.Z) * (a.Z - b.Z);
+
+        /// <summary>The nearest free drummer of this officer's country within 24 tiles, or null.</summary>
+        public Unit? DrummerFor(Unit officer)
+        {
+            var drummers = Officers.Where(o => o.Officer == officer.Type.Sid).Select(o => o.Drummer).ToHashSet();
+            return World.Units.Where(u => u.Player == officer.Player && !u.Dead && u.Squad == null && drummers.Contains(u.Type.Sid) && Near(u, officer))
+                .OrderBy(u => Dist2(u, officer)).FirstOrDefault();
+        }
+
+        /// <summary>Free units of this type within 24 tiles of the officer, nearest first (<c>_unit_MakeSquadList</c>).</summary>
+        public List<Unit> SquadCandidates(Unit officer, string sid) =>
+            World.Units.Where(u => u.Player == officer.Player && !u.Dead && u.Squad == null && u.Type.Sid == sid && Near(u, officer))
+                .OrderBy(u => Dist2(u, officer)).ToList();
+
+        public Formation? FormationFor(int type, int size) =>
+            type >= 0 && type < FormationTypes.Length && size >= 0 && size < FormationSizes.Length
+            && Formations.TryGetValue(FormationTypes[type] + FormationSizes[size], out var f) ? f : null;
+
+        /// <summary>Soldier slots of a formation (gFormation.countUnits).</summary>
+        public static int SoldierSlots(Formation f) { var n = 0; foreach (var cell in f.Mask) if (cell) n++; return n; }
+
+        /// <summary>The officer formation button (<c>WriteSquadNew</c>): officer, the nearest drummer and the nearest soldiers of this type form a squad
+        /// in formation type <paramref name="type"/> and size <paramref name="size"/>; null when the drummer or enough soldiers are missing.</summary>
+        public Squad? FormSquad(Unit officer, string unitSid, int type, int size)
+        {
+            if (officer.Player != Human || officer.Dead || officer.Squad != null || !IsOfficer(officer.Type)) return null;
+            Record('Q', new[] { officer }, unitSid + "|" + type + "|" + size);
+            var formation = FormationFor(type, size);
+            var drummer = DrummerFor(officer);
+            if (formation == null || drummer == null || !SquadUnits(officer).Contains(unitSid)) return null;
+            var soldiers = SquadCandidates(officer, unitSid);
+            var need = SoldierSlots(formation);
+            if (soldiers.Count < need) return null;
+            return World.FormSquad(formation, officer, drummer, soldiers.Take(need).ToList(), officer.Facing);
+        }
+
+        /// <summary>J / K / L on squads (<c>_player_SetSquadFormation</c>): the same size of the other formation type, from the squad's base count.</summary>
+        public void SetFormation(IEnumerable<Unit> units, int type)
+        {
+            var list = Mine(units).Where(u => u.Squad != null).ToList();
+            Record('J', list, type.ToString());
+            foreach (var sq in list.Select(u => u.Squad!).Distinct().ToList())
+            {
+                var formation = FormationFor(type, Array.IndexOf(FormationSizes, sq.BaseCount));
+                if (formation != null) World.SetSquadFormation(sq, formation);
+            }
+        }
+
         /// <summary>Sends peasants into a built mine of yours (gotomine; gc_obj_usage_mine = 7).</summary>
         public void Enter(IEnumerable<Unit> peasants, Unit mine)
         {
@@ -424,6 +512,8 @@ namespace Hussars.Skirmish
                 case 'B': Build(f[3], X(4), X(5), units); break;
                 case 'H': Help(units, World.Units[int.Parse(f[3])]); break;
                 case 'E': Enter(units, World.Units[int.Parse(f[3])]); break;
+                case 'Q': FormSquad(units[0], f[3], int.Parse(f[4]), int.Parse(f[5])); break;
+                case 'J': SetFormation(units, int.Parse(f[3])); break;
                 case 'T': Train(units[0], f[3]); break;
                 case 'R': Research(units[0], f[3]); break;
                 case 'S': Stop(units); break;
