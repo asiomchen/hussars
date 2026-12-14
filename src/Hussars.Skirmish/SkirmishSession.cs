@@ -24,21 +24,29 @@ namespace Hussars.Skirmish
         public int Mines { get; set; } = 3;
         /// <summary>Lobby "Starting Resources" 0..3: 1000, 4000, 5000, 1,000,000 of every resource.</summary>
         public int Resources { get; set; }
+        /// <summary>Internal AI difficulty (0..4, <see cref="Hussars.AI.AiDifficulty"/>) by player; the human's entry is unused, missing players play
+        /// Easy, the lobby's "Normal" and the original's fresh default.</summary>
+        public int[] Difficulty { get; set; } = Array.Empty<int>();
 
-        public string Encode() => string.Join(";", new object[] { Seed, Terrain, Players, MapSize, Nation, Desert ? 1 : 0, Winter ? 1 : 0, Relief, Mines, Resources });
+        public Hussars.AI.AiDifficulty DifficultyOf(int player) => (Hussars.AI.AiDifficulty)(player < Difficulty.Length ? Math.Clamp(Difficulty[player], 0, 4) : 0);
 
-        /// <summary>Reads <see cref="Encode"/>; null when the text is not from a version that wrote these ten fields.</summary>
+        public string Encode() => string.Join(";", new object[] { Seed, Terrain, Players, MapSize, Nation, Desert ? 1 : 0, Winter ? 1 : 0, Relief, Mines, Resources, string.Concat(Difficulty) });
+
+        /// <summary>Reads <see cref="Encode"/>; null when the text is not from a version that wrote these fields. Text from before difficulty
+        /// (ten fields) gets VeryHard for every bot, which is how those games played.</summary>
         public static SkirmishOptions? Decode(string? text)
         {
             var f = (text ?? "").Split(';');
-            if (f.Length != 10) return null;
+            if (f.Length != 10 && f.Length != 11) return null;
             var inv = System.Globalization.CultureInfo.InvariantCulture;
             try
             {
+                var players = int.Parse(f[2], inv);
                 return new SkirmishOptions
                 {
-                    Seed = int.Parse(f[0], inv), Terrain = f[1], Players = int.Parse(f[2], inv), MapSize = int.Parse(f[3], inv), Nation = f[4],
+                    Seed = int.Parse(f[0], inv), Terrain = f[1], Players = players, MapSize = int.Parse(f[3], inv), Nation = f[4],
                     Desert = f[5] == "1", Winter = f[6] == "1", Relief = int.Parse(f[7], inv), Mines = int.Parse(f[8], inv), Resources = int.Parse(f[9], inv),
+                    Difficulty = f.Length == 11 ? f[10].Select(c => c - '0').ToArray() : Enumerable.Repeat((int)Hussars.AI.AiDifficulty.VeryHard, players).ToArray(),
                 };
             }
             catch (FormatException) { return null; }
@@ -128,7 +136,7 @@ namespace Hussars.Skirmish
             for (var p = 0; p < options.Players; p++)
             {
                 Array.Fill(world.Player(p).Res, StartAmounts[Math.Max(0, Math.Min(3, options.Resources))]);
-                if (p != session.Human) session._bots.Add(new Hussars.AI.ProgressAi(world, p, map.Starts[p], aiNation, ores));
+                if (p != session.Human) session._bots.Add(new Hussars.AI.ProgressAi(world, p, map.Starts[p], aiNation, ores, options.DifficultyOf(p)));
             }
             return session;
         }

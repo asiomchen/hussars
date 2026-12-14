@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Hussars.AI;
 using Hussars.Formats;
+using Hussars.Game.Cameras;
 using Hussars.Sim;
 using Hussars.Skirmish;
 using UnityEngine;
@@ -13,7 +14,7 @@ namespace Hussars.Game
     /// The player's hands in a skirmish (PLAN R1): click or drag a box to select your units and buildings; right-click to order: the ground is a move
     /// (Ctrl: attack-move), an enemy is an attack, a tree, stone or field is gathering, an unfinished building of yours is help with building, a mine of
     /// yours is going in. With peasants selected the panel lists the buildings to place; with a building selected it lists what it trains and researches.
-    /// S stops, Space pauses, + and - change the speed, Esc cancels placing. Everything goes through <see cref="SkirmishSession"/>'s commands.
+    /// S stops, Space pauses, + and - change the speed, Esc cancels placing, 0-9 are control groups (Ctrl sets, Shift adds). Everything goes through <see cref="SkirmishSession"/>'s commands.
     /// </summary>
     public sealed class SkirmishInput : MonoBehaviour
     {
@@ -123,6 +124,7 @@ namespace Hussars.Game
             if (Input.GetKeyDown(KeyCode.Equals) || Input.GetKeyDown(KeyCode.KeypadPlus)) _game.Speed = Mathf.Min(16, _game.Speed * 2);
             if (Input.GetKeyDown(KeyCode.Minus) || Input.GetKeyDown(KeyCode.KeypadMinus)) _game.Speed = Mathf.Max(0.25f, _game.Speed / 2);
             if (Input.GetKeyDown(KeyCode.S) && !alt) _game.Stop(_selected);
+            ControlGroups(ctrl, shift);
 
             if (Input.GetMouseButtonDown(0) && !alt && !overPanel)
             {
@@ -155,6 +157,42 @@ namespace Hussars.Game
             if (inside.Count == 0) return;
             if (!add) _selected.Clear();
             foreach (var u in inside) if (!_selected.Contains(u)) _selected.Add(u);
+        }
+
+        // ---- control groups (docs/ui/input.md "Control groups", onshortcut.inc 668-806) ----
+
+        private readonly List<Unit>[] _groups = Enumerable.Range(0, 10).Select(_ => new List<Unit>()).ToArray();
+        private int _lastGroup = -1;
+        private float _lastGroupTime;
+
+        /// <summary>1..9, 0 select a group (pressed twice quickly: the camera centres on it); Ctrl+N makes the selection the group (replace,
+        /// so Ctrl+N with nothing selected empties it); Shift+N adds the selection. Groups may hold buildings.</summary>
+        private void ControlGroups(bool ctrl, bool shift)
+        {
+            for (var n = 0; n < 10; n++)
+            {
+                if (!Input.GetKeyDown(KeyCode.Alpha0 + n)) continue;
+                var group = _groups[n];
+                group.RemoveAll(u => u.Dead);
+                if (ctrl) { group.Clear(); group.AddRange(_selected); }
+                else if (shift) group.AddRange(_selected.Where(u => !group.Contains(u)));
+                else
+                {
+                    _selected.Clear();
+                    _selected.AddRange(group);
+                    // shortcut: "double" is two presses within 0.4 s; the original uses the system double-click time
+                    var rig = GetComponent<RtsCameraController>();
+                    if (n == _lastGroup && Time.unscaledTime - _lastGroupTime < 0.4f && group.Count > 0 && rig != null) CentreOn(rig, group);
+                    _lastGroup = n; _lastGroupTime = Time.unscaledTime;
+                }
+            }
+        }
+
+        private static void CentreOn(RtsCameraController rig, List<Unit> units)
+        {
+            var model = rig.Model;
+            model.X = model.TargetX = Mathf.Clamp(units.Average(u => u.X), model.S.MinX, model.S.MaxX);
+            model.Z = model.TargetZ = Mathf.Clamp(units.Average(u => u.Z), model.S.MinZ, model.S.MaxZ);
         }
 
         // ---- orders ----

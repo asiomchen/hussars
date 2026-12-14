@@ -14,7 +14,7 @@ namespace Hussars.Game
     /// <summary>
     /// The start screen (docs/ui/screens.md "Main menu", docs/ui/lobby.md): New Game starts with the last lobby choices, Skirmish Editor is the
     /// original's Custom Game lobby, Load Game lists the saves. Drawn with IMGUI over the original's main-menu picture.
-    /// shortcut: no per-slot nation/team/colour (the sim plays one nation and has no teams), AI difficulty is stored but not used yet.
+    /// shortcut: no per-slot nation/team/colour (the sim plays one nation and has no teams).
     /// </summary>
     public sealed class MainMenu : MonoBehaviour
     {
@@ -208,7 +208,7 @@ namespace Hussars.Game
                     GUI.color = old;
                 }
             }
-            GUI.Label(new Rect(r.x + 30, r.y + 524, 470, 60), "All players play England and fight each other for now: nations, teams and AI difficulty are not wired into the simulation yet.", new GUIStyle(_small!) { wordWrap = true });
+            GUI.Label(new Rect(r.x + 30, r.y + 524, 470, 60), "All players play England and fight each other for now: nations and teams are not wired into the simulation yet.", new GUIStyle(_small!) { wordWrap = true });
 
             // map settings (right)
             var sx = r.x + 540; var sw = r.width - 540 - 28; var sy = r.y + 70;
@@ -238,6 +238,8 @@ namespace Hussars.Game
             o.Seed = seed;
             o.Terrain = _terrain >= GeneratorData.TerrainTypeNames.Length ? GeneratorData.TerrainTypeNames[rng.Next(GeneratorData.TerrainTypeNames.Length)] : _terrains[_terrain];
             o.Players = 1 + _ai.Count(a => a > 0);
+            // lobby tag t (Normal=1 .. Impossible=4) is internal difficulty t-1, as in the original's FillComboBoxAIs; slot 0 is the human
+            o.Difficulty = new[] { 0 }.Concat(_ai.Where(a => a > 0).Select(a => a - 1)).ToArray();
             o.MapSize = SizeTags[_size];
             var season = _season == 3 ? rng.Next(3) : _season;
             o.Winter = season == 1; o.Desert = season == 2;

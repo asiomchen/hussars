@@ -19,7 +19,7 @@ namespace Hussars.Tests
         private static SkirmishSession New(int seed = 1)
         {
             var install = InstallLocator.Find(null)!;
-            var options = new SkirmishOptions { Seed = seed };
+            var options = new SkirmishOptions { Seed = seed, Difficulty = new[] { 0, (int)Hussars.AI.AiDifficulty.VeryHard } };   // the AI tests expect full production speed
             if (!Cache.TryGetValue(seed, out var cached))
             {
                 var data = GameImporter.Import(install);
@@ -226,6 +226,17 @@ namespace Hussars.Tests
             var terrain = game.Map.Terrain;
             Assert.False(game.CheckPlacement(house, terrain.Width, 0).Valid);
             Assert.Contains("outside", game.CheckPlacement(house, terrain.Width, 0).Reason);
+        }
+
+        [Fact]
+        public void OptionsKeepEachBotsDifficultyAndOldTextPlaysVeryHard()
+        {
+            var o = SkirmishOptions.Decode(new SkirmishOptions { Players = 3, Difficulty = new[] { 0, 1, 3 } }.Encode())!;
+            Assert.Equal(new[] { 0, 1, 3 }, o.Difficulty);
+            Assert.Equal(Hussars.AI.AiDifficulty.Normal, o.DifficultyOf(1));
+            Assert.Equal(Hussars.AI.AiDifficulty.Easy, new SkirmishOptions().DifficultyOf(1));   // the lobby's fresh "Normal"
+            var old = SkirmishOptions.Decode("1;Land;2;0;eng;0;0;5;3;0")!;
+            Assert.Equal(Hussars.AI.AiDifficulty.VeryHard, old.DifficultyOf(1));
         }
 
         [SkirmishFact]

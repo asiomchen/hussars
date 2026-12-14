@@ -35,6 +35,8 @@ namespace Hussars.Sim
         internal readonly Dictionary<string, UnitType> Types = new Dictionary<string, UnitType>();
         public bool Famine { get; internal set; }
         public bool Rebellion { get; internal set; }
+        /// <summary>Training speed of a computer player by difficulty (doprogressorders.inc 224-229: 0.3, 0.5, 0.75, 1, 1.25); humans stay at 1.</summary>
+        public float ProductionFactor { get; set; } = 1;
         internal readonly int[] IncomeRem = new int[Count], ConsumeRem = new int[Count];
 
         public bool CanPay(int[] cost)
@@ -301,7 +303,7 @@ namespace Hussars.Sim
             var pl = Player(b.Player);
             if (pl.FarmUsed >= pl.Farm) return;   // bFarmOk
             var type = TypeFor(b.Queue.Peek(), b.Player);   // train times and prices follow the player's upgrades
-            b.TrainProgress += type.BuildTime > 0 ? Dt / type.BuildTime : 1;
+            b.TrainProgress += type.BuildTime > 0 ? Dt / type.BuildTime * pl.ProductionFactor : 1;
             if (b.TrainProgress < 1 - 1e-5f) return;   // float steps of Dt / buildtime fall just short of 1
             b.TrainProgress = 0;
             b.Queue.Dequeue();

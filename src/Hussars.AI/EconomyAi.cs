@@ -32,12 +32,13 @@ namespace Hussars.AI
         private readonly Dictionary<int, int> _inProgress = new Dictionary<int, int>();
         private int _next;
         private bool _woodEra;
+        private readonly AiDifficulty _difficulty;
 
         public int Player => _player;
 
-        public EconomyAi(World world, int player, (float X, float Z) start, AiNation nation, IReadOnlyList<OreSpot> ores)
+        public EconomyAi(World world, int player, (float X, float Z) start, AiNation nation, IReadOnlyList<OreSpot> ores, AiDifficulty difficulty = AiDifficulty.VeryHard)
         {
-            _world = world; _player = player; _start = start; _nation = nation; _ores = ores;
+            _world = world; _player = player; _start = start; _nation = nation; _ores = ores; _difficulty = difficulty;
             _peasant = nation.Role(AiRole.Peasant) ?? throw new ArgumentException("the nation has no peasant role");
             for (var role = 1; role <= 54; role++)
             {
@@ -213,9 +214,11 @@ namespace Hussars.AI
             var depots = Count(AiRole.ArtDepot);
             if (depots > 1)
             {
-                var cannonWanted = Math.Clamp(depots * 6, 6, 30);
-                var howitzerWanted = Math.Clamp(depots * 2, 2, 8);
-                var mortarWanted = Math.Clamp(depots * 8, 8, 40);
+                // easy (lobby "Normal"): half the cannon, no howitzers or mortars (progresseconomicai.inc 2349-2358)
+                var easy = _difficulty == AiDifficulty.Easy;
+                var cannonWanted = Math.Clamp(depots * 6, 6, 30) / (easy ? 2 : 1);
+                var howitzerWanted = easy ? 0 : Math.Clamp(depots * 2, 2, 8);
+                var mortarWanted = easy ? 0 : Math.Clamp(depots * 8, 8, 40);
                 if (Count(AiRole.Mortar) < mortarWanted) Produce(AiRole.Mortar, Math.Max(Math.Min(depots, mortarWanted - Count(AiRole.Mortar)), 0));
                 if (Count(AiRole.Cannon) < cannonWanted) Produce(AiRole.Cannon, Math.Max(Math.Min(depots * 2, cannonWanted - Count(AiRole.Cannon)), 0));
                 if (Count(AiRole.Howitzer) < howitzerWanted) Produce(AiRole.Howitzer, Math.Max(Math.Min(2, howitzerWanted - Count(AiRole.Howitzer)), 0));
@@ -248,9 +251,9 @@ namespace Hussars.AI
             {
                 TryUpgrade("aca.1");
                 TryUpgrade(UpgradeDone("aca.2") ? "aca.3" : "aca.2");
-                TryUpgrade("aca.9");    // bricks1 (difficulty above normal)
+                if (_difficulty > AiDifficulty.Normal) TryUpgrade("aca.9");    // bricks1
                 TryUpgrade("bla.2");    // bricks2
-                TryUpgrade("aca.11");   // fort
+                if (_difficulty > AiDifficulty.Easy) TryUpgrade("aca.11");   // fort (the original also skips Ukraine; only England plays here)
                 // not yet: the ones gated by unit upgrade levels (fields, wood, horse, stone, armour, artillery)
             }
         }

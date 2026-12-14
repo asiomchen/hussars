@@ -71,6 +71,21 @@ namespace Hussars.Tests
         }
 
         [Fact]
+        public void AnAiProductionFactorStretchesTrainingTime()
+        {
+            var world = new World(1);
+            var centre = world.Spawn(new UnitType { Sid = "engcen", MaxHp = 4030, IsBuilding = true, Material = 2, NoHungry = true }, 0, 0, 0);
+            world.Player(0).Res[PlayerState.Food] = 150;
+            world.Player(0).Farm = 10;
+            world.Player(0).ProductionFactor = 0.5f;   // internal difficulty 1, the lobby's "Hard"
+            Assert.True(world.Train(centre, Peasant()));
+            world.Run(13 * World.TicksPerSecond);   // 12.5 s at full speed
+            Assert.Single(world.Units);
+            world.Run(13 * World.TicksPerSecond);
+            Assert.Equal(2, world.Units.Count);
+        }
+
+        [Fact]
         public void MineAndUpkeepRatesFollowTheBankFormulas()
         {
             var world = new World(1);
