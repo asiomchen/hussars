@@ -29,3 +29,9 @@ Squad and formation buttons, market, rally point, idle buttons, hover text with 
 ## Selection marks (on the map)
 
 Not a box: `selectionproperty` in `data/objects/ref/refunit.prop` and `refbuilding.prop` (no unit or building overrides it): `SelectionOption = stoCircle`, `SelectionSize` 0.5 for units and 1 for buildings with `SelectionAutoScale = True` (scaled to the object), `SelectionTerrainCollide = True` (the ring follows the ground), `SelectionWidth = 0.1`, colour white. So a selected unit gets a white circle on the ground at its feet; a building one round its footprint. No script touches it (nothing in `data/scripts` names it), so the colour per side, if any, is the engine's (not verified). `SkirmishInput.DrawRings`: radius 0.5 for units; for buildings just outside the farthest builder point. The count of a selected type is drawn at the portrait's top left (`_txt_name3`, offset (2, 0), left and top aligned).
+
+## Checked in the editor (state of R1 panel)
+
+- Own town centre selected shows the building panel (portrait with hp, grid with the peasant icon). Gaps: name shows the sid (`engcen`) because the English `units` table has no entry under the building sid (find the original key before fixing), no price/queue/progress text or tooltip on the training grid yet.
+- Click picking prefers units over buildings within their radius (as in the original); click the upper part of a building to select it near its base crowd.
+- Building selection ring (`SkirmishInput.DrawRings`): radius 3 tiles or the farthest builder point + 0.4, alpha 0.7; units radius 0.5, alpha 0.4. Not yet confirmed visible in the editor, check against the original's `SelectionAutoScale` footprint ring.

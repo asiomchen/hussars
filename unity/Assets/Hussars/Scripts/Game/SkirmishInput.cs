@@ -220,18 +220,18 @@ namespace Hussars.Game
         {
             _lineMaterial ??= Shader.Find("Hidden/Internal-Colored") is Shader lineShader ? new Material(lineShader) { hideFlags = HideFlags.HideAndDontSave } : null;
             if (_lineMaterial == null || _selected.Count == 0) return;
-            _lineMaterial.SetPass(0);
+            _lineMaterial.SetPass(0);   // Internal-Colored blends by default
             GL.PushMatrix();
             GL.LoadPixelMatrix();
             GL.Begin(GL.LINES);
-            GL.Color(Color.white);
             const int segments = 28;
             foreach (var u in _selected)
             {
                 var radius = 0.5f;
+                GL.Color(new Color(1, 1, 1, u.Type.IsBuilding ? 0.7f : 0.4f));   // soft: the original ring is thin against the ground
                 if (u.Type.IsBuilding)
                 {
-                    radius = 2f;
+                    radius = 3f;
                     foreach (var p in u.Type.BuilderPoints) radius = Mathf.Max(radius, Mathf.Sqrt(p.X * p.X + p.Z * p.Z) + 0.4f);
                 }
                 Vector3 previous = default;
@@ -243,7 +243,6 @@ namespace Hussars.Game
                     if (i > 0 && s.z > 0 && previous.z > 0)
                     {
                         GL.Vertex3(previous.x, previous.y, 0); GL.Vertex3(s.x, s.y, 0);
-                        GL.Vertex3(previous.x, previous.y + 1, 0); GL.Vertex3(s.x, s.y + 1, 0);   // two pixels thick
                     }
                     previous = s;
                 }
