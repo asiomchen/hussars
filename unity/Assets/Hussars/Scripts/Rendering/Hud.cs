@@ -1,6 +1,7 @@
 #nullable enable
 using System.Collections.Generic;
 using System.Linq;
+using Hussars.Game;
 using UnityEngine;
 
 namespace Hussars.Game.Rendering
@@ -17,7 +18,10 @@ namespace Hussars.Game.Rendering
         public readonly int[] Resources = { 5000, 5000, 5000, 5000, 5000, 5000 };
         public int PopulationCap = 450;
         public UnitSelection Selection = null!;
+        /// <summary>Resource icons from the original atlas, by resource type (1 food ... 6 coal); null draws flat colours.</summary>
+        public System.Func<int, UiIcons.Icon?>? ResourceIcon;
         public int Population;
+        private static readonly int[] ResourceTypes = { 2, 1, 3, 4, 5, 6 };   // the bar's order: wood, food, stone, gold, iron, coal
         private static readonly Color[] ResourceColours =
         {
             new Color(0.75f, 0.55f, 0.3f), new Color(0.85f, 0.35f, 0.3f), new Color(0.7f, 0.7f, 0.72f),
@@ -44,7 +48,9 @@ namespace Hussars.Game.Rendering
             for (var i = 0; i < Resources.Length; i++)
             {
                 var x = bar.x + i * cell;
-                Fill(new Rect(x + 14 * s, 7 * s, 18 * s, 18 * s), ResourceColours[i]);
+                var icon = ResourceIcon?.Invoke(ResourceTypes[i]);
+                if (icon.HasValue) UiIcons.Draw(new Rect(x + 8 * s, 2 * s, 28 * s, 28 * s), icon.Value);
+                else Fill(new Rect(x + 14 * s, 7 * s, 18 * s, 18 * s), ResourceColours[i]);
                 GUI.Label(new Rect(x + 40 * s, 0, cell - 44 * s, bar.height), Resources[i].ToString(), _text);
             }
 

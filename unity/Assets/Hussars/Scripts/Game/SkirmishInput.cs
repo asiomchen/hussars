@@ -43,9 +43,11 @@ namespace Hussars.Game
         public bool GhostValid { get; private set; }
         public Vector2 GhostAt { get; private set; }
 
-        public void Init(SkirmishSession game, Camera camera)
+        private UiIcons _icons = null!;
+
+        public void Init(SkirmishSession game, Camera camera, UiIcons icons)
         {
-            _game = game; _camera = camera; _map = game.Map.Terrain;
+            _game = game; _camera = camera; _map = game.Map.Terrain; _icons = icons;
             _nation = AiNation.FromScript(game.Types.NationData.Country, sid => game.Types.Has(sid) ? game.Types.Get(sid) : null);
             _white = Texture2D.whiteTexture;
         }
@@ -253,7 +255,7 @@ namespace Hussars.Game
             var mobile = _selected.Where(u => !u.Type.IsBuilding).ToList();
             var peasants = mobile.Where(u => u.Type.Usage == UnitType.UsagePeasant).ToList();
             var pl = _game.World.Player(Human);
-            var buttons = new List<(string Text, bool Enabled, System.Action Click)>();
+            var buttons = new List<(string Text, bool Enabled, System.Action Click, UiIcons.Icon? Icon)>();
 
             if (buildings.Count == 1 && mobile.Count == 0)
             {
@@ -267,7 +269,7 @@ namespace Hussars.Game
                         var type = _game.Types.Get(sid);
                         var ok = pl.CanPay(_game.World.Cost(type, Human)) && _nation.Requires(sid).All(r => _game.World.BuiltCount(Human, r) > 0);
                         var s = sid;
-                        buttons.Add(($"{sid}\n{Price(type)}", ok, () => _game.Train(b, s)));
+                        buttons.Add(($"{sid}\n{Price(type)}", ok, () => _game.Train(b, s), _icons.Unit(sid, out var ic) ? ic : (UiIcons.Icon?)null));
                     }
                     if (pl.Upgrades != null)
                         foreach (var up in pl.Upgrades.All.Where(u => u.Place == b.Type.Sid).OrderBy(u => u.Id))
@@ -275,7 +277,7 @@ namespace Hussars.Game
                             if (!_game.World.CanResearch(b, up.Id)) continue;
                             var ok = pl.CanPay(up.Price);
                             var id = up.Id;
-                            buttons.Add(($"Research {id}\n{PriceOf(up.Price)}", ok, () => _game.Research(b, id)));
+                            buttons.Add(($"Research {id}\n{PriceOf(up.Price)}", ok, () => _game.Research(b, id), _icons.Upgrade(id, out var ic) ? ic : (UiIcons.Icon?)null));
                         }
                 }
             }
@@ -288,7 +290,7 @@ namespace Hussars.Game
                     if (type == null || !type.IsBuilding) continue;
                     var ok = pl.CanPay(_game.World.Cost(type, Human)) && _nation.Requires(type.Sid).All(r => _game.World.BuiltCount(Human, r) > 0);
                     var t = type;
-                    buttons.Add(($"{type.Sid}\n{Price(type)}", ok, () => _placing = t));
+                    buttons.Add(($"{type.Sid}\n{Price(type)}", ok, () => _placing = t, _icons.Building(type.Sid, out var ic) ? ic : (UiIcons.Icon?)null));
                 }
             }
             else if (_selected.Count > 0)
@@ -297,8 +299,8 @@ namespace Hussars.Game
             }
 
             if (title.Length == 0) { _panel = default; return; }
-            const float bw = 132, bh = 44;
-            var cols = 4;
+            const float bw = 56, bh = 56;
+            var cols = 8;
             var lines = (buttons.Count + cols - 1) / cols;
             var height = 34 + lines * (bh + 3) + 8;
             _panel = new Rect(8, Screen.height - height - 8, w, height);
@@ -308,13 +310,30 @@ namespace Hussars.Game
             GUI.color = old;
             Rectangle(_panel, new Color(0.45f, 0.36f, 0.24f), 2);
             GUI.Label(new Rect(_panel.x + 10, _panel.y + 4, _panel.width - 20, 26), title, _label);
+            var tip = "";
             for (var i = 0; i < buttons.Count; i++)
             {
                 var r = new Rect(_panel.x + 8 + (i % cols) * (bw + 4), _panel.y + 32 + (i / cols) * (bh + 3), bw, bh);
-                var was = GUI.enabled;
-                GUI.enabled = buttons[i].Enabled;
-                if (GUI.Button(r, buttons[i].Text, _button)) buttons[i].Click();
-                GUI.enabled = was;
+                var (text, enabled, click, icon) = buttons[i];
+                if (icon.HasValue)
+                {
+                    UiIcons.Draw(r, icon.Value, enabled);
+                    Rectangle(r, enabled ? new Color(0.45f, 0.36f, 0.24f) : new Color(0.25f, 0.2f, 0.15f), 1);
+                    if (enabled && GUI.Button(r, GUIContent.none, GUIStyle.none)) click();
+                }
+                else
+                {
+                    var was = GUI.enabled;
+                    GUI.enabled = enabled;
+                    if (GUI.Button(r, text, _button)) click();
+                    GUI.enabled = was;
+                }
+                if (r.Contains(Event.current.mousePosition)) tip = text.Replace("\n", "   ");
+            }
+            if (tip.Length > 0)
+            {
+                GUI.color = new Color(0.1f, 0.075f, 0.05f, 1); GUI.DrawTexture(new Rect(_panel.x + 4, _panel.y + 4, _panel.width - 8, 26), _white); GUI.color = Color.white;
+                GUI.Label(new Rect(_panel.x + 10, _panel.y + 4, _panel.width - 20, 26), tip, _label);
             }
         }
 

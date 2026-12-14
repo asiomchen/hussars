@@ -124,7 +124,9 @@ namespace Hussars.Game
             GameLook.AddPostProcessing(cam, false);
             _hud = go.AddComponent<Hud>();
             _input = go.AddComponent<SkirmishInput>();
-            _input.Init(_game, cam);
+            var icons = UiIcons.Load(_install);
+            _input.Init(_game, cam, icons);
+            _hud.ResourceIcon = t => icons.Resource(t, out var ic) ? ic : (UiIcons.Icon?)null;
         }
 
         // ---- what to draw ----
