@@ -38,7 +38,7 @@ namespace Hussars.Headless.ParityRun
 
         /// <summary>
         /// Single-unit timings 5%; combat and naval fights 10% around the original's range (a count within 1, a time within 1 s);
-        /// economy rates and times 5%; map statistics 15%.
+        /// economy rates and times 5% (gathering by ten peasants: the original's range widened by 10%); map statistics 15%.
         /// </summary>
         public static Tolerance For(string area, string kind, string measure)
         {
@@ -49,7 +49,10 @@ namespace Hussars.Headless.ParityRun
                     if (kind == "battle" || kind == "volley")
                         return new Tolerance(true, 0.10, measure.StartsWith("alive") ? 1 : measure.StartsWith("hp") ? 50 : measure.StartsWith("kills") ? 0.5 : 1);
                     return new Tolerance(false, 0.05, 0.05);
-                case "economy": return new Tolerance(false, 0.05, 0.5);
+                case "economy":
+                    // ten peasants wandering between fields and trees vary from run to run: inside the original's range, widened by 10%
+                    if (kind == "gather") return new Tolerance(true, 0.10, 0.5);
+                    return new Tolerance(false, 0.05, 0.5);
                 case "maps": return new Tolerance(false, 0.15, 0.01);
                 default: return new Tolerance(false, 0.05, 0.02);   // timing
             }

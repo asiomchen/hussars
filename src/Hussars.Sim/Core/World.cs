@@ -171,6 +171,7 @@ namespace Hussars.Sim
             Separate();
             StepProjectiles();
             StepEconomy();
+            StepFields();
             StepSquads();
         }
 

@@ -29,16 +29,28 @@ namespace Hussars.Headless.ParityRun
             _ => throw new ArgumentException($"unknown resource '{name}'"),
         };
 
-        /// <summary>Peasants gather <paramref name="res"/> from a node <paramref name="dist"/> tiles from the storehouse (the mill for food).</summary>
+        /// <summary>Peasants gather <paramref name="res"/> from a node <paramref name="dist"/> tiles from the storehouse; food comes from the fields of a mill at the middle, ordered once they have ripened (the original's run starts the peasants at 95 s).</summary>
         public static int Gathered(GameData data, string nation, int res, int peasants, float dist, float minutes, int seed)
         {
             var peasant = Peasant(data, nation);
             var store = BuildingByUsage(data, nation, res == PlayerState.Food ? 1 : 4) ?? throw new ArgumentException("no storehouse type");
             var world = new World(seed);
-            world.Spawn(store, 0, 0, 0);
-            var node = world.AddResource(res, dist, 0, int.MaxValue);
-            for (var i = 0; i < peasants; i++) world.Gather(world.Spawn(peasant, 0, dist - 1, (i - peasants / 2f) * 0.4f), node);
+            var mill = world.Spawn(store, 0, 0, 0);
             world.Player(0).Res[PlayerState.Food] = 1_000_000;   // upkeep never starves them
+            ResourceNode node;
+            if (res == PlayerState.Food)
+            {
+                world.SeedFields(mill);
+                world.Run(95 * World.TicksPerSecond);
+                // the peasants stand 5 tiles left of the mill, ten wide and 0.6 apart, and start on the field nearest them
+                node = world.Resources.Where(r => r.IsField && r.Ripe).OrderBy(r => (r.X + 5) * (r.X + 5) + r.Z * r.Z).First();
+                for (var i = 0; i < peasants; i++) world.Gather(world.Spawn(peasant, 0, -(5 + i / 10 * 0.6f), (i % 10 - 4.5f) * 0.6f), node);
+            }
+            else
+            {
+                node = world.AddResource(res, dist, 0, int.MaxValue);
+                for (var i = 0; i < peasants; i++) world.Gather(world.Spawn(peasant, 0, dist - 1, (i - peasants / 2f) * 0.4f), node);
+            }
             var before = world.Player(0).Gathered[res];
             world.Run((int)(minutes * 60 * World.TicksPerSecond));
             return world.Player(0).Gathered[res] - before;

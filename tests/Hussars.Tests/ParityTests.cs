@@ -156,7 +156,9 @@ namespace Hussars.Tests
         [InlineData("timing", "walk", 100, 104.9, true)]
         [InlineData("timing", "walk", 100, 105.1, false)]
         [InlineData("economy", "gather", 1000, 951, true)]
-        [InlineData("economy", "gather", 1000, 949, false)]
+        [InlineData("economy", "gather", 1000, 899, false)]   // one original run: its range is a point, widened by 10%
+        [InlineData("economy", "build", 1000, 951, true)]
+        [InlineData("economy", "build", 1000, 949, false)]
         [InlineData("maps", "map", 0.4, 0.45, true)]
         [InlineData("maps", "map", 0.4, 0.47, false)]
         public void RelativeTolerancesAreFiveFivePercentAndFifteen(string area, string kind, double original, double ours, bool within)

@@ -17,6 +17,8 @@ namespace Hussars.Sim
         public int[] Consume { get; } = new int[Count];
         /// <summary>Everything gathered and mined (stat.restotal).</summary>
         public int[] Gathered { get; } = new int[Count];
+        /// <summary>Field life upgrade in percent (gPlayer.fieldlife): 100 halves what each hit takes from a field.</summary>
+        public int FieldLife { get; set; }
         public bool Famine { get; internal set; }
         public bool Rebellion { get; internal set; }
         internal readonly int[] IncomeRem = new int[Count], ConsumeRem = new int[Count];
@@ -42,7 +44,13 @@ namespace Hussars.Sim
         public float X { get; }
         public float Z { get; }
         public int Hp { get; internal set; }
-        public bool Gone => Hp <= 0;
+        /// <summary>A sown field (env nothing.inc): grows, then can be worked, then rests after its hit points run out. Ordinary nodes are always ripe.</summary>
+        public bool IsField { get; internal set; }
+        /// <summary>For a field: false while it grows or rests (peasants skip it).</summary>
+        public bool Ripe { get; internal set; } = true;
+        internal bool Resting;       // hit points ran out: it comes back as a seedling after the rest time
+        internal float ChangedAt;    // timetransormlast: game time of its last stage change
+        public bool Gone => IsField ? !Ripe : Hp <= 0;
     }
 
     internal enum Job { None, Gather, Build, Mine }
@@ -298,8 +306,8 @@ namespace Hussars.Sim
             }
             if ((u.WorkLeft -= Dt) > 0) return;
             // OnAclAnimationReachedWork, at the end of each work loop
-            // shortcut: fields neither grow nor wear out (food nodes keep their hp); mills, sowing and field stages come with buildings in P7
-            if (u.Node.Type != PlayerState.Food) u.Node.Hp--;
+            if (u.Node.IsField) u.Node.Hp -= FieldHitLoss(Player(u.Player));
+            else if (u.Node.Type != PlayerState.Food) u.Node.Hp--;
             u.ResType = u.Node.Type;
             u.ResAmount++;
         }
@@ -326,9 +334,62 @@ namespace Hussars.Sim
             if (b.Progress < 1) return;
             b.Built = true;
             Register(b, +1);
-            // shortcut: a finished mill gets four everlasting fields around it, standing in for sowing (P7 mills and field stages)
-            if (b.Type.Usage == 1)   // gc_obj_usage_mill
-                for (var k = 0; k < 4; k++) AddResource(PlayerState.Food, b.X + 3 * (float)Math.Cos(k * Math.PI / 2), b.Z + 3 * (float)Math.Sin(k * Math.PI / 2), int.MaxValue);
+            if (b.Type.Usage == 1) SeedFields(b);   // gc_obj_usage_mill: the built-state script sows its fields
+        }
+
+        // env nothing.inc: a sown field grows for 4 * 21.875 s, holds gc_FieldMaxHP, rests 21.875 s once its hit points are below 0, then grows again
+        private const float FieldGrowTime = 4 * 21.875f, FieldRestTime = 21.875f, FieldRestartTime = 31.25f;
+        private const int FieldMaxHp = 25000;
+        private readonly List<ResourceNode> _fields = new List<ResourceNode>();
+
+        /// <summary>A hit on a field takes <c>max(1, floor(100 / (1 + fieldlife / 100)))</c> hit points; fieldlife is an upgrade that starts at 0.</summary>
+        private static int FieldHitLoss(PlayerState pl) => Math.Max(1, (int)Math.Floor(100 / (1 + pl.FieldLife / 100.0)));
+
+        /// <summary>
+        /// <c>_unit_DoSeedWheat</c>: a 7 x 7 grid of fields 1.6981 apart, turned 45 degrees, stands around the mill; the ones too near its
+        /// body are left out (45 of 49 on open ground in the original, four of them within 1.9 tiles of the middle).
+        /// </summary>
+        public int SeedFields(Unit mill)
+        {
+            // shortcut: the original skips a spot when its 5 x 5 collision block is blocked, which includes the mill's own footprint (not imported): spots closer than 1.9 tiles to the middle stand in for it, and trees and cliffs are ignored
+            const float size = 1.6981f, size2 = 2.4016f, inner = 1.9f;
+            float px = (float)Math.Floor((mill.X + size) / size2) * size2, pz = (float)Math.Floor((mill.Z + size * 0.5f) / size2) * size2;
+            float c = (float)Math.Cos(Math.PI / 4), s = (float)Math.Sin(Math.PI / 4);
+            var n = 0;
+            for (var i = 0; i < 49; i++)
+            {
+                float x = -(6.5f * size / 2) + i % 7 * size, z = -(6.5f * size / 2) + i / 7 * size;
+                float wx = px + x * c + z * s, wz = pz - x * s + z * c;
+                if ((wx - mill.X) * (wx - mill.X) + (wz - mill.Z) * (wz - mill.Z) < inner * inner) continue;
+                var f = AddResource(PlayerState.Food, wx, wz, 0);
+                f.IsField = true; f.Ripe = false; f.ChangedAt = Time;
+                _fields.Add(f);
+                n++;
+            }
+            return n;
+        }
+
+        /// <summary>The field states of env nothing.inc, once a tick.</summary>
+        private void StepFields()
+        {
+            var now = Time;
+            foreach (var f in _fields)
+            {
+                if (f.Resting)
+                {
+                    if (now - f.ChangedAt > FieldRestTime) { f.Resting = false; f.Ripe = false; f.ChangedAt = now; }
+                }
+                else if (!f.Ripe)
+                {
+                    if (now - f.ChangedAt > FieldGrowTime) { f.Ripe = true; f.Hp = FieldMaxHp; f.ChangedAt = now; }
+                }
+                else if (f.Hp < 0) { f.Ripe = false; f.Resting = true; f.ChangedAt = now; }
+                else if (f.Hp < FieldMaxHp && f.Hp >= 13000 && now - f.ChangedAt > FieldRestartTime)
+                {
+                    f.Hp = Math.Min(f.Hp + (int)Math.Floor(FieldMaxHp * _rng.Next() * 0.1), FieldMaxHp);
+                    f.ChangedAt = now;
+                }
+            }
         }
 
         private void MineStep(Unit u)

@@ -83,7 +83,7 @@ $results = foreach ($case in $cases) {
         '      [*] = ;begin'
         '      [*] = ;   gPlayer[1].stat.resonlife[0] := 1;'
         "      [*] = ;   var hznation : String = '$($s.nation)';"
-        "      [*] = ;   var hzsto : String = 'eursto';"
+        "      [*] = ;   var hzsto : String = '$(if ($s.res -eq 'food') { 'eurmil' } else { 'eursto' })';"
         "      [*] = ;   var hzbase : String = '$basename';"
         '      [*] = ;   var hzcid : Integer = _country_GetIDBySID(hznation);'
         '      [*] = ;   var hzplayer : Integer = GetPlayerHandleByIndex(0);'
@@ -94,9 +94,15 @@ $results = foreach ($case in $cases) {
         '      [*] = ;   TPlayerArgs(hzparg).fbasename := hzsto;'
         '      [*] = ;   TPlayerArgs(hzparg).fcid := -hzcid;'
         '      [*] = ;   PlayerExecuteStateByHandle(hzplayer, ''WriteNew'');'
+        '      [*] = ;   var hzmill : Integer = TPlayerArgs(hzparg).fresult;'
+        "      [*] = ;   Log('PARITY gather placed ' + hzsto + ' handle=' + IntToStr(hzmill));"
+    ) + $(if ($s.res -eq 'food') { @(
+        # WriteNew skips the built-state script that seeds a mill's fields, so seed them here (the mill's own call)
+        '      [*] = ;   _unit_DoSeedWheat(hzmill, False);'
+    ) } else { @() }) + @(
         '      [*] = ;   var hzenv : Integer = GetPlayerHandleByName(gc_racename_env);'
         '      [*] = ;   var hzk : Integer;'
-        '      [*] = ;   for hzk := 0 to 5 do'
+        "      [*] = ;   for hzk := 0 to $(if ($s.res -eq 'food') { -1 } else { 5 }) do"
         '      [*] = ;   begin'
         "      [*] = ;      var hzx : Float = -$($s.dist) + (hzk div 3) * 1.5;"
         '      [*] = ;      var hzz : Float = ((hzk mod 3) - 1) * 1.5;'
@@ -107,7 +113,8 @@ $results = foreach ($case in $cases) {
         "      [*] = ;      Log('PARITY gather node ' + IntToStr(hzhnd) + ' x=' + FloatToStr(hzx));"
         '      [*] = ;   end;'
         '      [*] = ;end;'
-        '      [*] = ;if (gPlayer[1].stat.resonlife[0] = 1) and (gametime >= 4) then'
+        # sown fields ripen after 4 * 21.875 s (env nothing.inc), so food peasants start at 95 s
+        "      [*] = ;if (gPlayer[1].stat.resonlife[0] = 1) and (gametime >= $(if ($s.res -eq 'food') { 95 } else { 4 })) then"
         '      [*] = ;begin'
         '      [*] = ;   gPlayer[1].stat.resonlife[0] := 2;'
         '      [*] = ;   gIntegerList.Clear;'
@@ -121,6 +128,30 @@ $results = foreach ($case in $cases) {
         '      [*] = ;         if (not gObjProp[TObj(hzo).cid][TObj(hzo).id].bbuilding) then gIntegerList.Add(hzh);'
         '      [*] = ;   end;'
         '      [*] = ;   var hzcount : Integer = gIntegerList.GetCount;'
+    ) + $(if ($s.res -eq 'food') { @(
+        # the mill's own tag state orders its fields when it is built; take the field nearest the peasants
+        '      [*] = ;   var hzenv2 : Integer = GetPlayerHandleByName(gc_racename_env);'
+        '      [*] = ;   var hzbest : Float = 1000;'
+        '      [*] = ;   var hzfields : Integer = 0;'
+        '      [*] = ;   var hzq : Integer;'
+        '      [*] = ;   for hzq := 0 to GetPlayerGameObjectsCountByHandle(hzenv2) - 1 do'
+        '      [*] = ;   begin'
+        '      [*] = ;      var hze : Integer = GetGameObjectHandleByIndex(hzq, hzenv2);'
+        '      [*] = ;      var hzr : Pointer = _res_GetTRes(hze);'
+        '      [*] = ;      if (hzr <> nil) then'
+        '      [*] = ;         if (TRes(hzr).itype = gc_resource_type_food) then'
+        '      [*] = ;         begin'
+        '      [*] = ;            hzfields := hzfields + 1;'
+        '      [*] = ;            var hzd : Float = VectorDistance(-5, 0, 0, GetGameObjectPositionXByHandle(hze), 0, GetGameObjectPositionZByHandle(hze));'
+        '      [*] = ;            if (hzd < hzbest) then'
+        '      [*] = ;            begin'
+        '      [*] = ;               hzbest := hzd;'
+        '      [*] = ;               gPlayer[1].stat.resonlife[3] := hze;'
+        '      [*] = ;            end;'
+        '      [*] = ;         end;'
+        '      [*] = ;   end;'
+        "      [*] = ;   Log('PARITY gather fields n=' + IntToStr(hzfields) + ' nearest=' + FloatToStr(hzbest));"
+    ) } else { @() }) + @(
         "      [*] = ;   Log('PARITY gather listed n=' + IntToStr(hzcount));"
         '      [*] = ;   var hzj : Integer;'
         '      [*] = ;   for hzj := 0 to hzcount - 1 do'

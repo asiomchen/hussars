@@ -118,7 +118,9 @@ What it found: the game's own income counter reads 13 for each peasant inside (1
 
 What it found: wood 924 and 918 a minute (4620 and 4592 in 5 minutes), stone 1112 and 1128. A run is about 2 minutes of real time at speed 40. The first 30 s are slow (280 to 400 units, the walk and the first loads), then the rate is steady: 16.07 wood or 19.1 stone a second.
 
-Two traps: `_player_OrderUnitsListToGainRes` aborts with `_unit_GetTObj try to get wrong baseid` on the tree it picks (the error is logged and nothing is ordered), so the runner orders each peasant itself. And the list of peasants must be built from the player's own objects: scanning the map for `body` objects also returns trees. Food is not done: it needs a mill with fields, which come with P7.
+Two traps: `_player_OrderUnitsListToGainRes` aborts with `_unit_GetTObj try to get wrong baseid` on the tree it picks (the error is logged and nothing is ordered), so the runner orders each peasant itself. And the list of peasants must be built from the player's own objects: scanning the map for `body` objects also returns trees.
+
+Food (`e_gather_food`): the progress state creates a mill (`eurmil`) with `WriteNew`, which skips the built-state script, so it calls `_unit_DoSeedWheat` itself (45 fields on open ground). Sown fields ripen after 4 * 21.875 s, so the peasants are ordered at game time 95 onto the field nearest them. Three runs: 900, 1089 and 909 a minute (4500, 5445 and 4545 in 5 minutes). Rerun the new rows only with `-Scenario e_gather_food -FirstRun 3`.
 
 ## Building time
 

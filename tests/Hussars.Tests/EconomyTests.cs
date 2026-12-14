@@ -100,7 +100,36 @@ namespace Hussars.Tests
             var mill = new UnitType { Sid = "eurmil", MaxHp = 20000, IsBuilding = true, Material = 2, NoHungry = true, Usage = 1, BuildTime = 1, ResourceBase = new[] { false, true } };
             world.Build(world.Spawn(Peasant(), 0, 0, 0), world.Found(mill, 0, 1, 0)!);
             world.Run(10 * World.TicksPerSecond);
-            Assert.Equal(4, world.Resources.Count(r => r.Type == PlayerState.Food));
+            Assert.Equal(45, world.Resources.Count(r => r.Type == PlayerState.Food));   // 49 spots, four too near the mill's body
+            Assert.All(world.Resources, r => Assert.False(r.Ripe));
+        }
+
+        [Fact]
+        public void AFieldRipensWearsOutRestsAndGrowsAgain()
+        {
+            var world = new World(1);
+            var mill = new UnitType { Sid = "eurmil", MaxHp = 20000, IsBuilding = true, Material = 2, NoHungry = true, Usage = 1, ResourceBase = new[] { false, true } };
+            world.SeedFields(world.Spawn(mill, 0, 0, 0));
+            world.Player(0).Res[PlayerState.Food] = 1_000_000;
+            var field = world.Resources.OrderBy(r => r.X * r.X + r.Z * r.Z).First();
+            world.Run(80 * World.TicksPerSecond);
+            Assert.False(field.Ripe);
+            world.Run(10 * World.TicksPerSecond);   // 87.5 s
+            Assert.True(field.Ripe);
+            Assert.Equal(25000, field.Hp);
+            world.Gather(world.Spawn(Peasant(), 0, field.X, field.Z), field);
+            var rested = -1.0;
+            for (var t = 0; t < 600 && rested < 0; t++)
+            {
+                world.Run(World.TicksPerSecond);
+                if (!field.Ripe) rested = world.Time;
+            }
+            Assert.True(rested > 0, "251 hits of 100 take it below 0");
+            Assert.True(rested < 90 + 251 * 1.0, "a hit a second or less");
+            world.Run(22 * World.TicksPerSecond);   // rested 21.875 s, now growing again
+            Assert.False(field.Ripe);
+            world.Run(90 * World.TicksPerSecond);
+            Assert.True(field.Ripe);
         }
 
         [Fact]
