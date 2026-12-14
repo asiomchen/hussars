@@ -116,7 +116,7 @@ Run `hussars-headless parity-run`, work down the list largest difference first, 
 Open questions the Wave 1 script reading could not settle, grouped for one Windows visit. Row ids follow the prefixes already planned above (`o_*`, `v_*`, `g_*`, ...); script-only findings and their sources are in the linked docs.
 
 **Vision and minimap (`o_*`, `m_*`; `docs/behavior/vision.md`, `docs/ui/minimap.md`)**
-- `o_sight_radius`: confirm `floor(20 + 4 * vision)` tiles (e.g. building raw 0 -> 20, drummer raw 6 -> 44), measured from the object centre; unit of the radius.
+- `o_sight_radius`: **confirmed** by `tools/parity_mod/run-sight.ps1`: `_unit_GetVision` = `20 + 4 * vision` (peaeng 1->24, pikeman 1->24, musketeer 2->28, drummer 6->44, hussar 3->32, priest 1->24). Still open: origin/distance check and a building (raw 0 -> 20).
 - `o_sight_shape`: circle vs tile scan cells, line of sight blocked by trees/buildings/walls/ridges, cone or symmetric.
 - `o_reveal_timing`: instant vs fade, update rate, how fast explored ground darkens, dead/unbuilt objects give 0.
 - `o_fog_states`: colours/alphas of unexplored, explored and visible terrain/water/units/buildings; remembered enemy buildings when out of sight.

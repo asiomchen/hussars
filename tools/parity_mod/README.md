@@ -177,3 +177,13 @@ Subtract the `PARITY setup done` timestamp from the first snapshot where either 
 ```powershell
 & .\tools\parity_mod\run-upgrade.ps1 -GameFolder 'D:\SteamLibrary\steamapps\common\Cossacks 3' -Runs 3 -Speed 40
 ```
+
+## Vision sight radius and name lookup (`o_sight_*`)
+
+`run-sight.ps1` starts the hidden editor with one pair of English units a time (the `ParitySetup` spawn path) and at game time 3 calls the game's own `_unit_GetVision` for every body object near the middle, plus `_misc_GetUnitNameBySID` for a few sids. It logs `PARITY sight sid=.. raw=.. radius=.. built=..` and `PARITY name sid=.. text=[..]` lines (the editor language decides the name text; the sight numbers do not depend on it).
+
+```powershell
+& .\tools\parity_mod\run-sight.ps1 -GameFolder 'D:\SteamLibrary\steamapps\common\Cossacks 3'
+```
+
+Measured 2026-12-14 (build 3154226): `peaeng` 1 -> 24, `pikeman` 1 -> 24, `musketeer` 2 -> 28, `drummer` 6 -> 44, `hussar` 3 -> 32, `priest` 1 -> 24 tiles: `floor(20 + 4 * vision)`, confirming `_unit_GetVision` (docs/behavior/vision.md).

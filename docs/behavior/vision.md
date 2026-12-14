@@ -1,6 +1,6 @@
 # Vision and fog of war
 
-**Status:** vision radius formula and fog control are read from the shipped scripts; the fog integration itself (shape, line of sight, reveal/cover timing, shading, remembered objects, enemy hiding) is engine-only and `[open]`. Hussars has a tile fog grid used only by the Unity `LandscapeDemo`; the simulation, AI and skirmish do not use fog at all.
+**Status:** vision radius formula and fog control are read from the shipped scripts; the radius formula and fog control are read from the shipped scripts and the vision callback values were measured in the original (`run-sight.ps1`); the fog integration itself (shape, line of sight, reveal/cover timing, shading, remembered objects, enemy hiding) is engine-only and `[open]`. Hussars has a tile fog grid used only by the Unity `LandscapeDemo`; the simulation, AI and skirmish do not use fog at all.
 
 ## Source
 
@@ -69,12 +69,13 @@ Scenario `fogreveal` objects (`misc.script` `_misc_GetOrCreateFogReveal`) are hi
 
 ## Measured checks
 
-- None against the original yet. `tests/Hussars.Tests/FogGridTests.cs` covers only our own grid: circle reveal marks tile centres, `BeginFrame` keeps `Explored`, off-map reveal clamps (3 tests).
-- Parity plan: `docs/PLAN.md` ("Vision (`o_*`): sight radius per unit type, whether buildings and trees block it, how fast fog of war reveals and covers again"). No `o_*` rows exist in `tests/parity/*.csv` or `tests/parity/README.md` yet.
+- **Sight radius measured in the original** (`tools/parity_mod/run-sight.ps1`, editor build 3154226, 2026-12-14): `_unit_GetVision` called on living built units returns `20 + 4 * raw vision`: `peaeng` raw 1 -> 24, `pikeman` raw 1 -> 24, `musketeer` raw 2 -> 28, `drummer` raw 6 -> 44, `hussar` raw 3 -> 32, `priest` raw 1 -> 24 `[measured]`. The same probe logged `_misc_GetUnitNameBySID` returning non-sid text for `engcen`, `eurmil`, `rustem`, `pikeman`, `eng`, `peaeng` (editor language was Russian, so it confirms the lookup chain, not the English strings).
+- `tests/Hussars.Tests/FogGridTests.cs` covers only our own grid: circle reveal marks tile centres, `BeginFrame` keeps `Explored`, off-map reveal clamps (3 tests).
+- Still unmeasured (engine-side, needs a running game session): reveal shape/LOS, reveal and cover timing, fog colours and remembered objects, enemy hiding, minimap fog, AI fog knowledge, balloon/geology behaviour.
 
 ## Open questions
 
-- `[open]` **o_sight_radius:** confirm discovery distance in-game matches `floor(20 + 4 * vision)` tiles and is measured from the object centre; check a building (raw 0 → 20) and a musician (raw 6 → 44); units are tiles while `searchradius` is in pixels (`53.33 px/tile`), verify radius units.
+- **o_sight_radius: confirmed** by `run-sight.ps1`: `_unit_GetVision` returns `20 + 4 * raw vision` for living built units (six samples); the unit (tiles) and centre origin are still assumed - no distance test has been run yet. `[measured]`
 - `[open]` **o_sight_shape:** circle, tile-aligned scan cells, or LOS ray blocked by trees, buildings, walls, elevation? Does fog reveal behind a mountain ridge? Is the shape symmetric or a cone facing the unit?
 - `[open]` **o_reveal_timing:** instant on entering radius or gradual/fade; engine update rate; does a dead unit stop revealing the same tick (`bdead` → radius 0) and how fast does the area darken again?
 - `[open]` **o_fog_states:** three states (unexplored black, explored dim, visible clear) and their colours/alpha on terrain, water, buildings and units; is enemy terrain colour remembered; are trees/fields remembered.

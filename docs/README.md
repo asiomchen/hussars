@@ -31,7 +31,10 @@ Conventions used across `docs/ui/`, `docs/behavior/` and the generated reference
 
 - [behavior/orders.md](behavior/orders.md) — order types, queueing, rally points, production queues, movement/formation orders.
 - [behavior/buildings.md](behavior/buildings.md) — placement, collision footprint/mask, construction stages, doors/exit points.
-- [behavior/vision.md](behavior/vision.md) — sight radius, fog states, reveal, interaction with targeting/AI.
+- [behavior/vision.md](behavior/vision.md) — sight radius, fog states, reveal, interaction with targeting/AI (sight radius measured in the original).
+- [behavior/combat.md](behavior/combat.md) — fire, siege vs buildings, garrisons/towers/walls/gates, cavalry, squad effects, healing/death/drops, stances and capture.
+- [behavior/economy.md](behavior/economy.md) — market/trade, population, mercenaries and rebellion, difficulty levels, all upgrade kinds, fields/mines, upkeep and warnings.
+- [ai.md](ai.md) — original AI scheduling, difficulty levels, economy and war AI, nation roles, port status and ordered backlog.
 
 ## Formats (`formats/`)
 
