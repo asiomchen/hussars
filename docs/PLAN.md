@@ -162,7 +162,7 @@ One person, part-time, with AI coding help. Each phase has an exit check.
 | P4 Map generator | Ported, desert included; comparison with the original waits for P6 |
 | P5 Simulation core | Combat (with projectiles), squads, land and water movement, paths, economy, headless game; ready for P6 |
 | P6 Parity on Windows | Core numbers measured and passing (units, fights, economy, upgrades); the long tail (other mechanics, maps, visual references) moves into the iteration loops below |
-| Rough skirmish (R1) | Next: Unity bridge, input, minimal HUD, victory, placeholder AI; see "Plan change" below |
+| Rough skirmish (R1) | Next: Unity bridge, input, minimal HUD, victory, ported original AI; see "Plan change" below |
 | P7 rest, P8–P10 | Not started; R2 and the iteration loops come after R1 |
 
 The core of P4–P5 is now checked against the original, measured on Windows (P6); the rest is still our reading of the scripts and is measured when play needs it.
@@ -176,7 +176,7 @@ P6 has measured the core numbers (single units, land and sea fights, gathering, 
    - [ ] Input: select and order units and buildings (move, attack, attack-move, gather, build, train, research, stop) as `World` calls.
    - [ ] Minimal HUD: resources, selection panel with training and research buttons, minimap optional.
    - [ ] Victory and defeat; restart.
-   - [ ] Placeholder AI plays a whole game (economy, barracks, waves), checked headless first with `hussars-headless game`.
+   - [ ] Port the original AI instead of growing the placeholder: `progresseconomicai.inc` (3,900 lines) and `progresswarai.inc` (4,300 lines) in `data/scripts/units/global.inc/`, run each second per player by `ProgressAI`. Economy first (build order, houses, mill and fields, resource shares, training, upgrades), then war (barracks, waves, targets), in `Hussars.AI` over the `Hussars.Skirmish` commands. Check headless with `hussars-headless game`, one difficulty first (P8 adds the other four and the island/naval parts). The placeholder `StarterBot` stays until the economy port beats it (it never makes food: it builds a mill but no peasant works the fields, so it starves at about 20 peasants).
 2. **R2 — Make it a game.** Fill the gaps found by playing R1: fog of war, walls and towers if missing, squads and formations on the keyboard, control groups, pause and speed, save and load, lobby, sound.
 3. **Iteration loops** (repeat; each is a week or two):
    - Play, write down what is wrong or boring, fix the worst three.
@@ -335,7 +335,7 @@ Random maps (`maps.csv`, one run a setting):
 **Exit:** a full land skirmish from lobby to victory, saved and resumed halfway, on your MacBook Air.
 
 ### P8 — AI (2–3 months)
-- [ ] Vanilla-like baseline modelled on `progresseconomicai.inc` / `progresswarai.inc`, five difficulty levels.
+- [ ] Baseline: the port of `progresseconomicai.inc` / `progresswarai.inc` starts in R1; P8 finishes it (five difficulty levels).
 - [ ] Hussars AI ideas: water detection, early ports, fleets, transports, landings, targeting.
 - [ ] Overnight AI-vs-AI batches.
 

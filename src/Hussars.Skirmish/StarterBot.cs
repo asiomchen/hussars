@@ -72,7 +72,7 @@ namespace Hussars.Skirmish
             {
                 if (r.Gone || r.Type != type) continue;
                 float dx = r.X - _start.X, dz = r.Z - _start.Z, d = dx * dx + dz * dz;   // near home, so trips stay short
-                if (d < bestD && (_world.Grid == null || !_world.Grid.Blocked(r.X, r.Z))) { bestD = d; best = r; }
+                if (d < bestD) { bestD = d; best = r; }   // trees block their own cell, so blocked is no reason to skip a node
             }
             return best;
         }

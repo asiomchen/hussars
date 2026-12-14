@@ -68,6 +68,7 @@ namespace Hussars.Game
         private int _shot;
         private int _frames;
         private string _status = "";
+        private bool _ready;
         private readonly HashSet<string> _missing = new HashSet<string>();
 
         private void Start()
@@ -97,6 +98,7 @@ namespace Hussars.Game
             SetupCamera(map);
             DrawScenery();
             Debug.Log($"[Hussars] skirmish drawn: {_scenery.Sum(s => s.Value.Count)} scenery entities");
+            _ready = true;
         }
 
         private void SetupCamera(MapTerrain map)
@@ -113,7 +115,7 @@ namespace Hussars.Game
             _rig.Settings.MaxDistance = Math.Max(280, map.Width * 0.8f);
             _rig.Settings.MinX = -map.Width * 0.5f; _rig.Settings.MaxX = map.Width * 0.5f;
             _rig.Settings.MinZ = -map.Height * 0.5f; _rig.Settings.MaxZ = map.Height * 0.5f;
-            var (sx, sz) = _game.Map.Starts[_game.Human];
+            var (sx, sz) = _game.Map.Starts[_shot == 0 ? _game.Human : 1 - _game.Human];
             _rig.StartFocus = new Vector2(sx, sz);
             _rig.StartDistance = 60;
             _rig.Init();
@@ -212,6 +214,7 @@ namespace Hussars.Game
 
         private void Update()
         {
+            if (!_ready) return;
             _game.Advance(Time.deltaTime);
             SyncVisuals();
             HideGoneResources();
@@ -301,6 +304,37 @@ namespace Hussars.Game
             GUI.Label(new Rect(Screen.width - 330, Screen.height - 28, 320, 24), _status);
         }
 
+
+        private System.Collections.IEnumerator Shoot(string path)
+        {
+            // batch mode never reaches WaitForEndOfFrame, so render the camera into a texture ourselves
+            yield return null;
+            yield return null;
+            var camera = Camera.main;
+            var target = new RenderTexture(1600, 900, 24, RenderTextureFormat.ARGB32);
+            camera.targetTexture = target;
+            camera.Render();
+            var previous = RenderTexture.active;
+            RenderTexture.active = target;
+            var texture = new Texture2D(target.width, target.height, TextureFormat.RGB24, false);
+            texture.ReadPixels(new Rect(0, 0, target.width, target.height), 0, 0);
+            texture.Apply();
+            RenderTexture.active = previous;
+            camera.targetTexture = null;
+            File.WriteAllBytes(path, texture.EncodeToPNG());
+            Destroy(texture);
+            target.Release();
+        }
+
+        private static void Quit()
+        {
+#if UNITY_EDITOR
+            UnityEditor.EditorApplication.isPlaying = false;   // Application.Quit does nothing in the editor's play mode
+#else
+            Application.Quit();
+#endif
+        }
+
         // ---- scripted screenshots (HUSSARS_SKIRMISH_OUT) ----
 
         private void Capture()
@@ -309,16 +343,16 @@ namespace Hussars.Game
             var minutes = _game.World.Time / 60;
             if (_shot < _shotsAtMinutes.Length && minutes >= _shotsAtMinutes[_shot])
             {
-                var (sx, sz) = _game.Map.Starts[_game.Human];
+                var (sx, sz) = _game.Map.Starts[_shot == 0 ? _game.Human : 1 - _game.Human];
                 var model = _rig.Model;
                 model.X = model.TargetX = sx; model.Z = model.TargetZ = sz;
-                model.LogDist = model.TargetLogDist = math.log(_shot == 0 ? 45 : 70);
+                model.LogDist = model.TargetLogDist = math.log(60);
                 _rig.Apply(default, 0);
-                ScreenCapture.CaptureScreenshot(Path.Combine(_out!, $"skirmish_{_shot}.png"));
+                StartCoroutine(Shoot(Path.Combine(_out!, $"skirmish_{_shot}.png")));
                 Debug.Log($"[Hussars] skirmish screenshot {_shot} at {minutes:0.0} min: {_visuals.Count} visuals; {_status}");
                 _shot++;
             }
-            else if (_shot >= _shotsAtMinutes.Length && Time.frameCount % 30 == 0 && _frames > 60) { Debug.Log("[Hussars] skirmish capture done"); Application.Quit(); }
+            else if (_shot >= _shotsAtMinutes.Length && Time.frameCount % 30 == 0 && _frames > 60) { Debug.Log("[Hussars] skirmish capture done"); Quit(); }
         }
     }
 }

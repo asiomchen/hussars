@@ -70,8 +70,17 @@ namespace Hussars.Game.Rendering
                 var path = text.MapPath(gamePath)
                     ?? throw new FileNotFoundException($"Terrain texture {gamePath} is missing");
                 var dds = DdsReader.Read(path);
-                if (dds.Format != DdsFormat.Dxt1 || dds.Width != dds.Height || dds.Width < TextureSize)
+                if (dds.Format != DdsFormat.Dxt1 || dds.Width != dds.Height)
                     throw new InvalidDataException($"Unsupported terrain texture {Path.GetFileName(path)}: {dds.Width}x{dds.Height} {dds.Format}");
+                if (dds.Width < TextureSize)
+                {
+                    // a smaller texture (sand2.dds is 256 px): decode, scale up, recompress, and copy every mip into the layer
+                    var big = Upscale(dds, TextureSize);
+                    for (var mip = 0; mip < array.mipmapCount; mip++) Graphics.CopyTexture(big, 0, mip, array, layer, mip);
+                    UnityEngine.Object.Destroy(big);
+                    layerOf[id] = layer++;
+                    continue;
+                }
                 var firstMip = 0;
                 for (var size = dds.Width; size > TextureSize; size >>= 1) firstMip++;
                 if (dds.Width >> firstMip != TextureSize || firstMip + array.mipmapCount > dds.MipCount)
@@ -91,6 +100,44 @@ namespace Hussars.Game.Rendering
             array.Apply(false, true);
             return array;
         }
+
+        /// <summary>A DXT1 texture smaller than the array's layers, scaled up (bilinear) to <paramref name="size"/> and compressed again, with mips.</summary>
+        private static Texture2D Upscale(DdsTexture dds, int size)
+        {
+            var w = dds.Width;
+            var src = new Color32[w * w];
+            for (var by = 0; by < w / 4; by++)
+                for (var bx = 0; bx < w / 4; bx++)
+                {
+                    var o = dds.DataOffset + (by * (w / 4) + bx) * 8;
+                    int c0 = dds.Data[o] | dds.Data[o + 1] << 8, c1 = dds.Data[o + 2] | dds.Data[o + 3] << 8;
+                    uint bits = (uint)(dds.Data[o + 4] | dds.Data[o + 5] << 8 | dds.Data[o + 6] << 16 | dds.Data[o + 7] << 24);
+                    Color32 Rgb(int c) => new Color32((byte)((c >> 11 & 31) * 255 / 31), (byte)((c >> 5 & 63) * 255 / 63), (byte)((c & 31) * 255 / 31), 255);
+                    var a = Rgb(c0); var b = Rgb(c1);
+                    Color32 Mix(int p, int q, int m, int n) => new Color32((byte)((a.r * p + b.r * q) / (p + q)), (byte)((a.g * p + b.g * q) / (p + q)), (byte)((a.b * p + b.b * q) / (p + q)), 255);
+                    var palette = c0 > c1
+                        ? new[] { a, b, Mix(2, 1, 0, 0), Mix(1, 2, 0, 0) }
+                        : new[] { a, b, Mix(1, 1, 0, 0), new Color32(0, 0, 0, 255) };
+                    for (var i = 0; i < 16; i++) src[(by * 4 + i / 4) * w + bx * 4 + i % 4] = palette[(bits >> (2 * i)) & 3];
+                }
+            var small = new Texture2D(w, w, TextureFormat.RGBA32, false);
+            small.SetPixels32(src);
+            small.Apply(false);
+            var rt = RenderTexture.GetTemporary(size, size, 0, RenderTextureFormat.ARGB32);
+            small.filterMode = FilterMode.Bilinear;
+            Graphics.Blit(small, rt);
+            var previous = RenderTexture.active;
+            RenderTexture.active = rt;
+            var big = new Texture2D(size, size, TextureFormat.RGBA32, true);
+            big.ReadPixels(new Rect(0, 0, size, size), 0, 0);
+            big.Apply(true);
+            RenderTexture.active = previous;
+            RenderTexture.ReleaseTemporary(rt);
+            UnityEngine.Object.Destroy(small);
+            big.Compress(false);
+            return big;
+        }
+
 
         private static Mesh Chunk(MapTerrain map, int[] layerOf, int fromX, int fromZ, int toX, int toZ)
         {
