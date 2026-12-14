@@ -26,13 +26,13 @@ namespace Hussars.Headless.ParityRun
 
     /// <summary>
     /// Our side of every scenario kind. Each returns, for one seed, the same measures the original's CSV columns hold.
-    /// Kinds: battle, walk, hits, turn, volley, shipturn (timing, combat, naval); gather, mine, build, train, price, upkeep,
+    /// Kinds: battle, walk, hits, turn, volley, shipturn, shipchannel (timing, combat, naval); gather, mine, build, train, price, upkeep,
     /// famine (economy); map (maps). <c>manual</c> scenarios are measured by hand and never simulated.
     /// </summary>
     public static class ParityScenarios
     {
         public static readonly string[] Kinds =
-            { "battle", "walk", "hits", "turn", "volley", "shipturn", "gather", "mine", "build", "train", "price", "upkeep", "famine", "map", "manual" };
+            { "battle", "walk", "hits", "turn", "volley", "shipturn", "shipchannel", "gather", "mine", "build", "train", "price", "upkeep", "famine", "map", "manual" };
 
         /// <summary>Our side over seeds 1..<paramref name="seeds"/>: measure name to one value per seed.</summary>
         public static Dictionary<string, List<double>> RunOurs(ParityContext ctx, ParityScenario s, int seeds)
@@ -57,6 +57,7 @@ namespace Hussars.Headless.ParityRun
                 case "turn": return Turn(ctx, s, seed);
                 case "volley": return Volley(ctx, s, seed);
                 case "shipturn": return ShipTurn(ctx, s, seed);
+                case "shipchannel": return ShipChannel(ctx, s, seed);
                 case "gather":
                 {
                     var minutes = (float)s.Num("minutes", 5);
@@ -210,6 +211,28 @@ namespace Hussars.Headless.ParityRun
             var tolerance = 10 * Math.PI / 180;
             while (Math.Abs(Math.IEEERemainder(ship.Facing - Math.PI, 2 * Math.PI)) > tolerance && world.Time < 300) world.Step();
             return new Dictionary<string, double> { ["turn_s"] = world.Time };
+        }
+
+        private static Dictionary<string, double> ShipChannel(ParityContext ctx, ParityScenario s, int seed)
+        {
+            const int mapSize = 32;
+            const int cells = 2 * mapSize;
+            const int middle = cells / 2;
+            const float destination = 8;
+            var collision = new byte[cells * cells];
+            Array.Fill(collision, PathGrid.TagWater);
+            // A three-tile land strip spans the map, with a two-cell opening along x.
+            for (var z = 0; z < cells; z++)
+            {
+                if (z == middle - 1 || z == middle) continue;
+                Array.Clear(collision, z * cells + middle - 3, 6);
+            }
+
+            var world = new World(seed, PathGrid.FromCollision(mapSize, mapSize, collision));
+            var ship = world.Spawn(Type(ctx, s, s.Text("unit")), 0, -destination, 0);
+            world.Order(ship, destination, 0);
+            while (!ship.Idle && world.Time < 120) world.Step();
+            return new Dictionary<string, double> { ["passes"] = ship.X >= destination - PathGrid.CellSize ? 1 : 0 };
         }
 
         private static Dictionary<string, double> Map(ParityContext ctx, ParityScenario s, int seed)

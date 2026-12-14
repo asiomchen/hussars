@@ -103,6 +103,26 @@ namespace Hussars.Tests
             }
         }
 
+        [Theory]
+        [InlineData(0.25, 1)]
+        [InlineData(0.75, 0)]
+        public void ShipChannelReportsWhetherTheHullPassed(double radius, int passes)
+        {
+            var boat = new ObjectData
+            {
+                Sid = "testboat",
+                Base = { ["maxhp"] = 100 },
+                Prop = { ["media"] = 1, ["radius"] = radius },
+                Motion = new MotionData { WalkUnitsPerSecond = 2 },
+            };
+            var data = new GameData { Nations = { new NationData { Sid = "eng", Objects = { boat } } } };
+            var context = new ParityContext(new GameInstall("", InstallSource.Manual), data);
+            var scenario = new ParityScenario("naval", "test_channel", "shipchannel",
+                new Dictionary<string, string> { ["unit"] = boat.Sid });
+
+            Assert.Equal((double)passes, ParityScenarios.RunOne(context, scenario, 1)["passes"]);
+        }
+
         [Fact]
         public void RangeToleranceWidensTheOriginalsRangeByTenPercent()
         {

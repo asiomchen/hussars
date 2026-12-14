@@ -14,10 +14,12 @@ $invariant = [Globalization.CultureInfo]::InvariantCulture
 if (Get-Process editor,cossacks -ErrorAction SilentlyContinue) { throw 'Close Cossacks 3 and its editor before capturing timings.' }
 
 $timingCsv = Join-Path $PSScriptRoot '../../tests/parity/timing.csv'
-$cases = Get-Content -LiteralPath $timingCsv | Where-Object { $_ -notmatch '^#' } | ConvertFrom-Csv
+$navalCsv = Join-Path $PSScriptRoot '../../tests/parity/naval.csv'
+$cases = @(Get-Content -LiteralPath $timingCsv | Where-Object { $_ -notmatch '^#' } | ConvertFrom-Csv) +
+    @(Get-Content -LiteralPath $navalCsv | Where-Object { $_ -notmatch '^#' } | ConvertFrom-Csv)
 foreach ($id in $Scenario) {
-    if (!$cases.Where({ $_.scenario -eq $id -and $_.kind -in @('walk', 'hits', 'turn') })) {
-        throw "Unknown walk, hit or turn scenario: $id."
+    if (!$cases.Where({ $_.scenario -eq $id -and $_.kind -in @('walk', 'hits', 'turn', 'shipturn') })) {
+        throw "Unknown timing scenario: $id."
     }
 }
 $cases = $cases | Where-Object { $_.scenario -in $Scenario }
@@ -49,6 +51,20 @@ $setup = Get-Content (Join-Path $PSScriptRoot 'scripts/editor.inc/paritysetup.in
 $orderStart = [Array]::IndexOf($setup, '      [*] = ;_unit_IdleGridResetUnits;')
 if ($orderStart -lt 0) { throw 'ParitySetup order section missing.' }
 $spawn = $setup[0..($orderStart - 1)]
+
+$openWater = @(
+    '      [*] = ;var seaX, seaZ : Integer;'
+    '      [*] = ;for seaZ := -(GetMapHeight div 2) to (GetMapHeight div 2) - 1 do'
+    '      [*] = ;   for seaX := -(GetMapWidth div 2) to (GetMapWidth div 2) - 1 do'
+    '      [*] = ;   begin'
+    '      [*] = ;      SetHeightData(seaX, seaZ, -2);'
+    '      [*] = ;      MapDrawCollision(seaX + 0.5, seaZ + 0.5, gc_collisiontag_water, 2, True);'
+    '      [*] = ;   end;'
+    '      [*] = ;WaterFieldsClear;'
+    "      [*] = ;WaterFieldAdd('ParitySea', -GetMapWidth/2, -GetMapHeight/2, GetMapWidth/2, GetMapHeight/2, -0.5);"
+    '      [*] = ;TerrainUpdate(True, False);'
+    "      [*] = ;Log('PARITY sea collision=' + IntToStr(GetMapCollisionTag(0, 0, False)));"
+)
 
 $orderPrefix = @(
     '      [*] = ;if (lastprogresstime < 3) and (gametime >= 3) then'
@@ -102,7 +118,25 @@ try {
             $settings[$key] = $value
         }
         $isWalk = $case.kind -eq 'walk'
-        if ($isWalk) {
+        $isShipTurn = $case.kind -eq 'shipturn'
+        $isNaval = $case.scenario -like 'n_*'
+        $observe = @()
+        if ($isShipTurn) {
+            $spawnSettings = "a=1 $($settings.unit);b=0 pikeman;nation=$($settings.nation);gap=0"
+            $orders = @("      [*] = ;      _unit_OrderMove(attacker, -$($settings.tiles), 0, -1, 0, gc_obj_order_move_mode_default, True);")
+            $observe = @(
+                '      [*] = ;if (gametime > 3) then'
+                '      [*] = ;begin'
+                '      [*] = ;   var ship : Integer = GetGameObjectHandleByIndex(0, GetPlayerHandleByIndex(0));'
+                '      [*] = ;   if (ship <> 0) and GetGameObjectPlayableObjectByHandle(ship) then'
+                '      [*] = ;      if (GetGameObjectTransformedVirtualDirectionXByHandle(ship) <= -0.98480775) then'
+                "      [*] = ;         Log('PARITY timing turn t=' + FloatToStr(GetGameTime()));"
+                '      [*] = ;end;'
+            )
+            $eventPattern = 'PARITY timing turn t=(\S+)'
+            $eventCount = 1
+        }
+        elseif ($isWalk) {
             $spawnSettings = "a=1 $($settings.unit);b=0 pikeman;nation=$($settings.nation);gap=0"
             $orders = @("      [*] = ;      _unit_OrderMove(attacker, $($settings.tiles), 0, 1, 0, gc_obj_order_move_mode_default, True);")
             $eventPattern = 'PARITY timing stop t=(\S+) x=(\S+) epsilon=(\S+)'
@@ -137,15 +171,17 @@ try {
             "      [*] = ;SetRandomKey($seed);"
             "      [*] = ;SetRandomExtKey64(0, $seed);"
             '      [*] = ;SetTimeSpeedFactor(10);'
+        ) + $(if ($isNaval) { $openWater }) + @(
             '      [*] = ;MapWorldUpdateTerrainData(0, 0);'
             '      [*] = ;TopologyBuild;'
         ) + ($spawn | ForEach-Object {
             if ($_ -match 'var settings : String') { "      [*] = ;var settings : String = '$spawnSettings';" }
+            elseif ($isNaval -and $_ -match 'var posz : Float') { '      [*] = ;      var posz : Float = 0;' }
             else { $_ }
         }) + @('      [*] = ;gbool_editor_peacemode := True;')
         Write-Hook $startupPath 'Code : struct.begin' -After -Code $startup
         Write-Hook $progressPath '      [*] = ;gProgress.lastprogresstime := gametime;' -Code (
-            $orderPrefix + $orders + @('      [*] = ;   end;', '      [*] = ;end;')
+            $observe + $orderPrefix + $orders + @('      [*] = ;   end;', '      [*] = ;end;')
         )
 
         $launchTime = [DateTime]::UtcNow
@@ -186,12 +222,14 @@ try {
                 }
             }
             $seconds = if ($isWalk) { [Math]::Round($first, 3) }
-            $firstHit = if (!$isWalk) { [Math]::Round($first, 3) }
-            $interval = if (!$isWalk -and $eventCount -gt 1) { [Math]::Round(($eventTimes[-1] - $eventTimes[0]) / ($eventCount - 1), 3) }
+            $turn = if ($isShipTurn) { [Math]::Round($first, 3) }
+            $firstHit = if (!$isWalk -and !$isShipTurn) { [Math]::Round($first, 3) }
+            $interval = if ($eventCount -gt 1) { [Math]::Round(($eventTimes[-1] - $eventTimes[0]) / ($eventCount - 1), 3) }
             [pscustomobject]@{
                 scenario = $case.scenario
                 run = $seed
                 seconds = $seconds
+                turn_s = $turn
                 first_hit_s = $firstHit
                 interval_s = $interval
                 log = $log.FullName

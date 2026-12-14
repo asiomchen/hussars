@@ -43,6 +43,14 @@ Use the same editor setup to run the pikeman walk and the pikeman and musketeer 
 
 Walk time runs from the move order to the native endpoint event. The runner checks the endpoint against the unit's own stopping radius. First-hit time runs from the attack order to the first HP loss on a stationary, passive target. Hit cadence uses the mean interval between the remaining HP-loss events. The runner restores the game files after capture.
 
+Use the same runner for the open-water timing rows in [naval.csv](../../tests/parity/naval.csv).
+
+```powershell
+& .\tools\parity_mod\run-timing.ps1 -GameFolder 'D:\SteamLibrary\steamapps\common\Cossacks 3' -Scenario n_frigate_speed,n_frigate_turn
+```
+
+The runner floods the empty editor map and builds topology before spawning the frigate at its center. The speed run uses the 40-tile endpoint event. The turn run sends the ship 20 tiles behind its starting position and records the first progress tick when the bow is within 10 degrees of the ordered bearing.
+
 ## Reading prices
 
 The `e_price_*` rows of [economy.csv](../../tests/parity/economy.csv) need no battle: the game computes the price in `_unit_GetCostByID` from the player's unit counter. `run-price.ps1` sets the counter to `have`, calls that function from the progress state at game time 3 and logs one `PARITY price` line per row. It restores the game files when done. The result is deterministic, so one run per row is enough.
