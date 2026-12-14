@@ -93,7 +93,7 @@ namespace Hussars.Sim
         /// <summary>The mine this unit is walking into or working in, null when it is not.</summary>
         public Unit? MineSite => Job == Job.Mine ? Site : null;
         /// <summary>What a drawn unit should be doing: the clip family to play.</summary>
-        public UnitActivity Activity => Dead ? UnitActivity.Dead : Phase != Phase.None ? UnitActivity.Attack : Job == Job.Gather || Job == Job.Build ? UnitActivity.Work : Walking ? UnitActivity.Walk : UnitActivity.Idle;
+        public UnitActivity Activity => Dead ? UnitActivity.Dead : Phase != Phase.None ? UnitActivity.Attack : Walking ? UnitActivity.Walk : Job == Job.Gather || Job == Job.Build ? UnitActivity.Work : UnitActivity.Idle;
     }
 
     internal enum Phase { None, Prepare, Cycle }

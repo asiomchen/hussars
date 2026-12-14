@@ -35,9 +35,13 @@ namespace Hussars.Game
         private UnitType? _placing;
         private Rect _panel;
         private Texture2D _white = null!;
-        private GUIStyle _label = null!;
+        private GUIStyle _label = null!, _button = null!;
 
         public IReadOnlyList<Unit> Selected => _selected;
+        /// <summary>The building being placed and where the cursor is on the ground (the game draws the ghost).</summary>
+        public UnitType? Placing => _placing;
+        public bool GhostValid { get; private set; }
+        public Vector2 GhostAt { get; private set; }
 
         public void Init(SkirmishSession game, Camera camera)
         {
@@ -100,6 +104,7 @@ namespace Hussars.Game
             var ctrl = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
 
             if (Input.GetKeyDown(KeyCode.Escape)) _placing = null;
+            GhostValid = _placing != null && !overPanel && Ground(mouse, out var gx0, out var gz0) && (GhostAt = new Vector2(gx0, gz0)) == GhostAt;
             if (Input.GetKeyDown(KeyCode.Space)) _game.Paused = !_game.Paused;
             if (Input.GetKeyDown(KeyCode.Equals) || Input.GetKeyDown(KeyCode.KeypadPlus)) _game.Speed = Mathf.Min(16, _game.Speed * 2);
             if (Input.GetKeyDown(KeyCode.Minus) || Input.GetKeyDown(KeyCode.KeypadMinus)) _game.Speed = Mathf.Max(0.25f, _game.Speed / 2);
@@ -208,6 +213,7 @@ namespace Hussars.Game
         {
             if (_game == null) return;
             _label ??= new GUIStyle(GUI.skin.label) { fontSize = 14, normal = { textColor = Color.white } };
+            _button ??= new GUIStyle(GUI.skin.button) { fontSize = 12, wordWrap = true, alignment = TextAnchor.MiddleCenter };
             var h = Screen.height;
             if (Event.current.type == EventType.Repaint)
             {
@@ -261,7 +267,7 @@ namespace Hussars.Game
                         var type = _game.Types.Get(sid);
                         var ok = pl.CanPay(_game.World.Cost(type, Human)) && _nation.Requires(sid).All(r => _game.World.BuiltCount(Human, r) > 0);
                         var s = sid;
-                        buttons.Add(($"Train {sid}  {Price(type)}", ok, () => _game.Train(b, s)));
+                        buttons.Add(($"{sid}\n{Price(type)}", ok, () => _game.Train(b, s)));
                     }
                     if (pl.Upgrades != null)
                         foreach (var up in pl.Upgrades.All.Where(u => u.Place == b.Type.Sid).OrderBy(u => u.Id))
@@ -269,7 +275,7 @@ namespace Hussars.Game
                             if (!_game.World.CanResearch(b, up.Id)) continue;
                             var ok = pl.CanPay(up.Price);
                             var id = up.Id;
-                            buttons.Add(($"Research {id}  {PriceOf(up.Price)}", ok, () => _game.Research(b, id)));
+                            buttons.Add(($"Research {id}\n{PriceOf(up.Price)}", ok, () => _game.Research(b, id)));
                         }
                 }
             }
@@ -282,7 +288,7 @@ namespace Hussars.Game
                     if (type == null || !type.IsBuilding) continue;
                     var ok = pl.CanPay(_game.World.Cost(type, Human)) && _nation.Requires(type.Sid).All(r => _game.World.BuiltCount(Human, r) > 0);
                     var t = type;
-                    buttons.Add(($"{type.Sid}  {Price(type)}", ok, () => _placing = t));
+                    buttons.Add(($"{type.Sid}\n{Price(type)}", ok, () => _placing = t));
                 }
             }
             else if (_selected.Count > 0)
@@ -291,8 +297,8 @@ namespace Hussars.Game
             }
 
             if (title.Length == 0) { _panel = default; return; }
-            const float bw = 266, bh = 26;
-            var cols = 2;
+            const float bw = 132, bh = 44;
+            var cols = 4;
             var lines = (buttons.Count + cols - 1) / cols;
             var height = 34 + lines * (bh + 3) + 8;
             _panel = new Rect(8, Screen.height - height - 8, w, height);
@@ -307,7 +313,7 @@ namespace Hussars.Game
                 var r = new Rect(_panel.x + 8 + (i % cols) * (bw + 4), _panel.y + 32 + (i / cols) * (bh + 3), bw, bh);
                 var was = GUI.enabled;
                 GUI.enabled = buttons[i].Enabled;
-                if (GUI.Button(r, buttons[i].Text)) buttons[i].Click();
+                if (GUI.Button(r, buttons[i].Text, _button)) buttons[i].Click();
                 GUI.enabled = was;
             }
         }

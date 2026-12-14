@@ -220,6 +220,7 @@ namespace Hussars.Game
             _game.Advance(Time.deltaTime);
             SyncVisuals();
             HideGoneResources();
+            UpdateGhost();
             UpdateHud();
             Capture();
         }
@@ -278,6 +279,31 @@ namespace Hussars.Game
             if (activity == UnitActivity.Attack) { foreach (var name in new[] { "attack0", "attack1", "attack2" }) if (mesh.Clips.ContainsKey(name)) return name; }
             if (activity == UnitActivity.Work) { foreach (var name in new[] { "workwood", "work1", "construct" }) if (mesh.Clips.ContainsKey(name)) return name; }
             return "idle";
+        }
+
+        private string? _ghostSid;
+        private Entity[] _ghost = Array.Empty<Entity>();
+
+        /// <summary>The building about to be placed follows the cursor (opaque: the instancing shader has no transparency).</summary>
+        private void UpdateGhost()
+        {
+            var sid = _input.Placing != null && _input.GhostValid ? _input.Placing.Sid : null;
+            if (sid != _ghostSid)
+            {
+                foreach (var e in _ghost) _em.DestroyEntity(e);
+                _ghost = Array.Empty<Entity>();
+                _ghostSid = sid;
+                if (sid != null)
+                {
+                    var p = PrototypeFor(sid, true);
+                    if (p.Actor != null) _ghost = Spawn(p, float3.zero, p.BaseYaw, p.Scale, PlayerColours[_game.Human % PlayerColours.Length], 0);
+                }
+            }
+            if (sid == null || _ghost.Length == 0) return;
+            var proto = PrototypeFor(sid, true);
+            var at = _input.GhostAt;
+            var pos = new Vector3(at.x, _game.Map.Terrain.HeightAt(at.x, at.y), at.y);
+            foreach (var e in _ghost) _em.SetComponentData(e, new LocalToWorld { Value = float4x4.TRS(pos, quaternion.RotateY(math.radians(proto.BaseYaw)), proto.Scale) });
         }
 
         private void HideGoneResources()
