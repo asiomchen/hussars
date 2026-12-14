@@ -1,0 +1,102 @@
+using System.Linq;
+using Hussars.Importer;
+using Hussars.Sim;
+using Hussars.Skirmish;
+using Xunit;
+
+namespace Hussars.Tests
+{
+    /// <summary>Needs the game's data to build a map and unit types; skipped without an install.</summary>
+    public sealed class SkirmishFactAttribute : Xunit.FactAttribute
+    {
+        public SkirmishFactAttribute() { if (InstallLocator.Find(null) == null) Skip = "no Cossacks 3 install"; }
+    }
+
+    public sealed class SkirmishTests
+    {
+        private static readonly System.Collections.Generic.Dictionary<int, (GameData Data, Hussars.Sim.MapGen.GeneratedMap Map)> Cache = new System.Collections.Generic.Dictionary<int, (GameData, Hussars.Sim.MapGen.GeneratedMap)>();
+
+        private static SkirmishSession New(int seed = 1)
+        {
+            var install = InstallLocator.Find(null)!;
+            var options = new SkirmishOptions { Seed = seed };
+            if (!Cache.TryGetValue(seed, out var cached))
+            {
+                var data = GameImporter.Import(install);
+                var first = SkirmishSession.Create(install, data, options);
+                Cache[seed] = cached = (data, first.Map);
+                return first;
+            }
+            return SkirmishSession.Create(install, cached.Data, options, cached.Map);
+        }
+
+        [SkirmishFact]
+        public void EachPlayerStartsWithPeasantsAndResources()
+        {
+            var game = New();
+            for (var p = 0; p < 2; p++)
+            {
+                Assert.True(game.World.Units.Count(u => u.Player == p && u.Type.Usage == UnitType.UsagePeasant) >= 10);
+                Assert.Equal(SkirmishSession.StartResources, game.World.Player(p).Res[PlayerState.Gold]);
+            }
+            Assert.Equal(SkirmishState.Playing, game.State);
+        }
+
+        [SkirmishFact]
+        public void TheHumanBuildsATownCentreAndTrainsFromIt()
+        {
+            var game = New();
+            var mine = game.World.Units.Where(u => u.Player == game.Human).ToList();
+            var (sx, sz) = game.Map.Starts[game.Human];
+            var site = game.Build(game.Centre.Sid, sx, sz, mine);
+            Assert.NotNull(site);
+            game.Advance(120);
+            Assert.True(site!.Built);
+            Assert.True(game.Train(site, game.Peasant.Sid));
+            var before = game.World.Units.Count(u => u.Player == game.Human && !u.Dead && u.Type.Usage == UnitType.UsagePeasant);
+            game.Advance(60);
+            Assert.True(game.World.Units.Count(u => u.Player == game.Human && !u.Dead && u.Type.Usage == UnitType.UsagePeasant) > before);
+        }
+
+        [SkirmishFact]
+        public void OrdersToForeignUnitsAreIgnoredAndMovesSpreadTheBlock()
+        {
+            var game = New();
+            var foreign = game.World.Units.First(u => u.Player == 1);
+            var (fx, fz) = (foreign.X, foreign.Z);
+            game.Move(new[] { foreign }, fx + 20, fz);
+            game.Advance(5);
+            Assert.True(System.Math.Abs(foreign.X - (fx + 20)) > 10);   // the bot owns it; it did not walk where the human pointed
+            var mine = game.World.Units.Where(u => u.Player == game.Human).Take(9).ToList();
+            game.Move(mine, mine[0].X + 10, mine[0].Z);
+            game.Advance(30);
+            Assert.True(mine.Select(u => (System.Math.Round(u.X, 1), System.Math.Round(u.Z, 1))).Distinct().Count() > 1);
+        }
+
+        [SkirmishFact]
+        public void ResigningLosesAndEliminatingTheOtherPlayerWins()
+        {
+            var lost = New();
+            lost.Resign(lost.Human);
+            Assert.Equal(SkirmishState.Lost, lost.State);
+            var won = New();
+            won.Resign(1);
+            Assert.Equal(SkirmishState.Won, won.State);
+            Assert.True(won.IsOut(1));
+        }
+
+        [SkirmishFact]
+        public void TheBotPlaysAndTheGameIsDeterministic()
+        {
+            ulong Run()
+            {
+                var game = New(7);
+                game.Speed = 4;
+                game.Advance(120);   // eight game minutes
+                Assert.Contains(game.World.Units, u => u.Player == 1 && u.Type.IsBuilding && u.Built);
+                return game.World.Checksum();
+            }
+            Assert.Equal(Run(), Run());
+        }
+    }
+}

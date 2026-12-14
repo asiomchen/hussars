@@ -10,5 +10,6 @@
     <ProjectReference Include="../Hussars.Sim/Hussars.Sim.csproj" />
     <ProjectReference Include="../Hussars.Importer/Hussars.Importer.csproj" />
     <ProjectReference Include="../Hussars.AI/Hussars.AI.csproj" />
+    <ProjectReference Include="../Hussars.Skirmish/Hussars.Skirmish.csproj" />
   </ItemGroup>
 </Project>

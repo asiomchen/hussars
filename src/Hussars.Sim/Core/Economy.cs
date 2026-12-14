@@ -210,6 +210,14 @@ namespace Hussars.Sim
             for (var i = 0; i < Math.Min(mine.Type.Produce.Length, PlayerState.Count); i++) pl.Income[i] += sign * mine.Type.Produce[i];
         }
 
+        /// <summary>Removes a unit at once, as if it had died (resigning, scripted removal).</summary>
+        public void Kill(Unit u)
+        {
+            if (u.Dead) return;
+            u.Hp = 0; u.Target = null;
+            Died(u);
+        }
+
         private void Died(Unit u)
         {
             if (!u.Type.IsBuilding || u.Built) Register(u, -1);

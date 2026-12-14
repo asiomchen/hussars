@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- A playable game on top of the simulation (PLAN R1): map, players, bots, the human's commands, victory. No graphics; the Unity app draws it. -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <RootNamespace>Hussars.Skirmish</RootNamespace>
+    <CopyToUnity>true</CopyToUnity>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Hussars.Sim/Hussars.Sim.csproj" />
+    <ProjectReference Include="../Hussars.Importer/Hussars.Importer.csproj" />
+    <ProjectReference Include="../Hussars.AI/Hussars.AI.csproj" />
+  </ItemGroup>
+</Project>
