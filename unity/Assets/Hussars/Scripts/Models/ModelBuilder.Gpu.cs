@@ -27,10 +27,11 @@ namespace Hussars.Game.Models
         /// <summary>
         /// Like <see cref="Build"/> without GameObjects: .oss uses a bone texture, while .osm uses its first static frame.
         /// </summary>
-        public GpuActor? BuildGpu(string sid, MaterialRef? materialOverride = null)
+        public GpuActor? BuildGpu(string sid, MaterialRef? materialOverride = null, int constructionStage = 0)
         {
             if (!_catalog.TryGetValue(sid, out var visual) || visual.Meshes.Count == 0) return null;
-            var mesh = visual.Meshes.FirstOrDefault(m => string.Equals(m.Name, visual.DefaultMeshName, StringComparison.OrdinalIgnoreCase))
+            var mesh = (constructionStage > 0 ? visual.Meshes.FirstOrDefault(m => m.Role == MeshRole.Construction && m.Stage == constructionStage) : null)
+                ?? visual.Meshes.FirstOrDefault(m => string.Equals(m.Name, visual.DefaultMeshName, StringComparison.OrdinalIgnoreCase))
                 ?? visual.Meshes.FirstOrDefault(m => m.Role == MeshRole.Finished) ?? visual.Meshes[0];
             var file = BestLod(mesh);
             if (file == null || !File.Exists(file))

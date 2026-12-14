@@ -36,6 +36,7 @@ namespace Hussars.Game
             public float RemoveAt;
             public float Scale = 1;
             public float BaseYaw;
+            public int Stage;
         }
 
         private sealed class Prototype
@@ -131,12 +132,13 @@ namespace Hussars.Game
 
         // ---- what to draw ----
 
-        private Prototype PrototypeFor(string sid, bool building)
+        private Prototype PrototypeFor(string sid, bool building, int stage = 0)
         {
-            if (_prototypes.TryGetValue(sid, out var p)) return p;
+            var key = stage > 0 ? sid + "#" + stage : sid;
+            if (_prototypes.TryGetValue(key, out var p)) return p;
             p = new Prototype();
-            _prototypes[sid] = p;
-            var actor = _builder.BuildGpu(sid);
+            _prototypes[key] = p;
+            var actor = _builder.BuildGpu(sid, null, stage);
             if (actor == null) { if (_missing.Add(sid)) Debug.LogWarning($"[Hussars] no model for {sid}"); return p; }
             p.Actor = actor;
             (p.Scale, p.BaseYaw) = ScaleAndYaw(sid, building);
@@ -232,13 +234,20 @@ namespace Hussars.Game
             var map = _game.Map.Terrain;
             foreach (var u in _game.World.Units)
             {
+                var stage = u.Type.IsBuilding && !u.Built ? 1 + Math.Min(3, (int)(u.BuildProgress * 4)) : 0;   // docs/formats/buildings.md: mesh n = 1 + floor(progress * 4)
+                if (_visuals.TryGetValue(u, out var old) && old.Entities.Length > 0 && old.Stage != stage && !u.Dead)
+                {
+                    foreach (var e in old.Entities) _em.DestroyEntity(e);
+                    _visuals.Remove(u);
+                }
                 if (!_visuals.TryGetValue(u, out var v))
                 {
                     if (u.Dead) continue;
-                    var p = PrototypeFor(u.Type.Sid, u.Type.IsBuilding);
+                    var p = PrototypeFor(u.Type.Sid, u.Type.IsBuilding, stage);
+                    if (p.Actor == null && stage > 0) { p = PrototypeFor(u.Type.Sid, u.Type.IsBuilding); stage = 0; }
                     if (p.Actor == null) { _visuals[u] = new Visual { Unit = u, RemoveAt = float.MaxValue }; continue; }
                     var colour = PlayerColours[u.Player % PlayerColours.Length];
-                    v = new Visual { Unit = u, Actor = p.Actor, Scale = p.Scale, BaseYaw = p.BaseYaw };
+                    v = new Visual { Unit = u, Actor = p.Actor, Scale = p.Scale, BaseYaw = p.BaseYaw, Stage = stage };
                     v.Entities = Spawn(p, Position(map, u), Yaw(v), v.Scale, colour, UnityEngine.Random.value * p.Actor.FrameCount);
                     _visuals[u] = v;
                 }
@@ -264,8 +273,8 @@ namespace Hussars.Game
 
         private static Vector3 Position(MapTerrain map, Unit u) => new Vector3(u.X, map.HeightAt(u.X, u.Z), u.Z);
 
-        /// <summary>Models face +z at rest; the simulation's facing is counter-clockwise from +x.</summary>
-        private static float Yaw(Visual v) => v.Unit.Type.IsBuilding ? v.BaseYaw : 90 - v.Unit.Facing * Mathf.Rad2Deg;
+        /// <summary>Models face -z at rest; the simulation's facing is counter-clockwise from +x.</summary>
+        private static float Yaw(Visual v) => v.Unit.Type.IsBuilding ? v.BaseYaw : 270 - v.Unit.Facing * Mathf.Rad2Deg;   // the models face -z at rest (peasants walked backwards with 90)
 
         private static string ClipFor(GpuActor mesh, Unit u, UnitActivity activity)
         {
