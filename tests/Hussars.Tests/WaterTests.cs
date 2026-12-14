@@ -93,9 +93,9 @@ namespace Hussars.Tests
 
             world.Step();
             Assert.Equal(1, attacker.Hits);
-            world.Run(2 * World.TicksPerSecond - 1);
+            world.Run(2 * World.TicksPerSecond);   // the pause is 2 s plus 0.05 s for a ship
             Assert.Equal(1, attacker.Hits);
-            world.Step();
+            world.Run(2);
             Assert.Equal(2, attacker.Hits);
         }
     }

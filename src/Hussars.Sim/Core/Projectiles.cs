@@ -114,7 +114,7 @@ namespace Hussars.Sim
 
     public sealed partial class World
     {
-        private const int MediaDefault = 0, MediaGrass = 4;
+        private const int MediaDefault = 0, MediaWater = 1, MediaGrass = 4;
         private readonly List<Projectile> _projectiles = new List<Projectile>();
         private readonly List<(float Due, float X, float Z, ProjectileType Type, Unit Owner)> _fragments = new List<(float, float, float, ProjectileType, Unit)>();
 
@@ -215,12 +215,21 @@ namespace Hussars.Sim
             var media = MediaDefault;
             // shortcut: no direct target hit; the scripts give a projectile a target only when it is aimed at a building
             if (damage > 0 && p.Radius > 0) media = RoundDamage(x, z, p.Radius, damage, owner, w.Kind, simulation: false);
-            if (media == MediaDefault) media = MediaGrass;
+            // DoExplode: with no unit hit, a ball that lands on water makes the water explosion (a splash, no blast or shrapnel), else the ground one
+            if (media == MediaDefault) media = OnWater(owner, x, z) ? MediaWater : MediaGrass;
             var height = Math.Max(y, 0.0025f);
             if (media < p.CustomExplosions.Length) Spawn(p.CustomExplosions[media], owner, w, x, height, z, aimX, aimZ);
             Spawn(p.Children, owner, w, x, height, z, aimX, aimZ);
             foreach (var id in p.Sync)
                 if (Projectiles!.TryGetValue(id, out var s)) Create(s, owner, w, x, y, z, aimX, aimZ);
+        }
+
+        /// <summary>RayCastWater, for a ship's shot: with no map every spot is sea; on a map, the water grid says where a hull can float.</summary>
+        private bool OnWater(Unit owner, float x, float z)
+        {
+            if (!owner.Type.Water) return false;   // shortcut: shots from land onto a lake or the sea take the ground explosion until the water height map is read
+            var g = GridFor(owner);
+            return g == null || !g.Blocked(x, z);
         }
 
         private void Spawn(SpawnList list, Unit owner, WeaponType w, float x, float y, float z, float aimX, float aimZ)

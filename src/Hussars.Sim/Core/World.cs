@@ -407,7 +407,8 @@ namespace Hussars.Sim
             var w = u.Weapon!;
             if ((t.Dead && !u.Type.IsGun) || dist < w.RangeMin || dist >= w.RangeMax || u.AttackDelay > 0) return;
             Player(u.Player).Pay(w.Cost);   // _unit_ApplyWeaponCost
-            u.AttackDelay = w.Pause;   // _unit_ApplyAttackPause
+            // shortcut: a ship's pause runs 0.05 s longer (the original's median intervals: galley 4.740 s for 4.688 s, frigate 2.397 s for 2.344 s, battleship 0.66 s for 0.625 s, yacht 10.98 s for 10.94 s)
+            u.AttackDelay = w.Pause + (u.Type.Water ? 0.05f : 0);   // _unit_ApplyAttackPause
             u.Hits++;
             ProjectileType? p = null;
             if (w.ProjectileId != 0 && Projectiles != null) Projectiles.TryGetValue(w.ProjectileId, out p);
@@ -628,7 +629,7 @@ namespace Hussars.Sim
                     // units standing about keep the whole radius (they sit 0.55 apart in the original too); enemies always keep the whole radius:
                     // with the smaller disc the two armies of a mirror fight walked through each other and one side won every run (c_pike_mirror)
                     if ((a.Walking || b.Walking || a.Target != null || b.Target != null) && a.Player == b.Player)
-                        min = a.Type.Radius * a.Type.SeparationScale + b.Type.Radius * b.Type.SeparationScale;
+                        min = SeparationRadius(a.Type) + SeparationRadius(b.Type);
                     if (d2 >= min * min) return;
                     var d = (float)Math.Sqrt(d2);
                     float nx = 1, nz = 0;   // same spot: split along x, lower id to the left
@@ -639,6 +640,12 @@ namespace Hussars.Sim
                 });
             }
         }
+
+        /// <summary>
+        /// The disc a unit keeps clear of its own side while moving or fighting. shortcut: ships never get smaller than 0.9375 tiles,
+        /// fitted to five yachts (radius 0.656) that the original holds 1.9 tiles apart, where frigates sit 2 * 0.85 * 1.6875 apart.
+        /// </summary>
+        private static float SeparationRadius(UnitType t) => t.Water ? Math.Max(t.Radius * t.SeparationScale, 0.9375f) : t.Radius * t.SeparationScale;
 
         private static long Key(int bx, int bz) => ((long)bx << 32) ^ (uint)bz;
 
