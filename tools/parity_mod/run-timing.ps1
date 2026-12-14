@@ -1,7 +1,9 @@
 param(
     [Parameter(Mandatory = $true)]
     [string] $GameFolder,
-    [string[]] $Scenario = @('walk_pikeman', 'hit_pikeman', 'hit_musketeer')
+    [string[]] $Scenario = @('walk_pikeman', 'hit_pikeman', 'hit_musketeer'),
+    [ValidateRange(1, 16)]
+    [int] $ChannelWidthTiles = 1
 )
 
 $ErrorActionPreference = 'Stop'
@@ -18,7 +20,7 @@ $navalCsv = Join-Path $PSScriptRoot '../../tests/parity/naval.csv'
 $cases = @(Get-Content -LiteralPath $timingCsv | Where-Object { $_ -notmatch '^#' } | ConvertFrom-Csv) +
     @(Get-Content -LiteralPath $navalCsv | Where-Object { $_ -notmatch '^#' } | ConvertFrom-Csv)
 foreach ($id in $Scenario) {
-    if (!$cases.Where({ $_.scenario -eq $id -and $_.kind -in @('walk', 'hits', 'turn', 'shipturn') })) {
+    if (!$cases.Where({ $_.scenario -eq $id -and $_.kind -in @('walk', 'hits', 'turn', 'shipturn', 'shipchannel') })) {
         throw "Unknown timing scenario: $id."
     }
 }
@@ -64,6 +66,22 @@ $openWater = @(
     "      [*] = ;WaterFieldAdd('ParitySea', -GetMapWidth/2, -GetMapHeight/2, GetMapWidth/2, GetMapHeight/2, -0.5);"
     '      [*] = ;TerrainUpdate(True, False);'
     "      [*] = ;Log('PARITY sea collision=' + IntToStr(GetMapCollisionTag(0, 0, False)));"
+)
+
+# Collision cells are half a tile. The land strip runs from x=-1.5 to x=1.5.
+$makeChannel = @(
+    '      [*] = ;var stripX, stripZ : Integer;'
+    '      [*] = ;for stripZ := -GetMapHeight to GetMapHeight - 1 do'
+    "      [*] = ;   if (stripZ < -$ChannelWidthTiles) or (stripZ >= $ChannelWidthTiles) then"
+    '      [*] = ;      for stripX := -3 to 2 do'
+    '      [*] = ;         MapDrawCollision(stripX/2 + 0.25, stripZ/2 + 0.25, 0, 0, False);'
+    '      [*] = ;for stripZ := -(GetMapHeight div 2) to (GetMapHeight div 2) - 1 do'
+    "      [*] = ;   if (Abs(stripZ) >= ($ChannelWidthTiles + 1)/2) then"
+    '      [*] = ;      for stripX := -1 to 1 do SetHeightData(stripX, stripZ, 1);'
+    "      [*] = ;if (GetMapCollisionTag(0.25, -$ChannelWidthTiles/2 + 0.25, False) = gc_collisiontag_water) and (GetMapCollisionTag(0.25, $ChannelWidthTiles/2 - 0.25, False) = gc_collisiontag_water) and (GetMapCollisionTag(0.25, -$ChannelWidthTiles/2 - 0.25, False) = 0) and (GetMapCollisionTag(0.25, $ChannelWidthTiles/2 + 0.25, False) = 0) then"
+    "      [*] = ;   Log('PARITY channel width=$ChannelWidthTiles');"
+    '      [*] = ;TerrainUpdate(True, False);'
+    '      [*] = ;_misc_SetShoresCollision;'
 )
 
 $orderPrefix = @(
@@ -119,9 +137,24 @@ try {
         }
         $isWalk = $case.kind -eq 'walk'
         $isShipTurn = $case.kind -eq 'shipturn'
+        $isChannel = $case.kind -eq 'shipchannel'
         $isNaval = $case.scenario -like 'n_*'
         $observe = @()
-        if ($isShipTurn) {
+        if ($isChannel) {
+            $spawnSettings = "a=1 $($settings.unit);b=0 pikeman;nation=$($settings.nation);gap=16"
+            $orders = @('      [*] = ;      _unit_OrderMove(attacker, 8, 0, 1, 0, gc_obj_order_move_mode_default, True);')
+            $observe = @(
+                '      [*] = ;if (gametime > 3) and (Floor(gametime) > Floor(lastprogresstime)) then'
+                '      [*] = ;begin'
+                '      [*] = ;   var ship : Integer = GetGameObjectHandleByIndex(0, GetPlayerHandleByIndex(0));'
+                '      [*] = ;   if (ship <> 0) and GetGameObjectPlayableObjectByHandle(ship) then'
+                "      [*] = ;      Log('PARITY timing channel t=' + FloatToStr(GetGameTime()) + ' x=' + FloatToStr(GetGameObjectPositionXByHandle(ship)));"
+                '      [*] = ;end;'
+            )
+            $eventPattern = 'PARITY timing channel t=(\S+) x=(\S+)'
+            $eventCount = 1
+        }
+        elseif ($isShipTurn) {
             $spawnSettings = "a=1 $($settings.unit);b=0 pikeman;nation=$($settings.nation);gap=0"
             $orders = @("      [*] = ;      _unit_OrderMove(attacker, -$($settings.tiles), 0, -1, 0, gc_obj_order_move_mode_default, True);")
             $observe = @(
@@ -171,7 +204,7 @@ try {
             "      [*] = ;SetRandomKey($seed);"
             "      [*] = ;SetRandomExtKey64(0, $seed);"
             '      [*] = ;SetTimeSpeedFactor(10);'
-        ) + $(if ($isNaval) { $openWater }) + @(
+        ) + $(if ($isNaval) { $openWater }) + $(if ($isChannel) { $makeChannel }) + @(
             '      [*] = ;MapWorldUpdateTerrainData(0, 0);'
             '      [*] = ;TopologyBuild;'
         ) + ($spawn | ForEach-Object {
@@ -200,6 +233,15 @@ try {
                     $contents = Get-Content -LiteralPath $log.FullName -Raw
                     $start = [regex]::Match($contents, 'PARITY timing start t=(\S+) x=(\S+) facing=(\S+)')
                     $events = [regex]::Matches($contents, $eventPattern)
+                    if ($isChannel -and $start.Success) {
+                        if ($contents -notmatch "PARITY channel width=$ChannelWidthTiles(?:\s|$)") { throw "Invalid channel geometry in $($log.FullName)." }
+                        $orderedAt = [double]::Parse($start.Groups[1].Value, $invariant)
+                        $events = @($events | Where-Object {
+                            $tickTime = [double]::Parse($_.Groups[1].Value, $invariant)
+                            $x = [double]::Parse($_.Groups[2].Value, $invariant)
+                            $tickTime -gt $orderedAt -and ($x -ge 7.5 -or $tickTime -ge $orderedAt + 120)
+                        } | Select-Object -First 1)
+                    }
                 }
             } until (($log -and $start.Success -and $events.Count -ge $eventCount) -or
                 $session.HasExited -or [DateTime]::UtcNow -gt $launchTime.AddSeconds(200))
@@ -223,13 +265,16 @@ try {
             }
             $seconds = if ($isWalk) { [Math]::Round($first, 3) }
             $turn = if ($isShipTurn) { [Math]::Round($first, 3) }
-            $firstHit = if (!$isWalk -and !$isShipTurn) { [Math]::Round($first, 3) }
+            $passes = if ($isChannel) { [int]([double]::Parse($events[0].Groups[2].Value, $invariant) -ge 7.5) }
+            $firstHit = if (!$isWalk -and !$isShipTurn -and !$isChannel) { [Math]::Round($first, 3) }
             $interval = if ($eventCount -gt 1) { [Math]::Round(($eventTimes[-1] - $eventTimes[0]) / ($eventCount - 1), 3) }
             [pscustomobject]@{
                 scenario = $case.scenario
                 run = $seed
                 seconds = $seconds
                 turn_s = $turn
+                passes = $passes
+                channel_width = if ($isChannel) { $ChannelWidthTiles }
                 first_hit_s = $firstHit
                 interval_s = $interval
                 log = $log.FullName

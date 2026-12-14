@@ -36,4 +36,4 @@ n_frigate_speed,walk,unit=frigate;nation=eng;tiles=40,3,,,,,,,35.531,,
 n_frigate_turn,shipturn,unit=frigate;nation=eng;tiles=20,1,Turn within 10 degrees of the ordered bearing on open water. Sampled each progress tick.,,,,,,,4.073,
 n_frigate_turn,shipturn,unit=frigate;nation=eng;tiles=20,2,,,,,,,,4.110,
 n_frigate_turn,shipturn,unit=frigate;nation=eng;tiles=20,3,,,,,,,,4.114,
-n_frigate_channel,shipchannel,unit=frigate;nation=eng,1,1-tile-wide channel through a 3-tile land strip. Enter 1 if it passes or 0 if blocked.,,,,,,,,
+n_frigate_channel,shipchannel,unit=frigate;nation=eng,1,The frigate stayed at x=-8 for 120 game seconds with a 1-tile opening. It crossed a 12-tile control opening in the same 3-tile land strip.,,,,,,,,0

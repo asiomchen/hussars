@@ -253,7 +253,7 @@ Land combat (`combat.csv`):
 Ships (`naval.csv`):
 - [ ] 5 galleys vs 5 frigates, 5 frigates vs 5 yachts, 3 battleships vs 5 frigates. Ours: galleys win with no losses in 125 s; frigates win in 111 s; the last hits the time limit.
 - [x] Frigate speed and turn timing. Three original runs averaged 35.541 s over 40 tiles and 4.099 s to turn within 10° of the ordered bearing. Hussars took 35.563 s and 3.906 s, both within 5%.
-- [ ] Whether a frigate passes a 1-tile channel (`World.cs` hull clearance).
+- [x] A frigate stayed at its starting point for 120 game seconds with a 1-tile channel and crossed the 12-tile control channel. Hussars also blocks the 1-tile crossing.
 
 Economy (`economy.csv`, game speed normal):
 - [ ] 10 peasants gathering each of food (a mill's fields), wood and stone, 6 tiles from the storehouse, over 5 minutes. Ours: 1197 food, 958 wood and 1208 stone a minute.
