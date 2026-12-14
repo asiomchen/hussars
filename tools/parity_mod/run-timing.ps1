@@ -54,19 +54,7 @@ $orderStart = [Array]::IndexOf($setup, '      [*] = ;_unit_IdleGridResetUnits;')
 if ($orderStart -lt 0) { throw 'ParitySetup order section missing.' }
 $spawn = $setup[0..($orderStart - 1)]
 
-$openWater = @(
-    '      [*] = ;var seaX, seaZ : Integer;'
-    '      [*] = ;for seaZ := -(GetMapHeight div 2) to (GetMapHeight div 2) - 1 do'
-    '      [*] = ;   for seaX := -(GetMapWidth div 2) to (GetMapWidth div 2) - 1 do'
-    '      [*] = ;   begin'
-    '      [*] = ;      SetHeightData(seaX, seaZ, -2);'
-    '      [*] = ;      MapDrawCollision(seaX + 0.5, seaZ + 0.5, gc_collisiontag_water, 2, True);'
-    '      [*] = ;   end;'
-    '      [*] = ;WaterFieldsClear;'
-    "      [*] = ;WaterFieldAdd('ParitySea', -GetMapWidth/2, -GetMapHeight/2, GetMapWidth/2, GetMapHeight/2, -0.5);"
-    '      [*] = ;TerrainUpdate(True, False);'
-    "      [*] = ;Log('PARITY sea collision=' + IntToStr(GetMapCollisionTag(0, 0, False)));"
-)
+$openWater = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'scripts/openwater.inc')
 
 # Collision cells are half a tile. The land strip runs from x=-1.5 to x=1.5.
 $makeChannel = @(

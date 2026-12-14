@@ -5,7 +5,8 @@ param(
     [int] $Runs = 1,
     [int] $FirstSeed = 1,
     # the settings column of a combat.csv row, e.g. 'a=100 hussar;b=100 musketeer;nation=eng;gap=20;minutes=5'
-    [string] $Settings = 'a=100 pikeman;b=100 musketeer;nation=eng;gap=20;minutes=5'
+    [string] $Settings = 'a=100 pikeman;b=100 musketeer;nation=eng;gap=20;minutes=5',
+    [switch] $OpenWater
 )
 
 $ErrorActionPreference = 'Stop'
@@ -24,8 +25,8 @@ $shotText = $encoding.GetString($originalShot)
 $shotAnchor = '      _weapon_CalcShotDispertion(goHnd, disp, tx, ty, tz, tx, ty, tz);'
 $shotAt = $shotText.IndexOf($shotAnchor, [StringComparison]::Ordinal)
 if ($shotAt -lt 0) { throw 'Missing shot hook anchor in unit.script.' }
-[IO.File]::WriteAllBytes($shotScript, $encoding.GetBytes($shotText.Insert($shotAt + $shotAnchor.Length, "
-      Log('PARITY shot t=' + FloatToStr(GetGameTime()) + ' w=' + IntToStr(weapind));")))
+$shotHook = $shotText.Insert($shotAt + $shotAnchor.Length, "
+      Log('PARITY shot t=' + FloatToStr(GetGameTime()) + ' w=' + IntToStr(weapind) + ' s=' + IntToStr(TObj(pobj).pl));")
 $hookText = $encoding.GetString($originalHook)
 $progressText = $encoding.GetString($originalProgress)
 $newline = "`r`n"
@@ -53,6 +54,13 @@ $volleyValue = if ($Settings -match '(?:^|;)mode=volley') { 1 } else { 0 }
 $orders = @("      [*] = ;var gap : Float = $gapValue;", "      [*] = ;var volleyOn : Integer = $volleyValue;") + $source[$orderStart..($source.Length - 1)]
 $snapshot = Get-Content (Join-Path $PSScriptRoot 'scripts/editor.inc/paritylog.inc') |
     Where-Object { $_ -match '^\s+\[\*\] =' }
+$terrain = @()
+if ($OpenWater) {
+    $terrain = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'scripts/openwater.inc')
+    $landMaterials = '(1 shl gc_obj_material_body) or (1 shl gc_obj_material_iron)'
+    $orders = $orders.Replace($landMaterials, '(1 shl gc_obj_material_wood)')
+    $snapshot = $snapshot.Replace($landMaterials, '(1 shl gc_obj_material_wood)')
+}
 $progressCode = @(
     '      [*] = ;if (lastprogresstime < 3) and (gametime >= 3) then'
     '      [*] = ;begin'
@@ -67,6 +75,7 @@ $elapsedPattern = 'PARITY setup done t=(\S+) found=(\d+) ordered=(\d+)'
 $facingPattern = 'PARITY facing sums x0=(\S+) x1=(\S+)'
 $samplePattern = 'PARITY t=(\S+) n0=(\d+) n1=(\d+) hp0=(\d+) hp1=(\d+)'
 try {
+    [IO.File]::WriteAllBytes($shotScript, $encoding.GetBytes($shotHook))
     [IO.File]::WriteAllBytes($progress, $encoding.GetBytes($progressText.Insert($progressPosition, ($progressCode -join $newline))))
     for ($run = 0; $run -lt $Runs; $run++) {
         $seed = $FirstSeed + $run
@@ -76,6 +85,7 @@ try {
             "      [*] = ;SetRandomKey($seed);"
             "      [*] = ;SetRandomExtKey64(0, $seed);"
             '      [*] = ;SetTimeSpeedFactor(10);'
+        ) + $terrain + @(
             '      [*] = ;MapWorldUpdateTerrainData(0, 0);'
             '      [*] = ;TopologyBuild;'
         ) + $spawn
@@ -85,7 +95,7 @@ try {
         $log = $null
         $result = $null
         try {
-            $deadline = $launchTime.AddMinutes(6)
+            $deadline = $launchTime.AddSeconds(1.5 * $limitSeconds + 60)
             while ([DateTime]::UtcNow -lt $deadline -and !$pilot.HasExited -and !$result) {
                 Start-Sleep -Seconds 1
                 if (!$log) {
@@ -102,7 +112,8 @@ try {
                 $lines = Get-Content -LiteralPath $log.FullName
                 $logText = $lines -join $newline
                 $start = [regex]::Match($logText, $elapsedPattern)
-                if (!$start.Success -or $start.Groups[2].Value -ne $start.Groups[3].Value) {
+                if (!$start.Success -or [int]$start.Groups[2].Value -ne ($countA + $countB) -or
+                    $start.Groups[2].Value -ne $start.Groups[3].Value) {
                     if ([DateTime]::UtcNow -gt $launchTime.AddSeconds(45)) { throw "The pilot did not issue all the orders. See $($log.FullName)." }
                     continue
                 }
