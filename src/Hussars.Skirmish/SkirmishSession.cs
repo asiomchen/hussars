@@ -357,6 +357,15 @@ namespace Hussars.Skirmish
             foreach (var u in crew) World.Build(u, site);
         }
 
+        /// <summary>Sends peasants into a built mine of yours (gotomine; gc_obj_usage_mine = 7).</summary>
+        public void Enter(IEnumerable<Unit> peasants, Unit mine)
+        {
+            if (mine.Player != Human || mine.Dead || !mine.Built || mine.Type.Usage != 7) return;
+            var crew = Mine(peasants).Where(u => u.Type.Usage == UnitType.UsagePeasant).ToList();
+            Record('E', crew, mine.Id.ToString());
+            foreach (var u in crew) World.Enter(u, mine);
+        }
+
         public bool Train(Unit building, string sid)
         {
             if (building.Player != Human) return false;
@@ -414,6 +423,7 @@ namespace Hussars.Skirmish
                 case 'G': Gather(units, World.Resources[int.Parse(f[3])]); break;
                 case 'B': Build(f[3], X(4), X(5), units); break;
                 case 'H': Help(units, World.Units[int.Parse(f[3])]); break;
+                case 'E': Enter(units, World.Units[int.Parse(f[3])]); break;
                 case 'T': Train(units[0], f[3]); break;
                 case 'R': Research(units[0], f[3]); break;
                 case 'S': Stop(units); break;

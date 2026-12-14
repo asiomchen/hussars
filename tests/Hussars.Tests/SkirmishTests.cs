@@ -240,6 +240,31 @@ namespace Hussars.Tests
         }
 
         [SkirmishFact]
+        public void PeasantsSentIntoAMineStayInsideAfterALoad()
+        {
+            var game = New();
+            var peasants = game.World.Units.Where(u => u.Player == game.Human && u.Type.Usage == UnitType.UsagePeasant).ToList();
+            var (sx, sz) = game.Map.Starts[game.Human];
+            var mineType = game.Types.First(o => TypeCatalog.UsageOf(o) == 7 && o.Sid.EndsWith("gol", System.StringComparison.Ordinal));
+            var spot = game.Map.Objects.OrderBy(o => (o.X - sx) * (o.X - sx) + (o.Z - sz) * (o.Z - sz))
+                .Select(o => game.CheckPlacement(mineType, o.X, o.Z)).First(c => c.Valid);
+            var site = game.Build(mineType.Sid, spot.X, spot.Z, peasants.Take(10));
+            Assert.NotNull(site);
+            game.Advance(240);
+            Assert.True(site!.Built);
+            game.Enter(peasants.Take(3), site);
+            game.Advance(30);
+            Assert.True(site.InsideCount > 0);
+
+            var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "hussars-mine-test.hsav");
+            SkirmishSave.Of(game, "test").Write(path);
+            var again = SkirmishSave.Read(path)!.Restore(InstallLocator.Find(null)!, Cache[1].Data, out var matches, game.Map);
+            System.IO.File.Delete(path);
+            Assert.True(matches);
+            Assert.Equal(site.InsideCount, again.World.Units[site.Id].InsideCount);
+        }
+
+        [SkirmishFact]
         public void ASavedGameReplaysToTheSameState()
         {
             var game = New();

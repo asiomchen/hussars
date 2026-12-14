@@ -249,7 +249,7 @@ namespace Hussars.Game
             if (own != null && peasants.Count > 0)
             {
                 if (!own.Built) { _game.Help(peasants, own); return; }
-                if (own.Type.Usage == 7) { foreach (var u in peasants) _game.World.Enter(u, own); return; }   // gc_obj_usage_mine
+                if (own.Type.Usage == 7) { _game.Enter(peasants, own); return; }   // gc_obj_usage_mine
             }
             if (!Ground(pixel, out var x, out var z)) return;
             if (peasants.Count > 0)
