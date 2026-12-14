@@ -218,7 +218,7 @@ namespace Hussars.Game
 
         private void DrawRings()
         {
-            _lineMaterial ??= Shader.Find("Hidden/Internal-Colored") is Shader s ? new Material(s) { hideFlags = HideFlags.HideAndDontSave } : null;
+            _lineMaterial ??= Shader.Find("Hidden/Internal-Colored") is Shader lineShader ? new Material(lineShader) { hideFlags = HideFlags.HideAndDontSave } : null;
             if (_lineMaterial == null || _selected.Count == 0) return;
             _lineMaterial.SetPass(0);
             GL.PushMatrix();
