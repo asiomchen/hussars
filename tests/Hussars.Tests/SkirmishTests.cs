@@ -57,6 +57,29 @@ namespace Hussars.Tests
         }
 
         [SkirmishFact]
+        public void ABlockedSpotIsAdjustedToAFreeOneWithinATileAndElseStaysUnderTheCursor()
+        {
+            var game = New();
+            var house = game.Types.Get("enghou");
+            var (sx, sz) = game.Map.Starts[game.Human];
+            var (px, pz) = FindValidSpot(game, house, sx, sz, 5);
+            var edge = house.MaskCells(px, pz).OrderBy(c => c.X).ThenBy(c => c.Z).First();   // a unit on the leftmost cell blocks the spot
+            var blocker = game.World.Spawn(game.Peasant, game.Human, edge.X, edge.Z);
+            var adjusted = game.CheckPlacement(house, px, pz);
+            Assert.True(adjusted.Valid, adjusted.Reason);
+            Assert.NotEqual((px, pz), (adjusted.X, adjusted.Z));
+            Assert.True(System.Math.Abs(adjusted.X - px) <= 1 && System.Math.Abs(adjusted.Z - pz) <= 1);
+            game.World.Kill(blocker);
+
+            // nothing fits (outside the map): invalid, and the position is the raw cursor, not a snapped spot
+            var terrain = game.Map.Terrain;
+            var lost = game.CheckPlacement(house, terrain.Width + 0.13f, 0.07f);
+            Assert.False(lost.Valid);
+            Assert.Equal(terrain.Width + 0.13f, lost.X, 3);
+            Assert.Equal(0.07f, lost.Z, 3);
+        }
+
+        [SkirmishFact]
         public void TheHumanBuildsATownCentreAndTrainsFromIt()
         {
             var game = New();
@@ -192,12 +215,12 @@ namespace Hussars.Tests
             // a placed building blocks a second one on the same footprint
             Assert.False(game.CheckPlacement(house, site.X, site.Z).Valid);
 
-            // a unit standing on the candidate spot blocks it
+            // a unit standing on the candidate spot refuses it (the check is at the snapped spot: the adjusted one is another position)
             var (qx, qz) = FindValidSpot(game, house, sx, sz, 20);
             Assert.True(game.CheckPlacement(house, qx, qz).Valid);
             var blocker = game.World.Spawn(game.Peasant, game.Human, qx, qz);
-            Assert.False(game.CheckPlacement(house, qx, qz).Valid);
-            game.World.Kill(blocker);
+            var around = game.CheckPlacement(house, qx, qz);
+            Assert.False(around.Valid && around.X == qx && around.Z == qz);            game.World.Kill(blocker);
             Assert.True(game.CheckPlacement(house, qx, qz).Valid);
 
             var terrain = game.Map.Terrain;

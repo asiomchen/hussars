@@ -15,6 +15,13 @@ Shader "Hussars/Actor"
         _BoneTex("Bone texture (_GPUSKIN)", 2D) = "black" {}
         _Anim("Clip: first frame, frame count, phase, speed (_GPUSKIN)", Vector) = (0, 1, 0, 1)
         [Enum(UnityEngine.Rendering.CullMode)] _Cull("Cull (Back = fcCull, Off = fcNoCull)", Float) = 2
+        // placement ghost (_GHOST): the building drawn translucent, its alpha pulsing between x and y every z seconds; rgb = colour multiplier, emission added (original: miscext2/unit.script blink modes)
+        _GhostMul("Ghost colour multiplier", Color) = (0.8, 0.8, 0.8, 1)
+        _GhostEmit("Ghost emission", Color) = (0, 0, 0, 0)
+        _GhostAlpha("Ghost alpha: min, max, period (s)", Vector) = (0.35, 0.5, 0.656, 0)
+        [HideInInspector] _SrcBlend("Src blend", Float) = 1
+        [HideInInspector] _DstBlend("Dst blend", Float) = 0
+        [HideInInspector] _ZWrite("ZWrite", Float) = 1
     }
     SubShader
     {
@@ -25,6 +32,7 @@ Shader "Hussars/Actor"
         // multi_compile, not shader_feature: materials are built at run time from the user's install, so a shader_feature
         // variant that no asset in the build uses would be stripped.
         #pragma multi_compile_local_fragment _ _ALPHATEST_ON
+        #pragma multi_compile_local_fragment _ _GHOST
         #pragma multi_compile_local _ _GPUSKIN
         #pragma multi_compile _ DOTS_INSTANCING_ON
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
@@ -36,6 +44,9 @@ Shader "Hussars/Actor"
             float4 _PlayerColor;
             float4 _Anim; // _GPUSKIN: x = clip first frame, y = frame count, z = phase (frames), w = speed multiplier
             float _Cutoff;
+            float4 _GhostMul;
+            float4 _GhostEmit;
+            float4 _GhostAlpha;
         CBUFFER_END
 
         // Per-instance overrides for Entities Graphics (components with [MaterialProperty("_PlayerColor")] / "_Anim").
@@ -91,6 +102,8 @@ Shader "Hussars/Actor"
             Name "ForwardLit"
             Tags { "LightMode" = "UniversalForward" }
             Cull [_Cull]
+            Blend [_SrcBlend] [_DstBlend]
+            ZWrite [_ZWrite]
 
             HLSLPROGRAM
             #pragma vertex vert
@@ -137,7 +150,13 @@ Shader "Hussars/Actor"
                 half3 light = l.color * (saturate(dot(n, l.direction)) * l.shadowAttenuation) + unity_AmbientSky.rgb;
                 // Scenery and units deep under the cloud bank are hidden, so no silhouettes show through thick fog.
                 clip(HussarsFogVisibility(i.posWS) - 0.30h);
+            #ifdef _GHOST
+                half pulse = 0.5h + 0.5h * sin(_Time.y * 6.2831853h / max(_GhostAlpha.z, 0.01h));
+                half4 ghost = HussarsFogApply(half4(albedo * light * _GhostMul.rgb + _GhostEmit.rgb, 1), i.posWS);
+                return half4(ghost.rgb, lerp(_GhostAlpha.x, _GhostAlpha.y, pulse));
+            #else
                 return HussarsFogApply(half4(albedo * light, 1), i.posWS);
+            #endif
             }
             ENDHLSL
         }

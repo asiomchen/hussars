@@ -596,7 +596,7 @@ namespace Hussars.Sim
                 if (goal < 0 || cell < 0) { u.HasGoal = false; return; }
                 if (cell != goal)
                 {
-                    var field = grid.Field(goal);
+                    var field = grid.Field(goal, cell);
                     var next = grid.NextCell(field, cell);
                     if (next < 0) { u.HasGoal = false; return; }   // no way there
                     (tx, tz) = grid.CentreOf(next);

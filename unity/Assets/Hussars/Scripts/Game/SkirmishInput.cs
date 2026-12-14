@@ -227,45 +227,8 @@ namespace Hussars.Game
 
         // The original marks a selection with a white circle on the ground (selectionproperty in objects/ref/refunit.prop and refbuilding.prop:
         // SelectionOption stoCircle, SelectionSize 0.5 for units and 1 for buildings with SelectionAutoScale, SelectionTerrainCollide, SelectionWidth 0.1,
-        // colour white), nothing else. shortcut: units get a ring of radius 0.5; buildings one just outside their builder points (the footprint outline).
+        // colour white), nothing else. shortcut: units get a ring of radius 0.5; buildings one that holds their footprint mask.
         private Material? _lineMaterial;
-
-        /// <summary>
-        /// The building's footprint mask cells projected on the terrain: translucent green when the placement is valid,
-        /// red when invalid, with a brighter cell outline (docs/behavior/buildings.md "Collision footprint and mask").
-        /// </summary>
-        private void DrawFootprint(UnitType type, Vector2 at, bool valid)
-        {
-            _lineMaterial ??= Shader.Find("Hidden/Internal-Colored") is Shader lineShader ? new Material(lineShader) { hideFlags = HideFlags.HideAndDontSave } : null;
-            if (_lineMaterial == null) return;
-            var cells = type.MaskCells(at.x, at.y);
-            if (cells.Length == 0) cells = new[] { (at.x, at.y) };
-            var fill = valid ? new Color(0.25f, 1f, 0.3f, 0.32f) : new Color(1f, 0.2f, 0.15f, 0.38f);
-            var edge = valid ? new Color(0.45f, 1f, 0.4f, 0.9f) : new Color(1f, 0.35f, 0.25f, 0.95f);
-            _lineMaterial.SetPass(0);
-            GL.PushMatrix();
-            GL.LoadPixelMatrix();
-            const float half = 0.25f;
-            foreach (var (cx, cz) in cells)
-            {
-                var p00 = ScreenPoint(cx - half, cz - half); var p10 = ScreenPoint(cx + half, cz - half);
-                var p11 = ScreenPoint(cx + half, cz + half); var p01 = ScreenPoint(cx - half, cz + half);
-                if (p00.z <= 0 || p10.z <= 0 || p11.z <= 0 || p01.z <= 0) continue;
-                GL.Begin(GL.QUADS);
-                GL.Color(fill);
-                GL.Vertex3(p00.x, p00.y, 0); GL.Vertex3(p10.x, p10.y, 0); GL.Vertex3(p11.x, p11.y, 0); GL.Vertex3(p01.x, p01.y, 0);
-                GL.End();
-                GL.Begin(GL.LINES);
-                GL.Color(edge);
-                GL.Vertex3(p00.x, p00.y, 0); GL.Vertex3(p10.x, p10.y, 0);
-                GL.Vertex3(p10.x, p10.y, 0); GL.Vertex3(p11.x, p11.y, 0);
-                GL.Vertex3(p11.x, p11.y, 0); GL.Vertex3(p01.x, p01.y, 0);
-                GL.Vertex3(p01.x, p01.y, 0); GL.Vertex3(p00.x, p00.y, 0);
-                GL.End();
-            }
-            GL.PopMatrix();
-            Vector3 ScreenPoint(float x, float z) => _camera.WorldToScreenPoint(new Vector3(x, _map.HeightAt(x, z) + 0.08f, z));
-        }
 
         private void DrawRings()
         {
@@ -282,8 +245,10 @@ namespace Hussars.Game
                 GL.Color(new Color(1, 1, 1, u.Type.IsBuilding ? 0.7f : 0.4f));   // soft: the original ring is thin against the ground
                 if (u.Type.IsBuilding)
                 {
-                    radius = 3f;
-                    foreach (var p in u.Type.BuilderPoints) radius = Mathf.Max(radius, Mathf.Sqrt(p.X * p.X + p.Z * p.Z) + 0.4f);
+                    radius = 1.5f;
+                    // the circle that holds the footprint: the farthest mask cell (a cell is 0.5 tiles) from the centre; without a mask, outside the builder points
+                    foreach (var (cx, cz) in u.Type.MaskCells(u.X, u.Z)) radius = Mathf.Max(radius, Mathf.Sqrt((cx - u.X) * (cx - u.X) + (cz - u.Z) * (cz - u.Z)) + 0.25f);
+                    if (u.Type.Mask.Length == 0) foreach (var p in u.Type.BuilderPoints) radius = Mathf.Max(radius, Mathf.Sqrt(p.X * p.X + p.Z * p.Z) + 0.4f);
                 }
                 Vector3 previous = default;
                 for (var i = 0; i <= segments; i++)
@@ -311,20 +276,17 @@ namespace Hussars.Game
             if (Event.current.type == EventType.Repaint)
             {
                 DrawRings();
-                if (_placing != null && GhostOnMap) DrawFootprint(_placing, GhostAt, GhostValid);
                 if (_dragging)
                 {
                     var m = (Vector2)Input.mousePosition;
                     if ((m - _dragStart).magnitude >= DragThreshold)
                         Rectangle(Rect.MinMaxRect(Mathf.Min(_dragStart.x, m.x), h - Mathf.Max(_dragStart.y, m.y), Mathf.Max(_dragStart.x, m.x), h - Mathf.Min(_dragStart.y, m.y)), new Color(0.3f, 1, 0.3f, 0.9f));
                 }
-                if (_placing != null)
+                // the original shows the ghost and nothing else; the reason a spot is refused is our addition
+                if (_placing != null && GhostOnMap && !GhostValid)
                 {
                     var m = Input.mousePosition;
-                    var hint = GhostOnMap && !GhostValid
-                        ? $"{GhostReason} - Esc cancels"
-                        : "click to place, Esc cancels (Shift keeps placing)";
-                    GUI.Label(new Rect(m.x + 16, h - m.y - 8, 460, 24), $"{_game.Types.DisplayName(_placing.Sid)}: {hint}", _label);
+                    GUI.Label(new Rect(m.x + 16, h - m.y - 8, 460, 24), GhostReason, _label);
                 }
             }
             DrawPanel();

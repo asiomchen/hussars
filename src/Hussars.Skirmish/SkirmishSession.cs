@@ -211,12 +211,54 @@ namespace Hussars.Skirmish
         {
             if (!type.IsBuilding) return new PlacementCheck(false, x, z, "not a building");
             var (sx, sz) = SnapPlacement(type, x, z);
+            var here = CheckAt(type, sx, sz);
+            if (here.Valid || MineResource(type) != 0) return here;
+            // _misc_GetAdjustedBuildingPos: when the snapped spot is no good, the 24 spots within a tile are tried in the script's order
+            // (a mine is not adjusted: it sits on its deposit or nowhere); when none fits, the ghost stays under the cursor, unsnapped.
+            foreach (var (dx, dz) in AdjustOffsets)
+            {
+                var moved = CheckAt(type, sx + dx, sz + dz);
+                if (moved.Valid) return moved;
+            }
+            return new PlacementCheck(false, x, z, here.Reason);
+        }
+
+        private static readonly (float X, float Z)[] AdjustOffsets =
+        {
+            (-0.5f, 0), (0.5f, 0), (0, -0.5f), (0, 0.5f), (-0.5f, -0.5f), (-0.5f, 0.5f), (0.5f, -0.5f), (0.5f, 0.5f),
+            (-1, 0), (1, 0), (0, -1), (0, 1),
+            (-1, -0.5f), (-1, 0.5f), (-0.5f, -1), (0.5f, -1), (1, -0.5f), (1, 0.5f), (-0.5f, 1), (0.5f, 1),
+            (-1, -1), (-1, 1), (1, -1), (1, 1),
+        };
+
+        /// <summary><c>_misc_CanPlaceBuilding</c> for a building whose centre is already snapped.</summary>
+        private PlacementCheck CheckAt(UnitType type, float sx, float sz)
+        {
             var cells = type.MaskCells(sx, sz);
             if (cells.Length == 0) cells = new[] { (sx, sz) };
             var terrain = Map.Terrain;
             var grid = World.Grid;
             float halfW = terrain.Width * 0.5f, halfH = terrain.Height * 0.5f;
             float minH = float.MaxValue, maxH = float.MinValue;
+            // runs every frame under the cursor: look at the few things near the footprint, not at every tree and unit of the map
+            float x0 = float.MaxValue, x1 = float.MinValue, z0 = float.MaxValue, z1 = float.MinValue;
+            foreach (var (cx, cz) in cells) { x0 = Math.Min(x0, cx); x1 = Math.Max(x1, cx); z0 = Math.Min(z0, cz); z1 = Math.Max(z1, cz); }
+            var nearResources = new List<ResourceNode>();
+            foreach (var r in World.Resources)
+                if (!r.Gone && r.Type != PlayerState.Wood && r.X > x0 - 1f && r.X < x1 + 1f && r.Z > z0 - 1f && r.Z < z1 + 1f) nearResources.Add(r);
+            var nearUnits = new List<Unit>();
+            foreach (var u in World.Units)
+                if (!u.Dead && u.X > x0 - 0.26f && u.X < x1 + 0.26f && u.Z > z0 - 0.26f && u.Z < z1 + 0.26f) nearUnits.Add(u);
+            // another building's footprint cells block the same cells of this one (the largest mask is about 3.5 tiles from its centre)
+            // shortcut: no clearance round buildings (the original rejects any collision tag within 1 tile, engine meaning still open in buildings.md)
+            var taken = new HashSet<(int, int)>();
+            foreach (var (cx, cz) in cells) taken.Add(((int)Math.Floor(cx * 2), (int)Math.Floor(cz * 2)));
+            foreach (var b in World.Units)
+            {
+                if (b.Dead || !b.Type.IsBuilding || b.X < x0 - 4.5f || b.X > x1 + 4.5f || b.Z < z0 - 4.5f || b.Z > z1 + 4.5f) continue;
+                foreach (var (bx, bz) in b.Type.MaskCells(b.X, b.Z))
+                    if (taken.Contains(((int)Math.Floor(bx * 2), (int)Math.Floor(bz * 2)))) return new PlacementCheck(false, sx, sz, "occupied by a unit or building");
+            }
             foreach (var (cx, cz) in cells)
             {
                 if (Math.Abs(cx) > halfW || Math.Abs(cz) > halfH) return new PlacementCheck(false, sx, sz, "outside the map");
@@ -224,15 +266,14 @@ namespace Hussars.Skirmish
                 var h = terrain.HeightAt(cx, cz);
                 if (h < minH) minH = h;
                 if (h > maxH) maxH = h;
-                foreach (var r in World.Resources)
+                foreach (var r in nearResources)
                 {
-                    if (r.Gone || r.Type == PlayerState.Wood) continue;
                     var dist = r.IsField ? 1.0f : r.Type == PlayerState.Stone ? 0.95f : 0f;
                     if (dist > 0 && Math.Abs(r.X - cx) < dist && Math.Abs(r.Z - cz) < dist)
                         return new PlacementCheck(false, sx, sz, r.IsField ? "too close to a field" : "too close to stone");
                 }
-                foreach (var u in World.Units)
-                    if (!u.Dead && Math.Abs(u.X - cx) < 0.26f && Math.Abs(u.Z - cz) < 0.26f)
+                foreach (var u in nearUnits)
+                    if (Math.Abs(u.X - cx) < 0.26f && Math.Abs(u.Z - cz) < 0.26f)
                         return new PlacementCheck(false, sx, sz, "occupied by a unit or building");
             }
             if (maxH - minH > 0.275f) return new PlacementCheck(false, sx, sz, "ground is too steep");

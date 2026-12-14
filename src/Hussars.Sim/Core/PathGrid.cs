@@ -23,7 +23,7 @@ namespace Hussars.Sim
         private readonly bool[] _blocked;
         private byte[]? _tags;
         private readonly Dictionary<int, PathGrid> _water = new Dictionary<int, PathGrid>();
-        private readonly Dictionary<int, int[]> _fields = new Dictionary<int, int[]>();
+        private readonly Dictionary<int, FieldSearch> _fields = new Dictionary<int, FieldSearch>();
 
         /// <param name="blocked">Row-major by z: index cz * width + cx, cell (0,0) at world (-width/4, -height/4).</param>
         public PathGrid(int width, int height, bool[] blocked)
@@ -83,38 +83,68 @@ namespace Hussars.Sim
             return c < 0 || _blocked[c];
         }
 
-        /// <summary>Cost to reach <paramref name="goal"/> from every cell (Dijkstra, 8 neighbours, no corner cutting); cached per goal.</summary>
-        public int[] Field(int goal)
+        /// <summary>
+        /// Cost to reach <paramref name="goal"/> from every cell (Dijkstra, 8 neighbours, no corner cutting); cached per goal.
+        /// The search is resumable: it settles only as far as <paramref name="need"/> (a cell; -1 = the whole map), so a walker 20 tiles
+        /// from its goal does not pay for the whole 640 x 640 grid. Settled cells hold their final cost; the rest must not be read
+        /// (<see cref="NextCell"/> only looks at cells cheaper than the one asked about, and those are settled).
+        /// </summary>
+        public int[] Field(int goal, int need = -1)
         {
-            if (_fields.TryGetValue(goal, out var field)) return field;
-            // shortcut: the cache is dropped whole when it grows; an LRU or shared hierarchical fields when many goals are live (P7 orders)
-            if (_fields.Count >= 64) _fields.Clear();
-            field = new int[_blocked.Length];
-            for (var i = 0; i < field.Length; i++) field[i] = Unreachable;
-            var open = new SortedSet<(int Cost, int Cell)>();
-            field[goal] = 0;
-            open.Add((0, goal));
-            while (open.Count > 0)
+            if (!_fields.TryGetValue(goal, out var search))
             {
-                var (cost, cell) = open.Min;
-                open.Remove(open.Min);
-                if (cost > field[cell]) continue;
-                int cx = cell % Width, cz = cell / Width;
-                foreach (var (dx, dz, step) in Neighbours)
-                {
-                    int nx = cx + dx, nz = cz + dz;
-                    if (nx < 0 || nz < 0 || nx >= Width || nz >= Height) continue;
-                    var n = nz * Width + nx;
-                    if (_blocked[n] || (dx != 0 && dz != 0 && (_blocked[cz * Width + nx] || _blocked[nz * Width + cx]))) continue;
-                    var c = cost + step;
-                    if (c >= field[n]) continue;
-                    open.Remove((field[n], n));
-                    field[n] = c;
-                    open.Add((c, n));
-                }
+                // shortcut: the cache is dropped whole when it grows; an LRU or shared hierarchical fields when many goals are live (P7 orders)
+                if (_fields.Count >= 64) _fields.Clear();
+                _fields[goal] = search = new FieldSearch(_blocked.Length, goal);
             }
-            _fields[goal] = field;
-            return field;
+            Expand(search, need);
+            return search.Cost;
+        }
+
+        private sealed class FieldSearch
+        {
+            public readonly int[] Cost;
+            public readonly List<int>[] Bucket = new List<int>[Diagonal + 1];   // Dial's queue: costs in the frontier differ by at most 7
+            public int Level = -1;   // every cell of true cost <= Level is settled
+            public int Pending = 1;  // queued entries, stale ones included
+
+            public FieldSearch(int cells, int goal)
+            {
+                Cost = new int[cells];
+                Array.Fill(Cost, Unreachable);
+                for (var i = 0; i < Bucket.Length; i++) Bucket[i] = new List<int>();
+                Cost[goal] = 0;
+                Bucket[0].Add(goal);
+            }
+        }
+
+        private void Expand(FieldSearch s, int need)
+        {
+            while (s.Pending > 0 && (need < 0 || s.Cost[need] > s.Level))
+            {
+                var level = ++s.Level;
+                var list = s.Bucket[level % s.Bucket.Length];
+                for (var k = 0; k < list.Count; k++)   // steps are >= 5, so nothing lands in the list being read
+                {
+                    var cell = list[k];
+                    if (s.Cost[cell] != level) continue;   // a cheaper way was found after this entry was queued
+                    int cx = cell % Width, cz = cell / Width;
+                    foreach (var (dx, dz, step) in Neighbours)
+                    {
+                        int nx = cx + dx, nz = cz + dz;
+                        if (nx < 0 || nz < 0 || nx >= Width || nz >= Height) continue;
+                        var n = nz * Width + nx;
+                        if (_blocked[n] || (dx != 0 && dz != 0 && (_blocked[cz * Width + nx] || _blocked[nz * Width + cx]))) continue;
+                        var c = level + step;
+                        if (c >= s.Cost[n]) continue;
+                        s.Cost[n] = c;
+                        s.Bucket[c % s.Bucket.Length].Add(n);
+                        s.Pending++;
+                    }
+                }
+                s.Pending -= list.Count;
+                list.Clear();
+            }
         }
 
         /// <summary>The neighbour of <paramref name="cell"/> that is cheapest towards the goal, or -1 when none is (unreachable or already there).</summary>

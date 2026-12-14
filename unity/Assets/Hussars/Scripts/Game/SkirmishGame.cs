@@ -36,6 +36,7 @@ namespace Hussars.Game
             public float RemoveAt;
             public float Scale = 1;
             public float BaseYaw;
+            public float Yaw;   // what is drawn: eases towards the simulation's facing (see Smooth)
             public int Stage;
         }
 
@@ -156,18 +157,20 @@ namespace Hussars.Game
             return p;
         }
 
-        private readonly Dictionary<string, string?> _propPaths = new Dictionary<string, string?>();
+        private Dictionary<string, string>? _propPaths;
 
         /// <summary>Default scale and roll angle from the object's .prop (DefaultScale.X, DefaultRollAngle); units and trees keep 1 and 0 when it has none.</summary>
         private (float Scale, float Yaw) ScaleAndYaw(string sid, bool building)
         {
-            if (!_propPaths.TryGetValue(sid, out var path))
+            if (_propPaths == null)
             {
+                _propPaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 var root = Path.Combine(_install.DataDir, "objects");
-                path = Directory.Exists(root) ? Directory.EnumerateFiles(root, sid + ".prop", SearchOption.AllDirectories).FirstOrDefault() : null;
-                _propPaths[sid] = path;
+                if (Directory.Exists(root))
+                    foreach (var file in Directory.EnumerateFiles(root, "*.prop", SearchOption.AllDirectories))
+                        _propPaths.TryAdd(Path.GetFileNameWithoutExtension(file), file);
             }
-            if (path == null) return (building ? 0.5f : 1f, 0f);
+            if (!_propPaths.TryGetValue(sid, out var path)) return (building ? 0.5f : 1f, 0f);
             var text = File.ReadAllText(path);
             float Read(string key, float fallback) =>
                 float.TryParse(Regex.Match(text, key + @"\s*=\s*(-?[\d.]+)").Groups[1].Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v) ? v : fallback;
@@ -301,16 +304,18 @@ namespace Hussars.Game
                     if (p.Actor == null) { _visuals[u] = new Visual { Unit = u, RemoveAt = float.MaxValue }; continue; }
                     var colour = PlayerColours[u.Player % PlayerColours.Length];
                     v = new Visual { Unit = u, Actor = p.Actor, Scale = p.Scale, BaseYaw = p.BaseYaw, Stage = stage };
-                    v.Entities = Spawn(p, Position(map, u), Yaw(v), v.Scale, colour, UnityEngine.Random.value * p.Actor.FrameCount);
+                    v.Yaw = Yaw(v);
+                    v.Entities = Spawn(p, Position(map, u), v.Yaw, v.Scale, colour, UnityEngine.Random.value * p.Actor.FrameCount);
                     _visuals[u] = v;
                 }
                 if (v.Entities.Length == 0) continue;
                 if (u.Dead && v.RemoveAt == 0) v.RemoveAt = Time.time + CorpseSeconds;
                 var activity = u.Activity;
+                Smooth(v);
                 for (var i = 0; i < v.Entities.Length; i++)
                 {
                     var mesh = i == 0 ? v.Actor : v.Actor.Attached[i - 1];
-                    _em.SetComponentData(v.Entities[i], new LocalToWorld { Value = float4x4.TRS(Position(map, u), quaternion.RotateY(math.radians(Yaw(v))), v.Scale) });
+                    _em.SetComponentData(v.Entities[i], new LocalToWorld { Value = float4x4.TRS(Position(map, u), quaternion.RotateY(math.radians(v.Yaw)), v.Scale) });
                     if (activity != v.Last) _em.SetComponentData(v.Entities[i], new AnimParams { Value = UnitInstancing.Anim(mesh, ClipFor(mesh, u, activity), UnityEngine.Random.value * mesh.FrameCount) });
                 }
                 v.Last = activity;
@@ -329,6 +334,14 @@ namespace Hussars.Game
         /// <summary>Models face -z at rest; the simulation's facing is counter-clockwise from +x.</summary>
         private static float Yaw(Visual v) => v.Unit.Type.IsBuilding ? v.BaseYaw : 270 - v.Unit.Facing * Mathf.Rad2Deg;   // the models face -z at rest (peasants walked backwards with 90)
 
+        /// <summary>
+        /// The simulation walks a flow field of half-tile cells, so a walker's facing flips between straight and diagonal every few ticks
+        /// (peasants wobbled as they walked). The drawn yaw eases towards it (about 0.2 s), which averages the flips out.
+        /// shortcut: a visual fix; the simulation's own steering stays as it is until the pathing gets smoothed track points.
+        /// </summary>
+        private static void Smooth(Visual v) =>
+            v.Yaw = v.Unit.Type.IsBuilding ? v.BaseYaw : Mathf.LerpAngle(v.Yaw, Yaw(v), 1 - Mathf.Exp(-5f * Time.deltaTime));
+
         private static string ClipFor(GpuActor mesh, Unit u, UnitActivity activity)
         {
             var want = activity switch
@@ -345,27 +358,58 @@ namespace Hussars.Game
             return "idle";
         }
 
-        private string? _ghostSid;
+        private string? _ghostKey;
         private Entity[] _ghost = Array.Empty<Entity>();
+        private readonly Dictionary<string, Prototype> _ghostPrototypes = new Dictionary<string, Prototype>();
 
-        /// <summary>The building about to be placed follows the snapped cursor; the footprint under it is green/red in SkirmishInput.
-        /// shortcut: the ghost mesh is opaque (the instancing shader has no transparency yet); red footprint marks an invalid spot.</summary>
+        /// <summary>
+        /// The placement ghost is the building itself, translucent with its alpha pulsing: grey when it can be placed, red when not
+        /// (docs/behavior/buildings.md "Placement call chain" step 4: the original's blink modes, unit.script _unit_DoConstructionBlinkGameObject).
+        /// </summary>
+        private Prototype GhostPrototype(string sid, bool valid)
+        {
+            var key = sid + (valid ? "+" : "-");
+            if (_ghostPrototypes.TryGetValue(key, out var ghost)) return ghost;
+            var basis = PrototypeFor(sid, true);
+            ghost = new Prototype { Scale = basis.Scale, BaseYaw = basis.BaseYaw };
+            if (basis.Actor != null)
+            {
+                // can build: alpha 0.35..0.5, no emission; cannot build: red (0.9, 0.2, 0.1), alpha 0.45..0.5, emission; one pulse per 0.525 * 1.25 s
+                var material = new Material(basis.Actor.Material) { name = sid + (valid ? " ghost" : " ghost (blocked)") };
+                material.EnableKeyword("_GHOST");
+                material.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+                material.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+                material.SetFloat("_ZWrite", 0);
+                material.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+                material.SetShaderPassEnabled("ShadowCaster", false);
+                material.SetColor("_GhostMul", valid ? new Color(0.8f, 0.8f, 0.8f) : new Color(0.9f, 0.25f, 0.15f));
+                material.SetColor("_GhostEmit", valid ? Color.black : new Color(0.35f, 0.05f, 0.02f));
+                material.SetVector("_GhostAlpha", valid ? new Vector4(0.35f, 0.5f, 0.656f, 0) : new Vector4(0.45f, 0.5f, 0.656f, 0));
+                ghost.Actor = new GpuActor { Sid = sid, Mesh = basis.Actor.Mesh, Material = material, FrameCount = basis.Actor.FrameCount, Clips = basis.Actor.Clips };
+                ghost.Entities = new[] { UnitInstancing.CreatePrototype(_em, ghost.Actor) };
+            }
+            _ghostPrototypes[key] = ghost;
+            return ghost;
+        }
+
+        /// <summary>The building about to be placed follows the snapped (or, when nothing fits, the raw) cursor.</summary>
         private void UpdateGhost()
         {
-            var sid = _input.Placing != null && _input.GhostOnMap ? _input.Placing.Sid : null;
-            if (sid != _ghostSid)
+            var placing = _input.Placing != null && _input.GhostOnMap ? _input.Placing : null;
+            var key = placing == null ? null : placing.Sid + (_input.GhostValid ? "+" : "-");
+            if (key != _ghostKey)
             {
                 foreach (var e in _ghost) _em.DestroyEntity(e);
                 _ghost = Array.Empty<Entity>();
-                _ghostSid = sid;
-                if (sid != null)
+                _ghostKey = key;
+                if (placing != null)
                 {
-                    var p = PrototypeFor(sid, true);
+                    var p = GhostPrototype(placing.Sid, _input.GhostValid);
                     if (p.Actor != null) _ghost = Spawn(p, float3.zero, p.BaseYaw, p.Scale, PlayerColours[_game.Human % PlayerColours.Length], 0);
                 }
             }
-            if (sid == null || _ghost.Length == 0) return;
-            var proto = PrototypeFor(sid, true);
+            if (placing == null || _ghost.Length == 0) return;
+            var proto = GhostPrototype(placing.Sid, _input.GhostValid);
             var at = _input.GhostAt;
             var pos = new Vector3(at.x, _game.Map.Terrain.HeightAt(at.x, at.y), at.y);
             foreach (var e in _ghost) _em.SetComponentData(e, new LocalToWorld { Value = float4x4.TRS(pos, quaternion.RotateY(math.radians(proto.BaseYaw)), proto.Scale) });
