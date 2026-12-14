@@ -292,7 +292,8 @@ namespace Hussars.AI
                 if (missing <= 0) continue;
                 // shortcut: the original also takes wood and stone gatherers near the centre; here at least half of the peasants not on food stay on wood and stone, or the wood runs out and nothing more gets built
                 var gatherers = peasants.Where(p => (p.GatheringType == PlayerState.Wood || p.GatheringType == PlayerState.Stone) && Dist(p.X, p.Z, _start.X, _start.Z) < 25).ToList();
-                var keep = (peasants.Count(p => p.GatheringType == PlayerState.Wood || p.GatheringType == PlayerState.Stone) + peasants.Count(p => p.MineSite != null)) / 2;
+                var inside = _world.Units.Where(m => m.Player == _player && !m.Dead && m.Type.Usage == 7).Sum(m => m.InsideCount);
+                var keep = (peasants.Count(p => p.GatheringType == PlayerState.Wood || p.GatheringType == PlayerState.Stone) + peasants.Count(p => p.MineSite != null) + inside) * 3 / 5;   // the peasants inside mines count too: 60 % of the non-food peasants stay on wood and stone
                 var spare = Math.Max(0, gatherers.Count - keep);
                 var pool = free.Concat(gatherers.Take(spare)).Take(missing).ToList();
                 foreach (var u in pool) { _world.Enter(u, mine); free.Remove(u); }
