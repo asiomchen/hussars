@@ -17,6 +17,7 @@ param(
     [string] $GameFolder,
     [string[]] $Scenario = @('e_gather_wood', 'e_gather_stone'),
     [int] $Runs = 3,
+    [int] $FirstRun = 1,   # skip rows already recorded
     [double] $Minutes = 0,   # override the row's minutes (a short debugging run)
     [int] $Speed = 14   # SetTimeSpeedFactor: 10 is normal speed; the progress loop's own caps (7, 10, 14) are patched to this number
 )
@@ -34,7 +35,7 @@ if (Get-Process editor, cossacks -ErrorAction SilentlyContinue) { throw 'Close C
 
 $economyCsv = Join-Path $PSScriptRoot '../../tests/parity/economy.csv'
 $cases = Get-Content -LiteralPath $economyCsv | Where-Object { $_ -notmatch '^#' } | ConvertFrom-Csv |
-    Where-Object { $_.scenario -in $Scenario -and [int]$_.run -le $Runs }
+    Where-Object { $_.scenario -in $Scenario -and [int]$_.run -le $Runs -and [int]$_.run -ge $FirstRun }
 if (!$cases) { throw 'No gather rows.' }
 
 $setup = Get-Content (Join-Path $PSScriptRoot 'scripts/editor.inc/paritysetup.inc') |
