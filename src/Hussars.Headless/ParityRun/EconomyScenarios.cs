@@ -51,7 +51,8 @@ namespace Hussars.Headless.ParityRun
             var mine = mineSid != "" ? Type(data, nation, mineSid) : BuildingByUsage(data, nation, 7) ?? throw new ArgumentException("no mine type");
             var world = new World(seed);
             var m = world.Spawn(mine, 0, 0, 0);
-            for (var i = 0; i < inside; i++) world.Enter(world.Spawn(peasant, 0, 1, 0), m);
+            // the original's runs start the peasants like ParitySetup does: ten wide, 0.6 apart, 5 tiles from the mine
+            for (var i = 0; i < inside; i++) world.Enter(world.Spawn(peasant, 0, -(5 + i / 10 * 0.6f), (i % 10 - 4.5f) * 0.6f), m);
             world.Run((int)(minutes * 60 * World.TicksPerSecond));
             return world.Player(0).Gathered.Sum();
         }

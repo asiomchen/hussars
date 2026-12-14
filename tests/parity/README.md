@@ -86,7 +86,7 @@ The replay contains Hussars' unit positions, headings and HP, sampled eight time
 
 **economy.csv**
 - `e_gather_*`: 10 peasants, the resource 6 tiles from the storehouse (food: from a mill's fields), 5 minutes. `per_min` = total / 5. Wood and stone are measured (2 runs, `run-gather.ps1`); food waits for mills and fields (P7).
-- `e_mine_gold_N`: gold mine with N peasants inside, 5 minutes, `per_min` = total / 5. Note the size and rhythm of each income step.
+- `e_mine_gold_N`: gold mine with N peasants inside, 3 minutes (the rate is fixed, so 5 is not needed), `per_min` = total / 3, 2 runs (`run-mine.ps1`). Steps: 2 or 3 gold about every 0.46 s with 3 inside.
 - `e_build_*`: `seconds` from the first hammer hit to the finished building, N peasants (3 runs each; the third came from the builder-count probe).
 - `e_train_*`: `seconds` from ordering to the unit standing, with living places free.
 - `e_price_*`: the price shown when ordering the 1st, 10th and 50th unit (`have` = how many you own). Fill the resource columns that are not zero.

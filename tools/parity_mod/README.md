@@ -98,6 +98,16 @@ Every runner now moves the editor camera to the middle of the test field (`_cont
 - **Next to try:** a saved map made with Advanced > Map Generator (the editor then has real terrain and topology), or an order sent the way a player's click is, through `PlayerExecuteStateByHandle` with `TPlayerArgs.fordtyp`, instead of the direct `_unit_Order*` call. If neither makes the army move, fall back to the scenario editor plus a stopwatch.
 - Undo the overlay by restoring the four backed-up files from `build/parity_backup/` (gitignored) and removing the three parity scripts and the `steam_appid.txt` added for this editor launch.
 
+## Gold mines
+
+`run-mine.ps1` runs the `e_mine_gold_N` rows: N peasants at x = -5, a finished mine (`eurgol`, WriteNew with the buildings race) at the middle. At game time 4 each peasant gets `_unit_ClearOrders` and `_unit_OrderGoInside`, and from then on the progress state calls `_player_ProcessResourceIncome(0, deltatime)` every tick, because the editor does not run the player's income. The gold is read at the order and 3 game minutes later; `-Trace` logs every change of the gold amount.
+
+```powershell
+& .\tools\parity_mod\run-mine.ps1 -GameFolder 'D:\SteamLibrary\steamapps\common\Cossacks 3' -Runs 2 -Speed 40
+```
+
+What it found: the game's own income counter reads 13 for each peasant inside (13 x 32 / 250 = 1.664 gold a second each, 99.8 a minute), and the totals match it: 95.67 and 96 a minute with 1 peasant, 288 with 3, 480.33 with 5 (over 3 minutes, entry included). The gold comes in steps of 2 or 3 about every 0.46 s (the trace samples once per progress tick). The first gold arrives about 7.9 s after the order: the peasants stand 5 tiles away and ours gets inside about 4 s sooner (no door or entry animation, shortcut), which is the 2.3 % by which ours is higher. A run is about 1.5 minutes of real time at speed 40.
+
 ## Gathering
 
 `run-gather.ps1` runs the `e_gather_wood` and `e_gather_stone` rows: ten peasants stand at x = -5, six trees (`leaftree`) or stones (`stones`) at x = -6 and -4.5, a storehouse (`eursto`, the game's WriteNew with the buildings race) at the middle. At game time 3 the progress state creates the storehouse and the resource objects (`CreatePlayerGameObjectHandleByHandle` in the env race, as the map generator does) and sets every tree's hit points to 10 million, since trees are born with random hit points and ours never run out. At game time 4 each peasant gets `_unit_ClearOrders` and `_unit_OrderGainResource` on the first tree. The player's amount is read at the order and 5 game minutes later.
