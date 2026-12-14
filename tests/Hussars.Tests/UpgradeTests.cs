@@ -121,7 +121,8 @@ namespace Hussars.Tests
             Assert.Equal(new[] { 0, 2, 2 }, alive.Type.Protection.Take(3));
             Assert.Equal(2.8f, alive.Type.Weapons[0].Pause, 3);
             Assert.Equal(11f, alive.Type.Weapons[0].RangeMax, 3);
-            Assert.Equal(1.4f, alive.Type.Speed, 3);
+            Assert.Equal(25f / 17f, alive.Type.Speed, 3);   // floor(25 ms * 1 / 1.4) = 17 ms per step, as measured on a frigate (1.47 times as fast)
+            Assert.Equal(1f / 1.4f, alive.Type.SpeedFactor, 4);
             Assert.Equal(25, world.Cost(Musketeer(), 0)[PlayerState.Food]);
         }
 

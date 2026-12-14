@@ -197,6 +197,7 @@ namespace Hussars.Sim
 
         /// <summary>shortcut: measured research takes 16.8 s (15 runs, 16.6 to 17.0) for an upgrade whose record says 15.625 s. Not found in the scripts; modelled as a wait before progress starts (fitted).</summary>
         public const float ResearchStartDelay = 1.15f;
+        private const float MoveStepIntervalMs = 25, TurnStepIntervalMs = 50;   // refunit.prop moveproperty and rotateproperty
 
         private static int Round(double v) => (int)Math.Round(v, MidpointRounding.AwayFromZero);
 
@@ -279,8 +280,15 @@ namespace Hussars.Sim
                 case UpgradeType.Geology: pl.Geology = true; break;
                 case UpgradeType.Balloon: pl.Balloon = true; break;
                 case UpgradeType.SpeedPerc:
-                    // shortcut: the script keeps a speed factor per type and rescales the step interval of units on the map; here every upgrade multiplies the speed (the script's second one inverts the first's factor)
-                    foreach (var t in Types()) { t.Speed = (float)(t.Speed * (1 + v / 100)); t.TurnRate = (float)(t.TurnRate * (1 + v / 100)); }   // the script scales the move and the turn step interval alike
+                    // the script scales the engine's integer step intervals (move 25 ms, turn 50 ms, refunit.prop) by floor(interval * factor): speed rises by old / new interval
+                    foreach (var t in Types())
+                    {
+                        float Interval(float basis, float factor) => factor == 1 ? basis : (float)Math.Floor(basis * factor);
+                        var factor = 1f / (t.SpeedFactor * (1f + (float)v / 100f));
+                        t.Speed *= Interval(MoveStepIntervalMs, t.SpeedFactor) / Interval(MoveStepIntervalMs, factor);
+                        t.TurnRate *= Interval(TurnStepIntervalMs, t.SpeedFactor) / Interval(TurnStepIntervalMs, factor);
+                        t.SpeedFactor = factor;
+                    }
                     break;
                 case UpgradeType.FieldLifePerc: pl.FieldLife = Round(pl.FieldLife + v); break;
                 case UpgradeType.SingleInsideMine:

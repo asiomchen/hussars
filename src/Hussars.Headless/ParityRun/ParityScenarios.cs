@@ -134,6 +134,15 @@ namespace Hussars.Headless.ParityRun
 
         private static UnitType Dummy() => new UnitType { Sid = "dummy", MaxHp = 10_000_000, Material = 1, Mmask = 2, Kmask = 0 };
 
+        /// <summary>The row's <c>upgrade</c> setting: the player already has it done (the original applies it to the units on the map).</summary>
+        private static void Upgrade(ParityContext ctx, ParityScenario s, World world)
+        {
+            var id = s.Text("upgrade", "");
+            if (id.Length == 0) return;
+            EconomyScenarios.GiveUpgrades(world, ctx.Data, Nation(s), 0);
+            world.GrantUpgrade(0, id);
+        }
+
         private static World NewWorld(ParityContext ctx, int seed)
         {
             var world = new World(seed) { Projectiles = ProjectileType.FromScript(ctx.Data.Weapons) };
@@ -147,6 +156,7 @@ namespace Hussars.Headless.ParityRun
         {
             var world = NewWorld(ctx, seed);
             var u = world.Spawn(Type(ctx, s, s.Text("unit")), 0, 0, 0);
+            Upgrade(ctx, s, world);
             world.Order(u, (float)s.Num("tiles", 20), 0);
             var limit = 600 * World.TicksPerSecond;
             do world.Step(); while (!u.Idle && world.Tick < limit);
@@ -212,6 +222,7 @@ namespace Hussars.Headless.ParityRun
         {
             var world = NewWorld(ctx, seed);
             var ship = world.Spawn(Type(ctx, s, s.Text("unit")), 0, 0, 0, 0);
+            Upgrade(ctx, s, world);
             world.Order(ship, -(float)s.Num("tiles", 20), 0);
             var tolerance = 10 * Math.PI / 180;
             while (Math.Abs(Math.IEEERemainder(ship.Facing - Math.PI, 2 * Math.PI)) > tolerance && world.Time < 300) world.Step();

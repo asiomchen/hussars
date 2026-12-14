@@ -103,6 +103,8 @@ namespace Hussars.Sim
         private const float RunAwayDistance = 3.5f;        // gc_unit_runawaydist
         private const float TurnStepInterval = 0.05f;   // acl TrackPointTurnStep period
         private const float TurnStartDelay = 0.04f;   // shortcut: measured offset of the first step (turn_musketeer rows), not read from the script
+        // shortcut: ships wait longer before their first turn step (inertia, SetCustomCollisionInertia); fitted to the frigate with and without engaca.28 (turn 4.10 s and 2.98 s measured, ours 3.91 and 2.75 without it)
+        private const float ShipTurnStartDelay = 0.24f;
         private const float CorpseAim = 20f;
         /// <summary>Famine (units/unit.inc/nothing.inc): a hungry unit dies when _misc_RandomInt (0..32767) is under 5 on easy difficulty, the editor's default. fitted to 0.14 s (deaths of 300 musketeers in 60 s: 21, 16, 19), the unit state interval itself is not public.</summary>
         private const float FamineCheckInterval = 0.14f;
@@ -145,6 +147,7 @@ namespace Hussars.Sim
         {
             var u = new Unit(_units.Count, TypeFor(type, player), player, x, z, (float)_rng.Next()) { Facing = facing };
             u.NextSearch = u.UniqRnd * 0.15f;   // spreads the first searches like the script's per-unit step
+            if (u.Type.Water) u.TurnClock = -ShipTurnStartDelay;
             u.NextCapture = u.UniqRnd * CaptureFirstCheck;
             _units.Add(u);
             Register(u, +1);
@@ -453,7 +456,7 @@ namespace Hussars.Sim
         private static bool TurnTowards(Unit u, float angle)
         {
             var diff = (float)Math.IEEERemainder(angle - u.Facing, 2 * Math.PI);
-            if (Math.Abs(diff) <= FacingEpsilon) { u.TurnClock = -TurnStartDelay; return true; }
+            if (Math.Abs(diff) <= FacingEpsilon) { u.TurnClock = -(u.Type.Water ? ShipTurnStartDelay : TurnStartDelay); return true; }
             // acl TrackPointTurnStep: the actor turns one step every 50 ms, not smoothly (turning 30 degrees took 1.30 s against 1.09 s straight ahead)
             if (u.Type.TurnRate > 0 && (u.TurnClock += Dt) < TurnStepInterval) return false;
             if (u.Type.TurnRate > 0) u.TurnClock -= TurnStepInterval;

@@ -133,7 +133,6 @@ namespace Hussars.Headless.ParityRun
             for (var r = 1; r < PlayerState.Count; r++) world.Player(0).Res[r] = 1_000_000;
             var parts = probe.Split(':');
             UnitType Of(string sid) => world.TypeFor(Type(data, nation, sid), 0);
-            var baseSpeed = parts[0] == "speed" ? Of(parts[1]).Speed : 0;
             if (!world.Research(academy, upgradeId)) throw new InvalidOperationException($"{upgradeId} can't be researched at once");
             var ticks = 0;
             while (!world.Player(0).UpgradesDone.Contains(upgradeId) && ticks < 120 * World.TicksPerSecond) { world.Run(1); ticks++; }
@@ -143,7 +142,7 @@ namespace Hussars.Headless.ParityRun
                 case "eff": value = world.Player(0).ResEfficiency[ResourceByName(parts[1])]; break;
                 case "damage": value = Of(parts[1]).Weapons.First(w => w.Slot == int.Parse(parts[2])).Damage; break;
                 case "shield": value = Of(parts[1]).Shield; break;
-                case "speed": value = baseSpeed / Of(parts[1]).Speed; break;
+                case "speed": value = Of(parts[1]).SpeedFactor; break;
                 case "fieldlife": value = world.Player(0).FieldLife; break;
                 default: throw new ArgumentException($"unknown probe '{probe}'");
             }

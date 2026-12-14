@@ -67,6 +67,8 @@ namespace Hussars.Sim
         public float MinAttackRadius { get; set; }
         /// <summary>Tiles per second (acl walk step; acl.md).</summary>
         public float Speed { get; set; }
+        /// <summary>TObjBase.speed: the factor speed upgrades put on the move and turn step intervals (1 = none). <c>1 / (factor * (1 + v / 100))</c> per upgrade, so a second one undoes the first.</summary>
+        public float SpeedFactor { get; set; } = 1;
         public int Usage { get; set; }
         public int Material { get; set; } = 1;
         /// <summary>Added to an explosion's radius when it tests this unit (TObjProp.explradius; guns 0.47).</summary>

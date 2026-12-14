@@ -37,3 +37,9 @@ n_frigate_turn,shipturn,unit=frigate;nation=eng;tiles=20,1,Turn within 10 degree
 n_frigate_turn,shipturn,unit=frigate;nation=eng;tiles=20,2,,,,,,,,4.110,
 n_frigate_turn,shipturn,unit=frigate;nation=eng;tiles=20,3,,,,,,,,4.114,
 n_frigate_channel,shipchannel,unit=frigate;nation=eng,1,The frigate stayed at x=-8 for 120 game seconds with a 1-tile opening. It crossed a 12-tile control opening in the same 3-tile land strip.,,,,,,,,0
+n_frigate_speed_upg,walk,unit=frigate;nation=eng;tiles=40;upgrade=engaca.28,1,Same as n_frigate_speed with engaca.28 (+40% ship speed) applied by _player_ApplyUpgrade to the frigate already on the map before the order.,,,,,,24.197,,
+n_frigate_speed_upg,walk,unit=frigate;nation=eng;tiles=40;upgrade=engaca.28,2,,,,,,,24.204,,
+n_frigate_speed_upg,walk,unit=frigate;nation=eng;tiles=40;upgrade=engaca.28,3,,,,,,,24.195,,
+n_frigate_turn_upg,shipturn,unit=frigate;nation=eng;tiles=20;upgrade=engaca.28,1,Same as n_frigate_turn with engaca.28 applied first.,,,,,,,3.029,
+n_frigate_turn_upg,shipturn,unit=frigate;nation=eng;tiles=20;upgrade=engaca.28,2,,,,,,,,3.026,
+n_frigate_turn_upg,shipturn,unit=frigate;nation=eng;tiles=20;upgrade=engaca.28,3,,,,,,,,2.878,

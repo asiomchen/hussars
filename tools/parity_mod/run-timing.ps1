@@ -123,6 +123,18 @@ try {
             $key, $value = $pair.Split('=', 2)
             $settings[$key] = $value
         }
+        $upgradeLines = @()
+        if ($settings.upgrade) {
+            # as the research completion does it: _player_ApplyUpgrade also rescales the step intervals of the player's ships already on the map
+            $upgradeLines = @(
+                "      [*] = ;      var hzupgsid : String = '$($settings.upgrade)';"
+                "      [*] = ;      var hzupgnation : String = '$($settings.nation)';"
+                '      [*] = ;      var hzupgcid : Integer = _country_GetIDBySID(hzupgnation);'
+                '      [*] = ;      var hzupgind : Integer = _country_GetUpgradeIndexByUpgradeID(hzupgcid, hzupgsid, False);'
+                '      [*] = ;      _player_ApplyUpgrade(GetPlayerHandleByIndex(0), 0, hzupgcid, hzupgind, False);'
+                "      [*] = ;      Log('PARITY timing upgraded ' + hzupgsid + ' index=' + IntToStr(hzupgind));"
+            )
+        }
         $isWalk = $case.kind -eq 'walk'
         $isShipTurn = $case.kind -eq 'shipturn'
         $isChannel = $case.kind -eq 'shipchannel'
@@ -202,7 +214,7 @@ try {
         }) + @('      [*] = ;gbool_editor_peacemode := True;')
         Write-Hook $startupPath 'Code : struct.begin' -After -Code $startup
         Write-Hook $progressPath '      [*] = ;gProgress.lastprogresstime := gametime;' -Code (
-            $observe + $orderPrefix + $orders + @('      [*] = ;   end;', '      [*] = ;end;')
+            $observe + $orderPrefix + $upgradeLines + $orders + @('      [*] = ;   end;', '      [*] = ;end;')
         )
 
         $launchTime = [DateTime]::UtcNow
@@ -256,13 +268,14 @@ try {
             $passes = if ($isChannel) { [int]([double]::Parse($events[0].Groups[2].Value, $invariant) -ge 7.5) }
             $firstHit = if (!$isWalk -and !$isShipTurn -and !$isChannel) { [Math]::Round($first, 3) }
             $interval = if ($eventCount -gt 1) { [Math]::Round(($eventTimes[-1] - $eventTimes[0]) / ($eventCount - 1), 3) }
+            $channelWidth = if ($isChannel) { $ChannelWidthTiles }
             [pscustomobject]@{
                 scenario = $case.scenario
                 run = $seed
                 seconds = $seconds
                 turn_s = $turn
                 passes = $passes
-                channel_width = if ($isChannel) { $ChannelWidthTiles }
+                channel_width = $channelWidth
                 first_hit_s = $firstHit
                 interval_s = $interval
                 log = $log.FullName
