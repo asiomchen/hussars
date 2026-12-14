@@ -29,6 +29,22 @@ namespace Hussars.Headless.ParityRun
             _ => throw new ArgumentException($"unknown resource '{name}'"),
         };
 
+        /// <summary>Gives a player the nation's upgrades from the script records (research, effects, unit unlocks); types are looked up and kept per call.</summary>
+        public static UpgradeTable GiveUpgrades(World world, GameData data, string nation, int player)
+        {
+            var n = Nation(data, nation);
+            var table = UpgradeTable.FromScript(n.Country);
+            var types = new System.Collections.Generic.Dictionary<string, UnitType?>();
+            UnitType? Find(string sid)
+            {
+                if (types.TryGetValue(sid, out var t)) return t;
+                try { t = n.Objects.Any(o => o.Sid == sid) ? Type(data, nation, sid) : null; } catch (ArgumentException) { t = null; }
+                return types[sid] = t;
+            }
+            world.SetUpgrades(player, table, Find);
+            return table;
+        }
+
         /// <summary>Peasants gather <paramref name="res"/> from a node <paramref name="dist"/> tiles from the storehouse; food comes from the fields of a mill at the middle, ordered once they have ripened (the original's run starts the peasants at 95 s).</summary>
         public static int Gathered(GameData data, string nation, int res, int peasants, float dist, float minutes, int seed)
         {

@@ -11,7 +11,7 @@ namespace Hussars.Sim
         }
 
         public int Id { get; }
-        public UnitType Type { get; }
+        public UnitType Type { get; internal set; }
         public int Player { get; internal set; }
         public float X { get; internal set; }
         public float Z { get; internal set; }
@@ -74,6 +74,12 @@ namespace Hussars.Sim
         internal Unit? Site;
         internal Unit? SwungAt;   // the site this builder has already swung at (its first swing there starts late)
         internal Queue<UnitType>? Queue;
+        /// <summary>Upgrades this building is researching, in order; the head has taken <see cref="ResearchProgress"/> of its time.</summary>
+        internal Queue<UpgradeType>? Research;
+        internal float ResearchProgress;
+        /// <summary>Individual upgrades done here (TObj.individual.upglevel) and what they added (peasants a mine takes).</summary>
+        public int UpgLevel { get; internal set; }
+        public int AddAbsorber { get; internal set; }
         public Squad? Squad { get; internal set; }
         /// <summary>No job, no order, no target, not inside a building: free for new work.</summary>
         public bool Idle => Job == Job.None && !HasGoal && Target == null && Inside == null && !Type.IsBuilding;
@@ -137,7 +143,7 @@ namespace Hussars.Sim
 
         public Unit Spawn(UnitType type, int player, float x, float z, float facing = 0)
         {
-            var u = new Unit(_units.Count, type, player, x, z, (float)_rng.Next()) { Facing = facing };
+            var u = new Unit(_units.Count, TypeFor(type, player), player, x, z, (float)_rng.Next()) { Facing = facing };
             u.NextSearch = u.UniqRnd * 0.15f;   // spreads the first searches like the script's per-unit step
             u.NextCapture = u.UniqRnd * CaptureFirstCheck;
             _units.Add(u);

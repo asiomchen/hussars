@@ -13,6 +13,10 @@ namespace Hussars.Sim
         /// <summary>gc_obj_weapon_kind_*: indexes the target's protection.</summary>
         public int Kind { get; set; }
         public int Damage { get; set; }
+        /// <summary>TObjBase.weapon.damageinit, the damage upgrades start from; <c>damage = floor((init + static) * (1 + percent / 100))</c>.</summary>
+        public int DamageInit { get; set; }
+        public int DamageStatic { get; set; }
+        public int DamagePercent { get; set; }
         public float RangeMin { get; set; }
         public float RangeMax { get; set; }
         public float DetectMin { get; set; }
@@ -31,6 +35,8 @@ namespace Hussars.Sim
         public int[] Cost { get; set; } = Array.Empty<int>();
         /// <summary>TObjProp.weapon.attmask: when not 0 the weapon is for targets of these kinds only (the fire arrow: buildings, wood, walls).</summary>
         public int AttMask { get; set; }
+
+        public WeaponType Clone() { var c = (WeaponType)MemberwiseClone(); c.Cost = (int[])Cost.Clone(); return c; }
     }
 
     /// <summary>The rules the simulation needs from a unit's script records (<c>_unit_InitBase</c>), typed.</summary>
@@ -110,6 +116,16 @@ namespace Hussars.Sim
 
         public bool Kills(int material) => material >= 0 && material < CanKill.Length && CanKill[material];
 
+        /// <summary>A copy a player's upgrades can change without touching the shared type: arrays and weapons are copied too.</summary>
+        public UnitType Fork()
+        {
+            var copy = (UnitType)MemberwiseClone();
+            copy.Protection = (int[])Protection.Clone();
+            copy.Price = (int[])Price.Clone();
+            copy.Weapons = Weapons.Select(w => w.Clone()).ToArray();
+            return copy;
+        }
+
         /// <summary>A copy that never fights back, for targets in parity scenarios (the original's units stand still on a "do nothing" order).</summary>
         public UnitType Unarmed(int maxHp = 0)
         {
@@ -151,6 +167,7 @@ namespace Hussars.Sim
                     Slot = i,
                     Kind = (int)Num(p, "kind"),
                     Damage = (int)Num(b, "damage"),
+                    DamageInit = (int)Num(b, "damage"),
                     RangeMin = (float)Num(p, "radiusmin"),
                     RangeMax = (float)Num(b, "radiusmax"),
                     DetectMin = (float)Num(p, "detectradiusmin"),

@@ -19,6 +19,20 @@ namespace Hussars.Sim
         public int[] Gathered { get; } = new int[Count];
         /// <summary>Field life upgrade in percent (gPlayer.fieldlife): 100 halves what each hit takes from a field.</summary>
         public int FieldLife { get; set; }
+        /// <summary>Percent of a peasant's load that reaches the stock, by resource (gPlayer.resefficiency for the player's country); upgrades raise it.</summary>
+        public int[] ResEfficiency { get; } = { 100, 100, 100, 100, 100, 100, 100 };
+        /// <summary>The player's country upgrades, and which are done, open to research or under way (null: no upgrades in this game).</summary>
+        public UpgradeTable? Upgrades { get; internal set; }
+        public HashSet<string> UpgradesDone { get; } = new HashSet<string>();
+        public HashSet<string> UpgradesEnabled { get; } = new HashSet<string>();
+        public HashSet<string> UpgradesBusy { get; } = new HashSet<string>();
+        /// <summary>Units the player may train (country enabled list plus enableunit upgrades); null: everything.</summary>
+        public HashSet<string>? EnabledUnits { get; internal set; }
+        public bool Geology { get; internal set; }
+        public bool Balloon { get; internal set; }
+        internal Func<string, UnitType?>? TypeBySid;
+        /// <summary>This player's changed copies of unit types, by sid (objbase after upgrades).</summary>
+        internal readonly Dictionary<string, UnitType> Types = new Dictionary<string, UnitType>();
         public bool Famine { get; internal set; }
         public bool Rebellion { get; internal set; }
         internal readonly int[] IncomeRem = new int[Count], ConsumeRem = new int[Count];
@@ -136,7 +150,7 @@ namespace Hussars.Sim
             var cost = Cost(type, player);
             if (!pl.CanPay(cost)) return null;
             pl.Pay(cost);
-            var b = new Unit(_units.Count, type, player, x, z, (float)_rng.Next()) { Built = false, Hp = 1 };
+            var b = new Unit(_units.Count, TypeFor(type, player), player, x, z, (float)_rng.Next()) { Built = false, Hp = 1 };
             _units.Add(b);
             return b;
         }
@@ -150,6 +164,7 @@ namespace Hussars.Sim
         {
             if (!building.Built || building.Dead) return false;
             var pl = Player(building.Player);
+            if (pl.EnabledUnits != null && !pl.EnabledUnits.Contains(type.Sid)) return false;   // not yet unlocked by an enableunit upgrade
             var cost = Cost(type, building.Player);
             if (!pl.CanPay(cost)) return false;
             pl.Pay(cost);
@@ -160,11 +175,12 @@ namespace Hussars.Sim
         /// <summary><c>_unit_GetCostByID</c>: the price times costpercent/100 to the power of how many the player has.</summary>
         public int[] Cost(UnitType type, int player)
         {
+            type = TypeFor(type, player);
             var mult = 1.0;
             if (type.CostPercent != 100 && type.CostPercent != 0)
             {
                 var count = 0;
-                foreach (var v in _units) if (v.Player == player && v.Type == type && !v.Dead) count++;
+                foreach (var v in _units) if (v.Player == player && SameType(v.Type, type) && !v.Dead) count++;
                 mult = Math.Min(20000, Math.Pow(type.CostPercent / 100, count));
             }
             var cost = new int[PlayerState.Count];
@@ -199,6 +215,7 @@ namespace Hussars.Sim
             if (!u.Type.IsBuilding || u.Built) Register(u, -1);
             // shortcut: peasants inside a mine that dies are not let out (they stay counted); fix with sieges in P7
             if (u.Inside != null) { MineIncome(u.Inside, -1); u.Inside.InsideCount--; u.Inside = null; }
+            ReleaseResearch(u);   // shortcut: the price of research a lost building had queued is not given back (unchecked in the original)
             ClearJob(u);
             LeaveSquad(u);
         }
@@ -244,10 +261,12 @@ namespace Hussars.Sim
         /// <summary>Building Nothing → DoProgressOrders: one queued unit at a time, while a living place is free.</summary>
         private void StepBuilding(Unit b)
         {
-            if (!b.Built || b.Queue == null || b.Queue.Count == 0) return;
+            if (!b.Built) return;
+            StepResearch(b);
+            if (b.Queue == null || b.Queue.Count == 0) return;
             var pl = Player(b.Player);
             if (pl.FarmUsed >= pl.Farm) return;   // bFarmOk
-            var type = b.Queue.Peek();
+            var type = TypeFor(b.Queue.Peek(), b.Player);   // train times and prices follow the player's upgrades
             b.TrainProgress += type.BuildTime > 0 ? Dt / type.BuildTime : 1;
             if (b.TrainProgress < 1 - 1e-5f) return;   // float steps of Dt / buildtime fall just short of 1
             b.TrainProgress = 0;
@@ -284,7 +303,7 @@ namespace Hussars.Sim
                 if (u.Site == null) { ClearJob(u); return; }   // gc_result_trystorehouse_notavailable
                 if (Dist2(u, u.Site.X, u.Site.Z) >= Math.Max(DropRadius2, BuildingReach * BuildingReach)) { MoveTo(u, u.Site.X, u.Site.Z); return; }
                 var pl = Player(u.Player);
-                var amount = Portion(u.ResType);   // * resefficiency / 100, which starts at 100 (upgrades raise it)
+                var amount = Portion(u.ResType) * pl.ResEfficiency[u.ResType] / 100;   // _unit_GetPeasantAddResToPlayerAmountByIndex: resefficiency starts at 100, upgrades raise it
                 pl.Res[u.ResType] += amount; pl.Gathered[u.ResType] += amount;
                 u.ResType = 0; u.ResAmount = 0;
                 return;
@@ -395,7 +414,7 @@ namespace Hussars.Sim
         private void MineStep(Unit u)
         {
             var m = u.Site;
-            if (m == null || m.Dead || !m.Built || m.InsideCount >= m.Type.PeasantAbsorber) { ClearJob(u); return; }
+            if (m == null || m.Dead || !m.Built || m.InsideCount >= m.Type.PeasantAbsorber + m.AddAbsorber) { ClearJob(u); return; }
             if (Dist2(u, m.X, m.Z) > BuildingReach * BuildingReach) { MoveTo(u, m.X, m.Z); return; }
             u.HasGoal = false;
             u.Inside = m;

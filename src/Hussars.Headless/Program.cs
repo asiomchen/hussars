@@ -18,6 +18,7 @@ namespace Hussars.Headless
             MapGenCommand.Usage + "\n" +
             BattleCommand.Usage +
             EconomyCommand.Usage +
+            UpgradesCommand.Usage +
             GameCommand.Usage +
             ParityRunCommand.Usage;
 
@@ -40,6 +41,8 @@ namespace Hussars.Headless
                         return MapGenCommand.Run(rest, FindInstall);
                     case "battle":
                         return BattleCommand.Run(rest, FindInstall);
+                    case "upgrades":
+                        return UpgradesCommand.Run(rest, FindInstall);
                     case "economy":
                         return EconomyCommand.Run(rest, FindInstall);
                     case "game":
