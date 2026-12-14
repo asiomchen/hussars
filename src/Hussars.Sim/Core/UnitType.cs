@@ -115,6 +115,8 @@ namespace Hussars.Sim
         /// <summary>One work loop per resource type (the workfood / workwood / workstone clips), and one hammer loop (construct).</summary>
         public float[] WorkTime { get; set; } = new float[7];
         public float ConstructTime { get; set; }
+        /// <summary>Where builders stand round a building (<see cref="BuilderOutline"/>); empty when the footprint is unknown, then they go to its centre.</summary>
+        public (float X, float Z)[] BuilderPoints { get; set; } = Array.Empty<(float, float)>();
 
         public bool Kills(int material) => material >= 0 && material < CanKill.Length && CanKill[material];
 

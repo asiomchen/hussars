@@ -85,6 +85,14 @@ namespace Hussars.Sim
         // shortcut: building footprints and their resource and exit points (gCustomObjPoints) are not imported; peasants
         // work and drop off within this of the centre and trained units appear this far in +z, until footprints exist
         private const float BuildingReach = 1.5f;
+        private const float BuilderArrive = 0.5f;
+
+        private bool AtSite(Unit v, Unit b)
+        {
+            var points = b.Type.BuilderPoints;
+            if (points.Length == 0 || v.BuildSlot < 0 || v.BuildSlot >= points.Length) return Dist2(v, b.X, b.Z) <= BuildingReach * BuildingReach;
+            return Dist2(v, b.X + points[v.BuildSlot].X, b.Z + points[v.BuildSlot].Z) <= BuilderArrive * BuilderArrive;
+        }
         /// <summary>Builders on one site: each swing takes this much longer per other builder in reach, and a peasant's first swing starts this much later per builder already there. Fitted to ten peasants on a house, barracks and mill: the original's swings come every 0.46 s instead of 0.4375 s once ten are hammering, and it takes about 2 s after the first hit until all of them are.</summary>
         private const float CrowdSwing = 0.0025f, CrowdArrival = 0.2f;
 
@@ -190,7 +198,7 @@ namespace Hussars.Sim
 
         private void ClearJob(Unit u)
         {
-            u.Job = Job.None; u.Node = null; u.Site = null; u.WorkLeft = 0; u.HasGoal = false;
+            u.Job = Job.None; u.Node = null; u.Site = null; u.WorkLeft = 0; u.BuildSlot = -1; u.HasGoal = false;
             u.Target = null; u.Phase = Phase.None;
         }
 
@@ -343,13 +351,39 @@ namespace Hussars.Sim
         {
             var b = u.Site;
             if (b == null || b.Dead || b.Built) { ClearJob(u); return; }
-            if (Dist2(u, b.X, b.Z) > BuildingReach * BuildingReach) { u.WorkLeft = 0; MoveTo(u, b.X, b.Z); return; }
+            var points = b.Type.BuilderPoints;
+            if (points.Length == 0)
+            {
+                if (Dist2(u, b.X, b.Z) > BuildingReach * BuildingReach) { u.WorkLeft = 0; MoveTo(u, b.X, b.Z); return; }
+            }
+            else
+            {
+                // _unit_OrderBuild: each builder takes the nearest builder point nobody else has; with none free it gets no order
+                if (u.BuildSlot < 0 || u.BuildSlot >= points.Length)
+                {
+                    var taken = new bool[points.Length];
+                    foreach (var v in _units) if (v != u && v.Job == Job.Build && v.Site == b && !v.Dead && v.BuildSlot >= 0 && v.BuildSlot < points.Length) taken[v.BuildSlot] = true;
+                    var best = -1;
+                    var bestD = float.MaxValue;
+                    for (var i = 0; i < points.Length; i++)
+                    {
+                        if (taken[i]) continue;
+                        float dx = b.X + points[i].X - u.X, dz = b.Z + points[i].Z - u.Z, d = dx * dx + dz * dz;
+                        if (d < bestD) { bestD = d; best = i; }
+                    }
+                    if (best < 0) { ClearJob(u); return; }
+                    u.BuildSlot = best;
+                }
+                float px = b.X + points[u.BuildSlot].X, pz = b.Z + points[u.BuildSlot].Z;
+                if (Dist2(u, px, pz) > BuilderArrive * BuilderArrive) { u.WorkLeft = 0; MoveTo(u, px, pz); return; }
+                u.Facing = (float)Math.Atan2(b.Z - u.Z, b.X - u.X);   // shortcut: the original faces the work along the building; here the centre
+            }
             u.HasGoal = false;
             // shortcut: the original swings every 14 frames (0.4375 s measured on a house with one peasant), the construct clip has 13; one extra frame per swing
             if (u.WorkLeft <= 0)
             {
                 var others = 0;
-                foreach (var v in _units) if (v != u && v.Job == Job.Build && v.Site == b && !v.Dead && Dist2(v, b.X, b.Z) <= BuildingReach * BuildingReach) others++;
+                foreach (var v in _units) if (v != u && v.Job == Job.Build && v.Site == b && !v.Dead && AtSite(v, b)) others++;
                 u.WorkLeft = u.Type.ConstructTime + Dt + CrowdSwing * others;
                 if (u.SwungAt != b) { u.SwungAt = b; u.WorkLeft += CrowdArrival * others; }
             }

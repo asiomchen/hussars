@@ -121,5 +121,29 @@ namespace Hussars.Tests
             Assert.True(mine.Count(u => !u.Type.IsBuilding && u.Type.Usage != UnitType.UsagePeasant) >= 20);
             Assert.True(game.World.Player(1).Gathered[PlayerState.Gold] > 0);
         }
+
+        [SkirmishFact]
+        public void BuildersStandOnDistinctPointsRoundTheFoundation()
+        {
+            var game = New();
+            var world = game.World;
+            var (sx, sz) = game.Map.Starts[game.Human];
+            var peasants = world.Units.Where(u => u.Player == game.Human && u.Type.Usage == UnitType.UsagePeasant).Take(5).ToList();
+            Assert.True(game.Types.Get("engbar").BuilderPoints.Length >= 8, "points " + game.Types.Get("engbar").BuilderPoints.Length);
+            var site = game.Build("engbar", sx + 12, sz + 12, peasants);
+            Assert.NotNull(site);
+            for (var s = 0; s < 60 && site!.BuildProgress < 0.15f; s++) game.Advance(1);   // until they are at work, before it is done
+            var standing = peasants.Where(u => u.BuildSite == site).ToList();
+            Assert.True(standing.Count >= 4, "standing " + standing.Count + " of " + peasants.Count + " progress " + site!.BuildProgress);
+            foreach (var p in standing)
+            {
+                var d = System.Math.Sqrt((p.X - site!.X) * (p.X - site.X) + (p.Z - site.Z) * (p.Z - site.Z));
+                Assert.True(d > 0.8, $"a builder stands inside the building ({d:0.0})");
+            }
+            for (var i = 0; i < standing.Count; i++)
+                for (var j = i + 1; j < standing.Count; j++)
+                    Assert.True(System.Math.Abs(standing[i].X - standing[j].X) + System.Math.Abs(standing[i].Z - standing[j].Z) > 0.3);
+            Assert.True(site!.BuildProgress > 0);
+        }
     }
 }

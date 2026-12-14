@@ -1,3 +1,4 @@
+using System.IO;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -12,7 +13,10 @@ namespace Hussars.Skirmish
         private readonly GameData _data;
         private readonly Dictionary<string, UnitType> _types = new Dictionary<string, UnitType>();
 
-        public TypeCatalog(GameData data, string nation) { _data = data; Nation = nation; }
+        private readonly string? _objectsDir;
+
+        /// <param name="objectsDir">The install's data/objects folder: buildings read their collision mask from it (builder points); null leaves them without.</param>
+        public TypeCatalog(GameData data, string nation, string? objectsDir = null) { _data = data; Nation = nation; _objectsDir = objectsDir; }
 
         public string Nation { get; }
 
@@ -22,7 +26,11 @@ namespace Hussars.Skirmish
 
         public UnitType Get(string sid)
         {
-            if (!_types.TryGetValue(sid, out var t)) _types[sid] = t = Build(_data, Nation, sid);
+            if (!_types.TryGetValue(sid, out var t))
+            {
+                _types[sid] = t = Build(_data, Nation, sid);
+                if (t.IsBuilding && _objectsDir != null) t.BuilderPoints = BuilderPointsOf(_objectsDir, sid);
+            }
             return t;
         }
 
@@ -30,6 +38,25 @@ namespace Hussars.Skirmish
         public UnitType First(Func<ObjectData, bool> test) => Get(NationData.Objects.First(test).Sid);
 
         public static int UsageOf(ObjectData o) => o.Prop.TryGetValue("usage", out var u) && u != null ? Convert.ToInt32(u) : 0;
+
+        /// <summary>The builder points of a building from the <c>Mask</c> of its .prop (collisionmaskproperty).</summary>
+        public static (float X, float Z)[] BuilderPointsOf(string objectsDir, string sid)
+        {
+            var path = Directory.Exists(objectsDir) ? Directory.EnumerateFiles(objectsDir, sid + ".prop", SearchOption.AllDirectories).FirstOrDefault() : null;
+            if (path == null) return Array.Empty<(float, float)>();
+            var rows = new List<string>();
+            var inMask = false;
+            foreach (var line in File.ReadLines(path))
+            {
+                var t = line.Trim();
+                if (t.StartsWith("Mask", StringComparison.Ordinal) && t.Contains("struct.begin")) { inMask = true; continue; }
+                if (!inMask) continue;
+                if (t.StartsWith("struct.end", StringComparison.Ordinal)) break;
+                var eq = t.IndexOf('=');
+                if (t.StartsWith("[*]", StringComparison.Ordinal) && eq > 0) rows.Add(t.Substring(eq + 1).Trim());
+            }
+            return BuilderOutline.FromMask(rows);
+        }
 
         public static UnitType Build(GameData data, string nation, string sid)
         {

@@ -69,6 +69,8 @@ namespace Hussars.Sim
         public Unit? Inside { get; internal set; }
         public int InsideCount { get; internal set; }
         internal float Progress, TrainProgress, WorkLeft, JobX, JobZ;
+        /// <summary>Which of the site's builder points this peasant stands at, -1 for none yet.</summary>
+        internal int BuildSlot = -1;
         internal Job Job;
         internal ResourceNode? Node;
         internal Unit? Site;

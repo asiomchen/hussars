@@ -57,7 +57,7 @@ namespace Hussars.Skirmish
         /// <summary>Sets up a game: map, resources, each player's starting peasants, a bot per computer player.</summary>
         public static SkirmishSession Create(GameInstall install, GameData data, SkirmishOptions options, GeneratedMap? map = null)
         {
-            var types = new TypeCatalog(data, options.Nation);
+            var types = new TypeCatalog(data, options.Nation, System.IO.Path.Combine(install.DataDir, "objects"));
             var peasant = types.First(o => !o.IsBuilding && TypeCatalog.UsageOf(o) == UnitType.UsagePeasant);
             var named = Array.FindIndex(GeneratorData.TerrainTypeNames, x => x.Equals(options.Terrain, StringComparison.OrdinalIgnoreCase));
             var settings = new MapGenSettings
