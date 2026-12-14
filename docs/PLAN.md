@@ -151,7 +151,7 @@ From `data/` (~7.7 GB). Status as known from the Cossacks 3 Almanac:
 
 One person, part-time, with AI coding help. Each phase has an exit check.
 
-**Where things stand (2026-12-13):**
+**Where things stand (2026-12-14):**
 
 | Phase | State |
 |---|---|
@@ -161,10 +161,31 @@ One person, part-time, with AI coding help. Each phase has an exit check.
 | P3 Rendering | Features in; exit (10,000 units at 60 fps on a MacBook Air) not yet measured on an Air |
 | P4 Map generator | Ported, desert included; comparison with the original waits for P6 |
 | P5 Simulation core | Combat (with projectiles), squads, land and water movement, paths, economy, headless game; ready for P6 |
-| P6 Parity on Windows | Planned: harness on the Mac first, then one Windows visit |
-| P7–P10 | Not started |
+| P6 Parity on Windows | Core numbers measured and passing (units, fights, economy, upgrades); the long tail (other mechanics, maps, visual references) moves into the iteration loops below |
+| Rough skirmish (R1) | Next: Unity bridge, input, minimal HUD, victory, placeholder AI; see "Plan change" below |
+| P7 rest, P8–P10 | Not started; R2 and the iteration loops come after R1 |
 
-Everything since P1 has been checked only against our own reading of the scripts. The original game runs only on Windows, so P6 measures it there.
+The core of P4–P5 is now checked against the original, measured on Windows (P6); the rest is still our reading of the scripts and is measured when play needs it.
+
+### Plan change (2026-12-14): a rough skirmish first, then iterate
+
+P6 has measured the core numbers (single units, land and sea fights, gathering, mills and fields, mines, build and train times, prices, upkeep, famine, five academy upgrades) and the sim passes them. The rest of P6 (other mechanics, maps, visual references) is a long tail, and nothing in it blocks a first playable game. So the order changes: **get to a rough skirmish in Unity, then iterate** with parity, AI and polish in short loops, each loop ending in a game that still runs.
+
+1. **R1 — Rough skirmish (the next milestone).** One land map from the generator, you against one AI, in the Unity app on the Mac. Only what a game needs: camera, box select, move, attack, gather, build (a few buildings, placed on a grid), train, a research button, resource bar, simple victory and defeat (all buildings and units gone). The AI is the existing placeholder bot grown just enough to gather, build and attack in waves. Placeholder UI, no lobby, no sound, no save. Exit: a 20-minute game from first peasants to victory, started with one command, without a crash. Steps, in order:
+   - [ ] Unity bridge: run `Hussars.Sim` in the Unity app, one tick per 1/32 s, draw units, buildings and resources from the sim (P3's renderer, with the models already animating).
+   - [ ] Input: select and order units and buildings (move, attack, attack-move, gather, build, train, research, stop) as `World` calls.
+   - [ ] Minimal HUD: resources, selection panel with training and research buttons, minimap optional.
+   - [ ] Victory and defeat; restart.
+   - [ ] Placeholder AI plays a whole game (economy, barracks, waves), checked headless first with `hussars-headless game`.
+2. **R2 — Make it a game.** Fill the gaps found by playing R1: fog of war, walls and towers if missing, squads and formations on the keyboard, control groups, pause and speed, save and load, lobby, sound.
+3. **Iteration loops** (repeat; each is a week or two):
+   - Play, write down what is wrong or boring, fix the worst three.
+   - Batch the Windows measurements: keep a list of questions the play turned up; do one Windows visit when it holds about ten, not one visit a question. The remaining P6 rows below are that list's first entries.
+   - AI (P8) grows from the placeholder, measured by overnight AI-vs-AI batches.
+   - Naval and depth (P9) when land play is good.
+   - Visual parity passes when a screen looks wrong, not as a block.
+
+P6's exit changes to match: it needs the rows marked done below and the parity test passing; everything unticked in P6 moves into the iteration loops above, to be measured when play needs it. P7 is split: R1 and R2 above are its first two steps. Release (P10) does not move.
 
 ### P0 — Foundations (2 weeks)
 - [x] Unity 6 LTS + DOTS project on the Mac (Unity 6.7); plain C# solution in `src/`; `tools/build_mac.sh` builds and signs the arm64 app. CI builds and tests the .NET solution on macOS and Linux; the Unity app is built locally, because CI has no Unity licence.
@@ -307,7 +328,7 @@ Random maps (`maps.csv`, one run a setting):
 
 **Exit:** the parity test passes on the committed numbers, the other mechanics above are measured or listed in sim.md as not yet matched, and the visual reference set is taken and compared once (a second comparison needs no Windows machine). The acl.md timing questions are answered. P4 map statistics are close for every terrain type. No later phase needs the Windows machine, except for the P7 fields and sowing notes, if missed.
 
-### P7 — Playable skirmish (2–3 months)
+### P7 — Playable skirmish (2–3 months; starts with R1 and R2 above)
 - [ ] Orders, hotkeys, control groups; HUD; lobby with the original map settings and 5 AI difficulties; pause and game speed; victory/defeat; sound and music.
 - [ ] **Save and load** (versioned).
 
