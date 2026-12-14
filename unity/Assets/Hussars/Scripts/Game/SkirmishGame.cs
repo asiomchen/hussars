@@ -63,6 +63,7 @@ namespace Hussars.Game
         private readonly List<Unit> _drop = new List<Unit>();
         private RtsCameraController _rig = null!;
         private Hud _hud = null!;
+        private SkirmishInput _input = null!;
         private string? _out;
         private float[] _shotsAtMinutes = { 1, 3, 6 };
         private int _shot;
@@ -122,7 +123,8 @@ namespace Hussars.Game
             GameLook.AddSun();
             GameLook.AddPostProcessing(cam, false);
             _hud = go.AddComponent<Hud>();
-            _hud.Selection = go.AddComponent<UnitSelection>();
+            _input = go.AddComponent<SkirmishInput>();
+            _input.Init(_game, cam);
         }
 
         // ---- what to draw ----
@@ -302,6 +304,12 @@ namespace Hussars.Game
         private void OnGUI()
         {
             GUI.Label(new Rect(Screen.width - 330, Screen.height - 28, 320, 24), _status);
+            if (_game == null || _game.State == SkirmishState.Playing) return;
+            var box = new Rect(Screen.width / 2f - 160, Screen.height / 2f - 70, 320, 140);
+            GUI.Box(box, "");
+            var big = new GUIStyle(GUI.skin.label) { fontSize = 32, alignment = TextAnchor.MiddleCenter, normal = { textColor = Color.white } };
+            GUI.Label(new Rect(box.x, box.y + 10, box.width, 60), _game.State == SkirmishState.Won ? "Victory!" : "Defeat", big);
+            if (GUI.Button(new Rect(box.x + 60, box.y + 85, 200, 36), "New game")) UnityEngine.SceneManagement.SceneManager.LoadScene(UnityEngine.SceneManagement.SceneManager.GetActiveScene().buildIndex < 0 ? 0 : UnityEngine.SceneManagement.SceneManager.GetActiveScene().buildIndex);
         }
 
 

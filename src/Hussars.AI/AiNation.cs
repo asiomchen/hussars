@@ -54,6 +54,9 @@ namespace Hussars.AI
         /// <summary>The building that trains this unit (fixedproduce; the last entry that lists it wins, as in _ai_GetProductionBuildingId).</summary>
         public string? ProducerOf(string sid) => _producer.TryGetValue(sid, out var p) ? p : null;
 
+        /// <summary>The unit sids this building trains (fixedproduce).</summary>
+        public IEnumerable<string> Produces(string producerSid) => _producer.Where(kv => kv.Value == producerSid).Select(kv => kv.Key);
+
         public string[] Requires(string sid) => _requires.TryGetValue(sid, out var r) ? r : Array.Empty<string>();
 
         public static AiNation FromScript(IDictionary<string, object?> country, Func<string, UnitType?> typeOf)
