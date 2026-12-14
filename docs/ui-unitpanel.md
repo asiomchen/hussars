@@ -25,3 +25,7 @@
 ## Not done here
 
 Squad and formation buttons, market, rally point, idle buttons, hover text with damage and time, the kills counter, protection rows (data not in the sim for every kind), unit names in the nation's language (the panel shows the sid), the 56 px portrait frame (its atlas rectangle is inconsistent in `hud.mat`: `tex03` is listed as 1024 x 1024 there but the file is 2048 x 512).
+
+## Selection marks (on the map)
+
+Not a box: `selectionproperty` in `data/objects/ref/refunit.prop` and `refbuilding.prop` (no unit or building overrides it): `SelectionOption = stoCircle`, `SelectionSize` 0.5 for units and 1 for buildings with `SelectionAutoScale = True` (scaled to the object), `SelectionTerrainCollide = True` (the ring follows the ground), `SelectionWidth = 0.1`, colour white. So a selected unit gets a white circle on the ground at its feet; a building one round its footprint. No script touches it (nothing in `data/scripts` names it), so the colour per side, if any, is the engine's (not verified). `SkirmishInput.DrawRings`: radius 0.5 for units; for buildings just outside the farthest builder point. The count of a selected type is drawn at the portrait's top left (`_txt_name3`, offset (2, 0), left and top aligned).

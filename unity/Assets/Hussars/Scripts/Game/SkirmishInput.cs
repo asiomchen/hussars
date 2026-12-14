@@ -211,6 +211,47 @@ namespace Hussars.Game
             return string.Join(" ", parts);
         }
 
+        // The original marks a selection with a white circle on the ground (selectionproperty in objects/ref/refunit.prop and refbuilding.prop:
+        // SelectionOption stoCircle, SelectionSize 0.5 for units and 1 for buildings with SelectionAutoScale, SelectionTerrainCollide, SelectionWidth 0.1,
+        // colour white), nothing else. shortcut: units get a ring of radius 0.5; buildings one just outside their builder points (the footprint outline).
+        private Material? _lineMaterial;
+
+        private void DrawRings()
+        {
+            _lineMaterial ??= Shader.Find("Hidden/Internal-Colored") is Shader s ? new Material(s) { hideFlags = HideFlags.HideAndDontSave } : null;
+            if (_lineMaterial == null || _selected.Count == 0) return;
+            _lineMaterial.SetPass(0);
+            GL.PushMatrix();
+            GL.LoadPixelMatrix();
+            GL.Begin(GL.LINES);
+            GL.Color(Color.white);
+            const int segments = 28;
+            foreach (var u in _selected)
+            {
+                var radius = 0.5f;
+                if (u.Type.IsBuilding)
+                {
+                    radius = 2f;
+                    foreach (var p in u.Type.BuilderPoints) radius = Mathf.Max(radius, Mathf.Sqrt(p.X * p.X + p.Z * p.Z) + 0.4f);
+                }
+                Vector3 previous = default;
+                for (var i = 0; i <= segments; i++)
+                {
+                    var a = i * Mathf.PI * 2 / segments;
+                    float x = u.X + Mathf.Cos(a) * radius, z = u.Z + Mathf.Sin(a) * radius;
+                    var s = _camera.WorldToScreenPoint(new Vector3(x, _map.HeightAt(x, z) + 0.05f, z));
+                    if (i > 0 && s.z > 0 && previous.z > 0)
+                    {
+                        GL.Vertex3(previous.x, previous.y, 0); GL.Vertex3(s.x, s.y, 0);
+                        GL.Vertex3(previous.x, previous.y + 1, 0); GL.Vertex3(s.x, s.y + 1, 0);   // two pixels thick
+                    }
+                    previous = s;
+                }
+            }
+            GL.End();
+            GL.PopMatrix();
+        }
+
         private void OnGUI()
         {
             if (_game == null) return;
@@ -219,12 +260,7 @@ namespace Hussars.Game
             var h = Screen.height;
             if (Event.current.type == EventType.Repaint)
             {
-                foreach (var u in _selected)
-                {
-                    var p = ScreenOf(u);
-                    var r = u.Type.IsBuilding ? new Rect(p.x - 42, h - p.y - 36, 84, 60) : new Rect(p.x - 12, h - p.y - 4, 24, 36);
-                    Rectangle(r, new Color(0.4f, 1, 0.4f, 0.95f), 1.5f);
-                }
+                DrawRings();
                 if (_dragging)
                 {
                     var m = (Vector2)Input.mousePosition;
@@ -302,7 +338,7 @@ namespace Hussars.Game
                 Sprite("unitpanel.unitname.background", new Rect(-16, top - 48, 380, 39));
                 GUI.Label(new Rect(-16 + 27, top - 48 + 6, 340, 24), $"{_game.Types.DisplayName(lead.Type.Sid)} - {_game.Types.DisplayName(_game.Types.Nation)}", _name);
                 if (UiIconOf(lead, out var portrait)) UiIcons.Draw(new Rect(17, top + 10, 46, 46), portrait);
-                if (_selected.Count > 1) Text(new Rect(17, top + 10, 44, 44), _selected.Count.ToString(), _numRight);
+                if (_selected.Count > 1) Text(new Rect(19, top + 10, 44, 24), _selected.Count.ToString(), _num);
                 if (lead.Type.MaxHp > 0)
                 {
                     var frac = Mathf.Clamp01(lead.Hp / (float)lead.Type.MaxHp);
