@@ -13,8 +13,8 @@ namespace Hussars.Game
     /// <summary>
     /// The player's hands in a skirmish (PLAN R1): click or drag a box to select your units and buildings; right-click to order: the ground is a move
     /// (Ctrl: attack-move), an enemy is an attack, a tree, stone or field is gathering, an unfinished building of yours is help with building, a mine of
-    /// yours is going in. With peasants selected the panel lists the buildings to place; with a building selected it lists what it trains and researches.
-    /// S stops, Space pauses, + and - change the speed, Esc cancels placing, 0-9 are control groups (Ctrl sets, Shift adds). Everything goes through <see cref="SkirmishSession"/>'s commands.
+    /// yours is going in; with only buildings selected it sets their rally point. With peasants selected the panel lists the buildings to place; with a building selected it lists what it trains and researches.
+    /// S stops, Space pauses, + and - change the speed, Esc cancels placing, 0-9 are control groups (Ctrl sets, Shift adds), Ctrl+P or ` (or the button under the population) selects the idle peasants. Everything goes through <see cref="SkirmishSession"/>'s commands.
     /// </summary>
     public sealed class SkirmishInput : MonoBehaviour
     {
@@ -105,7 +105,8 @@ namespace Hussars.Game
         {
             _selected.RemoveAll(u => u.Dead);
             var mouse = (Vector2)Input.mousePosition;
-            var overPanel = _panel.Contains(new Vector2(mouse.x, Screen.height - mouse.y));
+            var overIdle = IdleRect.Contains(new Vector2(mouse.x, Screen.height - mouse.y));
+            var overPanel = overIdle || _panel.Contains(new Vector2(mouse.x, Screen.height - mouse.y));
             var alt = Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt);
             var shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
             var ctrl = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
@@ -125,6 +126,7 @@ namespace Hussars.Game
             if (Input.GetKeyDown(KeyCode.Minus) || Input.GetKeyDown(KeyCode.KeypadMinus)) _game.Speed = Mathf.Max(0.25f, _game.Speed / 2);
             if (Input.GetKeyDown(KeyCode.S) && !alt) _game.Stop(_selected);
             ControlGroups(ctrl, shift);
+            if ((ctrl && Input.GetKeyDown(KeyCode.P)) || (!ctrl && Input.GetKeyDown(KeyCode.BackQuote)) || (overIdle && Input.GetMouseButtonDown(0))) SelectIdlePeasants();
 
             if (Input.GetMouseButtonDown(0) && !alt && !overPanel)
             {
@@ -195,12 +197,51 @@ namespace Hussars.Game
             model.Z = model.TargetZ = Mathf.Clamp(units.Average(u => u.Z), model.S.MinZ, model.S.MaxZ);
         }
 
+        // ---- idle peasants (input.md: Ctrl+P, alt `; hud.md "Idle peasants / idle mines") ----
+
+        /// <summary>The idle-peasant button under the population counter: icons.control.idlepeasants 46x46 at (3, 64).</summary>
+        private static readonly Rect IdleRect = new Rect(3, 64, 46, 46);
+
+        private List<Unit> IdlePeasants() => _game.World.Units.Where(u => u.Player == Human && !u.Dead && u.Idle && u.Type.Usage == UnitType.UsagePeasant).ToList();
+
+        /// <summary>select|idlepeasants: the selection becomes every idle peasant ("Select all idle peasants").</summary>
+        private void SelectIdlePeasants()
+        {
+            var idle = IdlePeasants();
+            if (idle.Count == 0) return;
+            _selected.Clear();
+            _selected.AddRange(idle);
+        }
+
+        private void DrawIdleButton()
+        {
+            var count = IdlePeasants().Count;
+            Sprite("icons.control.idlepeasants", IdleRect, -1, count > 0 ? 1 : 0.4f);
+            _idleCount ??= new GUIStyle(GUI.skin.label) { fontSize = 14, fontStyle = FontStyle.Bold, normal = { textColor = Brown } };
+            if (count > 0) Text(new Rect(IdleRect.x + 3, IdleRect.y, 40, 20), count.ToString(), _idleCount);
+            var m = Input.mousePosition;
+            if (IdleRect.Contains(new Vector2(m.x, Screen.height - m.y)))
+                Text(new Rect(IdleRect.xMax + 6, IdleRect.y + 12, 400, 22), _game.Types.Text("gui", "control.btn.idlepeasants", "Select all idle peasants") + " (Ctrl+P)", _label);
+        }
+
+        private GUIStyle? _idleCount;
+
+        /// <summary>CanSetRallyPointByObjBase: mines, and buildings other than the mill that the nation trains units in.</summary>
+        private bool CanRally(Unit u) =>
+            u.Type.IsBuilding && !u.Dead && (u.Type.PeasantAbsorber > 0 || (u.Type.Usage != 1 && _nation.Produces(u.Type.Sid).Any()));   // 1: gc_obj_usage_mill
+
         // ---- orders ----
 
         private void Order(Vector2 pixel, bool attackMove)
         {
             var mobile = _selected.Where(u => !u.Type.IsBuilding).ToList();
-            if (mobile.Count == 0) return;
+            if (mobile.Count == 0)
+            {
+                // only buildings selected: the right-click sets the rally point of those that can have one (input.md "Right-click")
+                var rally = _selected.Where(CanRally).ToList();
+                if (rally.Count > 0 && Ground(pixel, out var rx, out var rz)) _game.SetRally(rally, rx, rz);
+                return;
+            }
             var peasants = mobile.Where(u => u.Type.Usage == UnitType.UsagePeasant).ToList();
             var enemy = Pick(pixel, u => u.Player != Human && u.Player >= 0);
             if (enemy != null) { _game.Attack(mobile, enemy); return; }
@@ -301,6 +342,20 @@ namespace Hussars.Game
                     previous = s;
                 }
             }
+            // rally points of the selected buildings: a red cross on the ground, as the original draws it (showrallypoints.inc).
+            // shortcut: two GL lines; the original's marker is a model, not looked up yet
+            GL.Color(new Color(0.9f, 0.1f, 0.1f, 0.9f));
+            foreach (var b in _selected)
+            {
+                if (!b.HasRally) continue;
+                foreach (var (dx, dz) in new[] { (0.45f, 0.45f), (0.45f, -0.45f) })
+                {
+                    var a = _camera.WorldToScreenPoint(new Vector3(b.RallyX - dx, _map.HeightAt(b.RallyX - dx, b.RallyZ - dz) + 0.05f, b.RallyZ - dz));
+                    var c = _camera.WorldToScreenPoint(new Vector3(b.RallyX + dx, _map.HeightAt(b.RallyX + dx, b.RallyZ + dz) + 0.05f, b.RallyZ + dz));
+                    if (a.z <= 0 || c.z <= 0) continue;
+                    for (var w = -1; w <= 1; w++) { GL.Vertex3(a.x + w, a.y, 0); GL.Vertex3(c.x + w, c.y, 0); }   // three px thick
+                }
+            }
             GL.End();
             GL.PopMatrix();
         }
@@ -314,6 +369,7 @@ namespace Hussars.Game
             if (Event.current.type == EventType.Repaint)
             {
                 DrawRings();
+                DrawIdleButton();
                 if (_dragging)
                 {
                     var m = (Vector2)Input.mousePosition;

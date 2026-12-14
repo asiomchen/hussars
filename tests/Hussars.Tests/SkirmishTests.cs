@@ -248,7 +248,9 @@ namespace Hussars.Tests
             game.Gather(peasants.Take(3), tree);
             game.Advance(5);
             var (x, z) = FindValidSpot(game, game.House, peasants[0].X, peasants[0].Z);
-            Assert.NotNull(game.Build(game.House.Sid, x, z, peasants.Skip(3)));
+            var house = game.Build(game.House.Sid, x, z, peasants.Skip(3));
+            Assert.NotNull(house);
+            game.SetRally(new[] { house! }, x + 4, z);
             game.Move(peasants.Take(1), peasants[0].X + 6, peasants[0].Z);
             game.Advance(40);
             Assert.True(game.Log.Count >= 3);
@@ -261,6 +263,7 @@ namespace Hussars.Tests
             Assert.True(matches);
             Assert.Equal(game.World.Checksum(), again.World.Checksum());
             Assert.Equal(game.Log, again.Log);
+            Assert.True(again.World.Units[house!.Id].HasRally);
             System.IO.File.Delete(path);
         }
     }

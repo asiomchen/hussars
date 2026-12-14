@@ -60,6 +60,11 @@ namespace Hussars.Sim
         internal bool Running;
         internal float RunX, RunZ;
 
+        /// <summary>A building's rally point (brally, rallyx/y): where what it trains walks to; false until the player sets one.</summary>
+        public bool HasRally { get; internal set; }
+        public float RallyX { get; internal set; }
+        public float RallyZ { get; internal set; }
+
         /// <summary>False for a foundation until its build progress reaches 1.</summary>
         public bool Built { get; internal set; } = true;
         /// <summary>Gathered load: resource type and hits so far (TObj.restype, resamount).</summary>

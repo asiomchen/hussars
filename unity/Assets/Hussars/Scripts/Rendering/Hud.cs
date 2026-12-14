@@ -21,6 +21,18 @@ namespace Hussars.Game.Rendering
         /// <summary>Resource icons from the original atlas, by resource type (1 food ... 6 coal); null draws flat colours.</summary>
         public System.Func<int, UiIcons.Icon?>? ResourceIcon;
         public int Population;
+        /// <summary>Peasants gathering each resource, in the bar's order (counter.workersonres); null hides the counts.</summary>
+        public int[]? Workers;
+        /// <summary>Match time from the simulation; null falls back to the time since the scene loaded.</summary>
+        public float? GameSeconds;
+        private readonly List<(string Text, float Until)> _log = new List<(string, float)>();
+
+        /// <summary><c>_misc_ShowLogMessage</c>: a line in the event log at the bottom left. shortcut: each line shows 8 s, at most 5; the original's timing is engine-side.</summary>
+        public void Log(string text)
+        {
+            _log.Add((text, Time.unscaledTime + 8));
+            if (_log.Count > 5) _log.RemoveAt(0);
+        }
         private static readonly int[] ResourceTypes = { 2, 1, 3, 4, 5, 6 };   // the bar's order: wood, food, stone, gold, iron, coal
         private static readonly Color[] ResourceColours =
         {
@@ -36,7 +48,7 @@ namespace Hussars.Game.Rendering
         {
             if (Event.current.type != EventType.Repaint) return;
             var s = Screen.height / 1080f;
-            _text ??= new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleLeft, normal = { textColor = new Color(0.93f, 0.9f, 0.82f) } };
+            _text ??= new GUIStyle(GUI.skin.label) { richText = true, alignment = TextAnchor.MiddleLeft, normal = { textColor = new Color(0.93f, 0.9f, 0.82f) } };
             _small ??= new GUIStyle(_text) { alignment = TextAnchor.MiddleRight };
             _text.fontSize = Mathf.RoundToInt(15 * s);
             _small.fontSize = Mathf.RoundToInt(14 * s);
@@ -51,14 +63,16 @@ namespace Hussars.Game.Rendering
                 var icon = ResourceIcon?.Invoke(ResourceTypes[i]);
                 if (icon.HasValue) UiIcons.Draw(new Rect(x + 8 * s, 2 * s, 28 * s, 28 * s), icon.Value);
                 else Fill(new Rect(x + 14 * s, 7 * s, 18 * s, 18 * s), ResourceColours[i]);
-                GUI.Label(new Rect(x + 40 * s, 0, cell - 44 * s, bar.height), Resources[i].ToString(), _text);
+                // shortcut: no "-upkeep" term after the gold, iron and coal workers (hud.md "Income / upkeep")
+                var workers = Workers == null ? "" : $"  <color=#707070>({Workers[i]})</color>";
+                GUI.Label(new Rect(x + 40 * s, 0, cell - 44 * s, bar.height), Resources[i] + workers, _text);
             }
 
             // Population, top left.
             var pop = new Rect(8 * s, 8 * s, 190 * s, 30 * s);
             Box(pop);
             Fill(new Rect(pop.x + 8 * s, pop.y + 6 * s, 18 * s, 18 * s), new Color(0.9f, 0.5f, 0.2f));
-            GUI.Label(new Rect(pop.x + 34 * s, pop.y, pop.width - 36 * s, pop.height), $"{Population} out of {PopulationCap}", _text);
+            GUI.Label(new Rect(pop.x + 34 * s, pop.y, pop.width - 36 * s, pop.height), $"{(Population >= PopulationCap ? $"<color=#FF0000>{Population}</color>" : Population.ToString())} out of {PopulationCap}", _text);
 
             // Menu button, top right.
             var menu = new Rect(Screen.width - 190 * s, 0, 180 * s, 32 * s);
@@ -67,8 +81,13 @@ namespace Hussars.Game.Rendering
 
             // Match time, above the minimap.
             var map = Minimap.ScreenRect;
-            var time = Mathf.FloorToInt(Time.timeSinceLevelLoad);
+            var time = Mathf.FloorToInt(GameSeconds ?? Time.timeSinceLevelLoad);
             GUI.Label(new Rect(map.x - 120, Screen.height - map.yMax - 28 * s, map.width + 120, 24 * s), $"Game time {time / 60}:{time % 60:00}", _small);
+
+            // event log, bottom left above the unit panel, newest at the bottom
+            _log.RemoveAll(l => l.Until < Time.unscaledTime);
+            for (var i = 0; i < _log.Count; i++)
+                GUI.Label(new Rect(8 * s, Screen.height - (151 + 34 + 22 * (_log.Count - 1 - i)) * s, 900 * s, 22 * s), _log[i].Text, _text);
 
             DrawSelectionPanel(s);
         }

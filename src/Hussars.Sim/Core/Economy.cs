@@ -307,7 +307,34 @@ namespace Hussars.Sim
             if (b.TrainProgress < 1 - 1e-5f) return;   // float steps of Dt / buildtime fall just short of 1
             b.TrainProgress = 0;
             b.Queue.Dequeue();
-            Spawn(type, b.Player, b.X, b.Z + BuildingReach, (float)(Math.PI / 2));
+            var u = Spawn(type, b.Player, b.X, b.Z + BuildingReach, (float)(Math.PI / 2));
+            if (b.HasRally) SendToRally(u, b);
+        }
+
+        /// <summary><c>_unit_SetRallyPoint</c>: set where this building's new units go (blocked ground is not refused for buildings).</summary>
+        public void SetRally(Unit building, float x, float z)
+        {
+            building.HasRally = true; building.RallyX = x; building.RallyZ = z;
+        }
+
+        /// <summary><c>_unit_GetBuildingExitData</c>: a new peasant gathers a resource within 1.5 tiles of the rally point, then 2.25; anything else
+        /// walks to the point. shortcut: no FindBestPosition spread of a crowded rally point (rallytmpx/y), the units bunch on it.</summary>
+        private void SendToRally(Unit u, Unit b)
+        {
+            if (u.Type.Usage == UnitType.UsagePeasant)
+                foreach (var radius in new[] { 1.5f, 2.25f })
+                {
+                    ResourceNode? best = null;
+                    var bestD = radius * radius;
+                    foreach (var r in _resources)
+                    {
+                        if (r.Gone) continue;
+                        float dx = r.X - b.RallyX, dz = r.Z - b.RallyZ, d = dx * dx + dz * dz;
+                        if (d <= bestD) { bestD = d; best = r; }
+                    }
+                    if (best != null) { Gather(u, best); return; }
+                }
+            Order(u, b.RallyX, b.RallyZ);
         }
 
         private void Work(Unit u)

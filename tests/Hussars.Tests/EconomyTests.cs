@@ -86,6 +86,28 @@ namespace Hussars.Tests
         }
 
         [Fact]
+        public void TrainedUnitsWalkToTheRallyPointAndPeasantsGatherNearIt()
+        {
+            var world = new World(1);
+            var centre = world.Spawn(new UnitType { Sid = "engcen", MaxHp = 4030, IsBuilding = true, Material = 2, NoHungry = true }, 0, 0, 0);
+            world.Player(0).Res[PlayerState.Food] = 1000;
+            world.Player(0).Farm = 10;
+            world.SetRally(centre, 6, 0);
+            Assert.True(world.Train(centre, Peasant()));   // no peasant usage: walks like a soldier
+            world.Run(20 * World.TicksPerSecond);
+            var walker = world.Units[1];
+            Assert.True(System.Math.Abs(walker.X - 6) < 1 && System.Math.Abs(walker.Z) < 1, $"at {walker.X}, {walker.Z}");
+
+            world.AddResource(PlayerState.Wood, -5, 2, 100);   // 2 tiles from the next rally point: found by the second, 2.25-tile search
+            world.SetRally(centre, -5, 0);
+            var peasant = Peasant();
+            peasant.Usage = UnitType.UsagePeasant;
+            Assert.True(world.Train(centre, peasant));
+            world.Run(13 * World.TicksPerSecond);
+            Assert.Equal(PlayerState.Wood, world.Units[2].GatheringType);
+        }
+
+        [Fact]
         public void MineAndUpkeepRatesFollowTheBankFormulas()
         {
             var world = new World(1);

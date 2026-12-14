@@ -371,6 +371,14 @@ namespace Hussars.Skirmish
             return World.Research(building, upgradeId);
         }
 
+        /// <summary>Right-click with only buildings selected: each of yours gets this rally point (SelectedUnitsSetRallyPoint).</summary>
+        public void SetRally(IEnumerable<Unit> buildings, float x, float z)
+        {
+            var list = buildings.Where(b => b.Player == Human && !b.Dead && b.Type.IsBuilding).ToList();
+            Record('P', list, F(x) + "|" + F(z));
+            foreach (var b in list) World.SetRally(b, x, z);
+        }
+
         public void Stop(IEnumerable<Unit> units)
         {
             var list = Mine(units).ToList();
@@ -409,6 +417,7 @@ namespace Hussars.Skirmish
                 case 'T': Train(units[0], f[3]); break;
                 case 'R': Research(units[0], f[3]); break;
                 case 'S': Stop(units); break;
+                case 'P': SetRally(units, X(3), X(4)); break;
                 case 'X': Resign(Human); break;
             }
             return true;

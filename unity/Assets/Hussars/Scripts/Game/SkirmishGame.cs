@@ -452,8 +452,34 @@ namespace Hussars.Game
             _hud.Resources[3] = pl.Res[PlayerState.Gold]; _hud.Resources[4] = pl.Res[PlayerState.Iron]; _hud.Resources[5] = pl.Res[PlayerState.Coal];
             _hud.Population = pl.FarmUsed;
             _hud.PopulationCap = pl.Farm;
+            _hud.GameSeconds = _game.World.Time;
+            // shortcut: peasants working inside mines are not counted as workers yet
+            var workers = new int[PlayerState.Count];
+            foreach (var u in _game.World.Units) if (u.Player == _game.Human && !u.Dead) workers[u.GatheringType]++;
+            _hud.Workers ??= new int[6];
+            for (var i = 0; i < 6; i++) _hud.Workers[i] = workers[BarOrder[i]];
+            LogNews(pl);
             var alive = _game.World.Units.Count(u => u.Player == _game.Human && !u.Dead && !u.Type.IsBuilding);
             _status = $"{(int)(_game.World.Time / 60):00}:{(int)(_game.World.Time % 60):00}  x{_game.Speed:0.#}  {alive} units  {_game.State}";
+        }
+
+        private static readonly int[] BarOrder = { PlayerState.Wood, PlayerState.Food, PlayerState.Stone, PlayerState.Gold, PlayerState.Iron, PlayerState.Coal };
+        private HashSet<int>? _builtSeen;
+        private HashSet<string>? _upgradesSeen;
+
+        /// <summary>gui|log.buildingbuilt and log.upgradedone for the human's buildings and upgrades finished since the last frame (the ones
+        /// standing at the first frame, also after a load, are not announced).</summary>
+        private void LogNews(PlayerState pl)
+        {
+            var first = _builtSeen == null;
+            _builtSeen ??= new HashSet<int>();
+            _upgradesSeen ??= new HashSet<string>();
+            foreach (var u in _game.World.Units)
+                if (u.Player == _game.Human && u.Type.IsBuilding && u.Built && !u.Dead && _builtSeen.Add(u.Id) && !first)
+                    _hud.Log(_game.Types.Text("gui", "log.buildingbuilt", "%s1% has been constructed successfully.").Replace("%s1%", _game.Types.DisplayName(u.Type.Sid)));
+            foreach (var id in pl.UpgradesDone)
+                if (_upgradesSeen.Add(id) && !first)
+                    _hud.Log(_game.Types.Text("gui", "log.upgradedone", "Improvement complete: %s1%").Replace("%s1%", _game.Types.UpgradeName(id, pl.Upgrades?.Get(id)?.Value ?? 0)));
         }
 
         private void LateUpdate() => _wasPlacing = _input != null && _input.Placing != null;

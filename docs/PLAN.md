@@ -217,7 +217,7 @@ Benchmark: C3 Unofficial gameplay video (Cossacks 3 remake, Islands 2x, Autumn, 
    - [ ] Resource bar with original background/baked medallions, wood/food/stone/gold/iron/coal order, values with income deltas and colours, population/houses, idle counters.
    - [ ] Original font atlases (`hud/font*.lib`) instead of default IMGUI font; sizes/colours per `docs/ui/text.md`.
    - [ ] Panel: shrink-to-content width, exact cell origins, mixed list, queue/progress/infinity/cancel, upgrade badge/progress, rich-text tooltips, kills/protection.
-   - [ ] Selection rings, order/rally markers, damaged-building health bars, event log, Game Menu button; final screenshots, perf check, docs update.
+   - [ ] Selection rings, order/rally markers (rally cross done), damaged-building health bars, event log (built and upgrade lines done), Game Menu button; final screenshots, perf check, docs update.
 
 ### P0 — Foundations (2 weeks)
 - [x] Unity 6 LTS + DOTS project on the Mac (Unity 6.7); plain C# solution in `src/`; `tools/build_mac.sh` builds and signs the arm64 app. CI builds and tests the .NET solution on macOS and Linux; the Unity app is built locally, because CI has no Unity licence.
