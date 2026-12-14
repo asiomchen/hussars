@@ -20,6 +20,10 @@ namespace Hussars.Skirmish
 
         public string Nation { get; }
 
+        /// <summary>The English name of a unit, building or nation from the locale table "units" (the original shows it in the panel); the sid when there is none.</summary>
+        public string DisplayName(string sid) =>
+            _data.Locale.TryGetValue("en", out var en) && en.TryGetValue("units", out var units) && units.TryGetValue(sid, out var name) ? name : sid;
+
         public NationData NationData => _data.Nations.FirstOrDefault(x => x.Sid == Nation) ?? throw new ArgumentException($"no nation '{Nation}'");
 
         public bool Has(string sid) => NationData.Objects.Any(o => o.Sid == sid);

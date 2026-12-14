@@ -300,7 +300,7 @@ namespace Hussars.Game
             if (single)
             {
                 Sprite("unitpanel.unitname.background", new Rect(-16, top - 48, 380, 39));
-                GUI.Label(new Rect(-16 + 27, top - 48 + 6, 340, 24), lead.Type.Sid, _name);
+                GUI.Label(new Rect(-16 + 27, top - 48 + 6, 340, 24), $"{_game.Types.DisplayName(lead.Type.Sid)} - {_game.Types.DisplayName(_game.Types.Nation)}", _name);
                 if (UiIconOf(lead, out var portrait)) UiIcons.Draw(new Rect(17, top + 10, 46, 46), portrait);
                 if (_selected.Count > 1) Text(new Rect(17, top + 10, 44, 44), _selected.Count.ToString(), _numRight);
                 if (lead.Type.MaxHp > 0)
@@ -327,7 +327,7 @@ namespace Hussars.Game
                 {
                     var first = g.First();
                     var list = g.ToList();
-                    buttons.Add((g.Key, 1, false, () => { _selected.RemoveAll(u => u.Type.Sid != first.Type.Sid); }, UiIconOf(first, out var ic) ? ic : (UiIcons.Icon?)null, list.Count.ToString(), 0));
+                    buttons.Add((_game.Types.DisplayName(g.Key), 1, false, () => { _selected.RemoveAll(u => u.Type.Sid != first.Type.Sid); }, UiIconOf(first, out var ic) ? ic : (UiIcons.Icon?)null, list.Count.ToString(), 0));
                 }
             }
             else if (buildings.Count == 1 && mobile.Count == 0 && lead.Built)
@@ -342,7 +342,7 @@ namespace Hussars.Game
                     var s = sid;
                     var queued = b.Queued(sid);
                     var head = b.Training && b.Queued().First().Sid == sid;
-                    buttons.Add(($"{sid}   {Price(type)}", pay ? 1 : 0.4f, !reqs, () => _game.Train(b, s), _icons.Unit(sid, out var ic) ? ic : (UiIcons.Icon?)null, queued > 0 ? queued.ToString() : "", head ? b.TrainFraction : 0));
+                    buttons.Add(($"{_game.Types.DisplayName(sid)}   {Price(type)}", pay ? 1 : 0.4f, !reqs, () => _game.Train(b, s), _icons.Unit(sid, out var ic) ? ic : (UiIcons.Icon?)null, queued > 0 ? queued.ToString() : "", head ? b.TrainFraction : 0));
                 }
                 if (pl.Upgrades != null)
                     foreach (var up in pl.Upgrades.All.Where(u => u.Place == b.Type.Sid).OrderBy(u => u.Id))
@@ -361,7 +361,7 @@ namespace Hussars.Game
                     var reqs = _nation.Requires(type.Sid).All(r => _game.World.BuiltCount(Human, r) > 0);
                     var pay = pl.CanPay(_game.World.Cost(type, Human));
                     var t = type;
-                    buttons.Add(($"{type.Sid}   {Price(type)}", pay ? 1 : 0.4f, !reqs, () => _placing = t, _icons.Building(type.Sid, out var ic) ? ic : (UiIcons.Icon?)null, "", 0));
+                    buttons.Add(($"{_game.Types.DisplayName(type.Sid)}   {Price(type)}", pay ? 1 : 0.4f, !reqs, () => _placing = t, _icons.Building(type.Sid, out var ic) ? ic : (UiIcons.Icon?)null, "", 0));
                 }
             }
 
