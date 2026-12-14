@@ -281,10 +281,45 @@ namespace Hussars.Game
             DrawPanel();
         }
 
-        // ---- the unit panel, laid out like the original's (docs/ui-unitpanel.md) ----
+        // ---- the unit panel, laid out like the original's (docs/ui/unitpanel.md) ----
 
         private static readonly Color Brown = new Color(1f, 225 / 255f, 185 / 255f, 1);
-        private GUIStyle _name = null!, _num = null!, _numRight = null!;
+        private GUIStyle _name = null!, _num = null!, _numRight = null!, _tip = null!;
+
+        private string ResName(int i) => _game.Types.Text("gui", "restype." + i, ResourceLetters[i]);
+
+        /// <summary>Price line of a tooltip: resource names white, values orange, or red when the player cannot pay (docs/ui/unitpanel.md).</summary>
+        private string PriceLine(int[] cost, PlayerState pl)
+        {
+            var parts = new List<string>();
+            for (var i = 1; i < cost.Length && i <= 6; i++)
+                if (cost[i] > 0) parts.Add($"{ResName(i)}: <color=#{(pl.Res[i] >= cost[i] ? "FFAA00" : "FF0000")}>{cost[i]}</color>");
+            return parts.Count > 0 ? "\n  " + string.Join("   ", parts) : "";
+        }
+
+        private string TimeLine(UnitType type)
+        {
+            // shortcut: the imported buildtime rounded (the original tooltip for buildings computes it from gc_buildtime_progressperhit and constants, docs/ui/text.md)
+            var label = _game.Types.Text("gui", "unitpanel.hint.time", "Time");
+            var seconds = type.IsBuilding ? Mathf.RoundToInt(type.BuildTime).ToString() : type.BuildTime.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+            return $"\n  {label}: <color=#FFAA00>{seconds}</color>";
+        }
+
+        /// <summary>Produce / build tooltip: name, hotkey-less price, time, description and missing prerequisites (shortcut: no build hotkey yet).</summary>
+        private string ProduceTip(UnitType type, PlayerState pl, bool reqsOk)
+        {
+            var tip = $"<size=15><color=#FFFFFF>{_game.Types.DisplayName(type.Sid)}</color></size>" + PriceLine(_game.World.Cost(type, Human), pl) + TimeLine(type);
+            var desc = _game.Types.Description(type.Sid, type.Farm);
+            if (desc.Length > 0) tip += $"\n   <color=#ACACAC>{desc}</color>";
+            if (!reqsOk) tip += "\n<color=#FF0000>Requires: " + string.Join(", ", _nation.Requires(type.Sid).Select(r => _game.Types.DisplayName(r))) + "</color>";
+            return tip;
+        }
+
+        private string UpgradeTip(UpgradeType up, PlayerState pl)
+        {
+            var tip = $"<size=14><color=#FFFFFF>{_game.Types.UpgradeName(up.Id, up.Value)}</color></size>" + PriceLine(up.Price, pl);
+            return tip;
+        }
 
         private void Sprite(string name, Rect dest, float cropW = -1, float alpha = 1)
         {
@@ -314,6 +349,7 @@ namespace Hussars.Game
             _name ??= new GUIStyle(GUI.skin.label) { fontSize = 13, normal = { textColor = Brown } };
             _num ??= new GUIStyle(_name) { fontSize = 13, alignment = TextAnchor.MiddleLeft };
             _numRight ??= new GUIStyle(_name) { fontSize = 13, alignment = TextAnchor.LowerRight };
+            _tip ??= new GUIStyle(_name) { fontSize = 12, wordWrap = true, richText = true, alignment = TextAnchor.UpperLeft };
             var pl = _game.World.Player(Human);
 
             // frame: params 209 x 142 at the bottom left, the control side to its right up to the minimap's width
@@ -354,7 +390,7 @@ namespace Hussars.Game
             }
 
             // the control side: icons in three rows, filled by column
-            var buttons = new List<(string Text, float Alpha, bool Dark, System.Action Click, UiIcons.Icon? Icon, string Corner, float Progress)>();
+            var buttons = new List<(string Text, float Alpha, bool Dark, System.Action Click, UiIcons.Icon? Icon, string Corner, float Progress, string Tip)>();
             var peasants = mobile.Where(u => u.Type.Usage == UnitType.UsagePeasant).ToList();
             if (!single)
             {
@@ -362,7 +398,8 @@ namespace Hussars.Game
                 {
                     var first = g.First();
                     var list = g.ToList();
-                    buttons.Add((_game.Types.DisplayName(g.Key), 1, false, () => { _selected.RemoveAll(u => u.Type.Sid != first.Type.Sid); }, UiIconOf(first, out var ic) ? ic : (UiIcons.Icon?)null, list.Count.ToString(), 0));
+                    var tipName = _game.Types.DisplayName(g.Key);
+                    buttons.Add((tipName, 1, false, () => { _selected.RemoveAll(u => u.Type.Sid != first.Type.Sid); }, UiIconOf(first, out var ic) ? ic : (UiIcons.Icon?)null, list.Count.ToString(), 0, "<color=#FFFFFF>" + tipName + "</color>"));
                 }
             }
             else if (buildings.Count == 1 && mobile.Count == 0 && lead.Built)
@@ -377,14 +414,14 @@ namespace Hussars.Game
                     var s = sid;
                     var queued = b.Queued(sid);
                     var head = b.Training && b.Queued().First().Sid == sid;
-                    buttons.Add(($"{_game.Types.DisplayName(sid)}   {Price(type)}", pay ? 1 : 0.4f, !reqs, () => _game.Train(b, s), _icons.Unit(sid, out var ic) ? ic : (UiIcons.Icon?)null, queued > 0 ? queued.ToString() : "", head ? b.TrainFraction : 0));
+                    buttons.Add(($"{_game.Types.DisplayName(sid)}   {Price(type)}", pay ? 1 : 0.4f, !reqs, () => _game.Train(b, s), _icons.Unit(sid, out var ic) ? ic : (UiIcons.Icon?)null, queued > 0 ? queued.ToString() : "", head ? b.TrainFraction : 0, ProduceTip(type, pl, reqs)));
                 }
                 if (pl.Upgrades != null)
                     foreach (var up in pl.Upgrades.All.Where(u => u.Place == b.Type.Sid).OrderBy(u => u.Id))
                     {
                         if (!_game.World.CanResearch(b, up.Id)) continue;
                         var id = up.Id;
-                        buttons.Add(($"Research {id}   {PriceOf(up.Price)}", pl.CanPay(up.Price) ? 1 : 0.4f, false, () => _game.Research(b, id), _icons.Upgrade(id, out var ic) ? ic : (UiIcons.Icon?)null, "", 0));
+                        buttons.Add(($"{_game.Types.UpgradeName(id, up.Value)}   {PriceOf(up.Price)}", pl.CanPay(up.Price) ? 1 : 0.4f, false, () => _game.Research(b, id), _icons.Upgrade(id, out var ic) ? ic : (UiIcons.Icon?)null, "", 0, UpgradeTip(up, pl)));
                     }
             }
             else if (peasants.Count > 0)
@@ -396,7 +433,7 @@ namespace Hussars.Game
                     var reqs = _nation.Requires(type.Sid).All(r => _game.World.BuiltCount(Human, r) > 0);
                     var pay = pl.CanPay(_game.World.Cost(type, Human));
                     var t = type;
-                    buttons.Add(($"{_game.Types.DisplayName(type.Sid)}   {Price(type)}", pay ? 1 : 0.4f, !reqs, () => _placing = t, _icons.Building(type.Sid, out var ic) ? ic : (UiIcons.Icon?)null, "", 0));
+                    buttons.Add(($"{_game.Types.DisplayName(type.Sid)}   {Price(type)}", pay ? 1 : 0.4f, !reqs, () => _placing = t, _icons.Building(type.Sid, out var ic) ? ic : (UiIcons.Icon?)null, "", 0, ProduceTip(type, pl, reqs)));
                 }
             }
 
@@ -404,7 +441,7 @@ namespace Hussars.Game
             var tip = "";
             for (var i = 0; i < buttons.Count && i / 3 < maxColumns; i++)
             {
-                var (text, alpha, dark, click, icon, corner, progress) = buttons[i];
+                var (text, alpha, dark, click, icon, corner, progress, _) = buttons[i];
                 var r = new Rect(controlLeft + 12 + (i / 3) * 46, top + 2 + (i % 3) * 47, 46, 46);
                 if (icon.HasValue) UiIcons.Draw(r, icon.Value, alpha);
                 else Rectangle(r, Brown, 1);
@@ -418,24 +455,26 @@ namespace Hussars.Game
                 }
                 if (r.Contains(Event.current.mousePosition))
                 {
-                    tip = text;
+                    tip = buttons[i].Tip;
                     if (Event.current.type == EventType.MouseDown && Event.current.button == 0) { click(); Event.current.Use(); }
                 }
             }
             if (tip.Length > 0)
             {
                 var m = Event.current.mousePosition;
-                var box = new Rect(Mathf.Min(m.x + 14, Screen.width - 330), m.y - 34, 320, 26);
+                const float tipW = 330f;
+                var tipH = _tip.CalcHeight(new GUIContent(tip), tipW - 16f) + 10f;
+                var box = new Rect(Mathf.Clamp(m.x + 14, 0, Mathf.Max(0, Screen.width - tipW)), Mathf.Clamp(m.y - tipH - 6, 0, Mathf.Max(0, Screen.height - tipH)), tipW, tipH);
                 var old = GUI.color;
                 GUI.color = new Color(0.1f, 0.075f, 0.05f, 0.95f); GUI.DrawTexture(box, _white); GUI.color = old;
                 Rectangle(box, new Color(0.45f, 0.36f, 0.24f), 1);
-                GUI.Label(box, " " + tip, _num);
+                GUI.Label(new Rect(box.x + 8, box.y + 5, box.width - 16, box.height - 10), tip, _tip);
             }
         }
 
         private bool UiIconOf(Unit u, out UiIcons.Icon icon) => u.Type.IsBuilding ? _icons.Building(u.Type.Sid, out icon) : _icons.Unit(u.Type.Sid, out icon);
 
-        /// <summary>Weapons, shield and protection icons beside the portrait (docs/ui-unitpanel.md).</summary>
+        /// <summary>Weapons, shield and protection icons beside the portrait (docs/ui/unitpanel.md).</summary>
         private void DrawStats(Unit u, float top)
         {
             var shown = 0;

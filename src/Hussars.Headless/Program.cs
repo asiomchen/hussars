@@ -19,6 +19,7 @@ namespace Hussars.Headless
             BattleCommand.Usage +
             EconomyCommand.Usage +
             UpgradesCommand.Usage +
+            ReferenceCommand.Usage +
             GameCommand.Usage +
             ParityRunCommand.Usage;
 
@@ -43,6 +44,8 @@ namespace Hussars.Headless
                         return BattleCommand.Run(rest, FindInstall);
                     case "upgrades":
                         return UpgradesCommand.Run(rest, FindInstall);
+                    case "reference":
+                        return ReferenceCommand.Run(rest, FindInstall);
                     case "economy":
                         return EconomyCommand.Run(rest, FindInstall);
                     case "game":

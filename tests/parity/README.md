@@ -110,3 +110,31 @@ The [measuring mod](../../tools/parity_mod/README.md) includes unattended runner
 ## After the visit
 
 Run `hussars-headless parity-run`, work down the list largest difference first, and name the CSV row in each fix commit. Update `docs/formats/acl.md`, `docs/sim.md` and `docs/formats/mapgen.md`: "likely" becomes "confirmed" or is corrected.
+
+## Wave 2 measurement backlog (from `docs/ui/` and `docs/behavior/`)
+
+Open questions the Wave 1 script reading could not settle, grouped for one Windows visit. Row ids follow the prefixes already planned above (`o_*`, `v_*`, `g_*`, ...); script-only findings and their sources are in the linked docs.
+
+**Vision and minimap (`o_*`, `m_*`; `docs/behavior/vision.md`, `docs/ui/minimap.md`)**
+- `o_sight_radius`: confirm `floor(20 + 4 * vision)` tiles (e.g. building raw 0 -> 20, drummer raw 6 -> 44), measured from the object centre; unit of the radius.
+- `o_sight_shape`: circle vs tile scan cells, line of sight blocked by trees/buildings/walls/ridges, cone or symmetric.
+- `o_reveal_timing`: instant vs fade, update rate, how fast explored ground darkens, dead/unbuilt objects give 0.
+- `o_fog_states`: colours/alphas of unexplored, explored and visible terrain/water/units/buildings; remembered enemy buildings when out of sight.
+- `o_enemy_hiding`: hidden enemies unselectable/unhoverable (script says yes), hidden from rendering/health bars/projectiles/auto-acquire; `o_ai_fog`: AI knowledge under fog.
+- `o_balloon_geology`, `o_minimap_fog`, `o_scenario_reveal`.
+- `m_mapping`, `m_render`, `m_fog`, `m_frame_art`, `m_right_click`, `m_alarm`, `m_toggle`: minimap coordinate mapping, terrain/fog rendering and update rate, dots under fog, 240 px box/border art, right-click orders, alarm blink, game-time text.
+
+**HUD, screens and text (screenshots + one running session; `docs/ui/hud.md`, `screens.md`, `lobby.md`, `endgame.md`, `text.md`)**
+- Screenshots of: resource bar with values/income, population and idle indicators, in-match clock/speed overlay (engine-drawn; position/format), pause overlay, end-game dialog and the three statistics pages, lobby at each settings state, settings pages.
+- `lotofresources` threshold (`showresourcepanel.inc` line 102 literal `not` condition): what the original displays at >= 99,999,999.
+- Tooltip rendering: wrapping width, fonts, colour tags, `%value%` on a build-time upgrade, `hint.time` rounding.
+- Locale: `style` table/`%include(style;upgradevalue)%` resolution; `misc`/`new`/`editor` tables for English; rich-text and font bitmap mapping.
+- Lobby runtime: `resourcestart` Random value actually applied; offline host slot editing; game-speed factors 7/10/14 in game-seconds per real second; full effects of `limit`, `peacetime`, `century18`, `balloon`, `capture`, `marketdip`.
+- Endgame: whether `stat.killed` counts units inside a destroyed transport once or per unit; score/stat updates on elimination, ally transfers and market purchases.
+- Input/feel: drag threshold in pixels, double-click window, box-selection criterion, stretch-brush solver, cursor art/hotspots, profile defaults, Shift right-click add-order semantics, key repeat rate, placement validity beyond footprint, `C` attach camera dead branch.
+
+**Buildings and orders (`docs/behavior/buildings.md`, `orders.md`)**
+- Footprint of even-width masks (`engcen` 14 cells, `enghou` 10) against the original: `_misc_CanPlaceBuilding` vs tree-removal mapping formula; how/when the engine stamps building masks into the collision grid (tag 80); `GetMapCollisionTagInRadius` semantics.
+- `gc_BuilderShift = 0.5` measured builder stand distance (sim's `BuilderOutline` unshifted); cache-per-type collision nudge; exit points/`exitMaxDelay` values, entry animations, units released when a mine dies; repair cost (script deducts none) and speed per peasant; death-stage delay time unit (`gc_building_deathtime_0/1 = 30`, mine doubling).
+- Peace-time placement restriction (script has only a commented-out mine check); building-on-trees visual/grid rule.
+- Orders: what sets `TOrder.bremove`; `locktrg` on right-click; whether building capture or scenario triggers bypass player order entry points; research/training interleaving when an upgrade is pushed first.

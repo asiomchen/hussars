@@ -20,9 +20,98 @@ namespace Hussars.Skirmish
 
         public string Nation { get; }
 
-        /// <summary>The English name of a unit, building or nation from the locale table "units" (the original shows it in the panel); the sid when there is none.</summary>
-        public string DisplayName(string sid) =>
-            _data.Locale.TryGetValue("en", out var en) && en.TryGetValue("units", out var units) && units.TryGetValue(sid, out var name) ? name : sid;
+        /// <summary>The English name of a unit, building or nation from the locale tables (the original shows it in the panel); the sid when there is none.</summary>
+        public string DisplayName(string sid) => LocaleName(_data, sid);
+
+        /// <summary>
+        /// <c>_misc_GetUnitNameBySID</c> (data/scripts/lib/misc.script): the units table by the full sid, then the sid without its
+        /// three-letter prefix under <c>%nat%</c>, then under <c>%com%</c>; then the same three in the misc table; else the sid.
+        /// That is how buildings get names: engcen and ruscen are <c>%nat%cen</c> ("Town Hall"), eurmil is <c>%com%mil</c> ("Mill").
+        /// </summary>
+        public static string LocaleName(GameData data, string sid, string lang = "en")
+        {
+            if (!data.Locale.TryGetValue(lang, out var tables)) return sid;
+            var rest = sid.Length > 3 ? sid.Substring(3) : sid;
+            foreach (var table in new[] { "units", "misc" })
+            {
+                if (!tables.TryGetValue(table, out var entries)) continue;
+                foreach (var key in new[] { sid, "%nat%" + rest, "%com%" + rest })
+                    if (entries.TryGetValue(key, out var name) && name.Length > 0) return name;
+            }
+            return sid;
+        }
+
+        /// <summary>A text from a locale table (<c>gui|restype.1</c> = Food ...), or <paramref name="fallback"/> when missing.</summary>
+        public static string LocaleText(GameData data, string table, string key, string fallback, string lang = "en") =>
+            data.Locale.TryGetValue(lang, out var tables) && tables.TryGetValue(table, out var entries) && entries.TryGetValue(key, out var text) && text.Length > 0
+                ? text : fallback;
+
+        /// <summary><c>_misc_GetUnitDescriptionBySID</c>: the units/misc table entry under &lt;sid&gt;.ext, then %nat%/%com% tail + .ext; "" when none.</summary>
+        public static string LocaleDescription(GameData data, string sid, int farm = 0, string lang = "en")
+        {
+            if (!data.Locale.TryGetValue(lang, out var tables)) return "";
+            var rest = sid.Length > 3 ? sid.Substring(3) : sid;
+            foreach (var table in new[] { "units", "misc" })
+            {
+                if (!tables.TryGetValue(table, out var entries)) continue;
+                foreach (var key in new[] { sid, "%nat%" + rest, "%com%" + rest })
+                    if (entries.TryGetValue(key + ".ext", out var text) && text.Length > 0)
+                        return CleanMarkup(text.Replace("%farm%", farm.ToString()));
+            }
+            return "";
+        }
+
+        /// <summary><c>_country_GetUpgradeNameBySID</c> for the upgrades table: the id, then %nat%/%com% tail, %value% replaced.</summary>
+        public static string UpgradeName(GameData data, string id, double value = 0, string lang = "en")
+        {
+            if (!data.Locale.TryGetValue(lang, out var tables)) return id;
+            var rest = id.Length > 3 ? id.Substring(3) : id;
+            var rest3 = id.Contains(".") ? id.Substring(id.IndexOf('.') + 1) : id;
+            foreach (var table in new[] { "upgrades", "misc" })
+            {
+                if (!tables.TryGetValue(table, out var entries)) continue;
+                foreach (var key in new[] { id, "%nat%" + rest, "%com%" + rest, "%nat%" + rest3, "%com%" + rest3 })
+                    if (entries.TryGetValue(key, out var text) && text.Length > 0)
+                        return CleanMarkup(text.Replace("%value%", value.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)));
+            }
+            return id;
+        }
+
+        /// <summary>Original engine text markers (%def%/%pos%/%neg% bullets, %color(HEX)% switches that last until the next switch) to Unity rich text.</summary>
+        private static string CleanMarkup(string text)
+        {
+            text = text.Replace("%def%", "- ").Replace("%pos%", "+ ").Replace("%neg%", "- ").Replace("%include(style;upgradevalue)%", "");
+            if (!text.Contains("%color(")) return text;
+            var sb = new System.Text.StringBuilder();
+            var pos = 0;
+            string? open = null;
+            while (true)
+            {
+                var at = text.IndexOf("%color(", pos, StringComparison.Ordinal);
+                var end = at < 0 ? text.Length : at;
+                if (end > pos)
+                {
+                    if (open != null) sb.Append("<color=#").Append(open).Append('>');
+                    sb.Append(text.Substring(pos, end - pos));
+                    if (open != null) sb.Append("</color>");
+                }
+                if (at < 0) break;
+                var close = text.IndexOf(')', at);
+                if (close < 0 || close - at != 13)
+                {
+                    pos = at + 7;
+                    open = null;
+                    continue;
+                }
+                open = text.Substring(at + 7, 6);
+                pos = close + (close + 1 < text.Length && text[close + 1] == '%' ? 2 : 1);
+            }
+            return sb.ToString();
+        }
+
+        public string Text(string table, string key, string fallback) => LocaleText(_data, table, key, fallback);
+        public string Description(string sid, int farm = 0) => LocaleDescription(_data, sid, farm);
+        public string UpgradeName(string id, double value = 0) => UpgradeName(_data, id, value);
 
         public NationData NationData => _data.Nations.FirstOrDefault(x => x.Sid == Nation) ?? throw new ArgumentException($"no nation '{Nation}'");
 
