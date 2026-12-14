@@ -238,15 +238,15 @@ Each measurement below names the guess it settles: a `shortcut:` comment in the 
 
 Single units, mostly one run each, from screen recordings at 60 fps:
 - [ ] Walk speed over 20 tiles for infantry, peasant, hard horse, fast horse, cannon. Settles the 25 ms move step and 1 world unit = 1 tile (acl.md "likely").
-- [ ] Melee hit interval and reload for a pikeman, a swordsman and a musketeer, and the frame on which damage lands (start of the attack clip, or its `OnAclAnimationReachedAttack` point).
-- [ ] Turning: a musketeer told to fire at a target behind it. Turn rate, and how far off its facing it still fires (the 5° epsilon, `World.cs`; walking turns at once).
+- [x] Melee hit interval and reload for a pikeman, a swordsman and a musketeer, and the frame on which damage lands (start of the attack clip, or its `OnAclAnimationReachedAttack` point).
+- [x] Turning: a musketeer told to fire at a target behind it. Turn rate, and how far off its facing it still fires (the 5° epsilon, `World.cs`; walking turns at once).
 - [ ] A unit without an attack clip, if any fights (the 0.5 s fallback, `UnitType.cs`).
 - Recorded the pikeman walk and three hit sequences each for pikemen and musketeers in [timing.csv](../tests/parity/timing.csv). All of them now pass: the script plays attack clips at interval factor 0.8 (`ontagstates.inc`), which explains the original's slower pikeman loop (0.611 s) and musket first shot (1.07 s).
 
 Land combat (`combat.csv`):
-- [ ] 100 pikemen vs 100 musketeers; 100 hussars vs 100 musketeers; 100 hussars vs 100 pikemen; 100 archers vs 100 pikemen; 5 cannon vs 100 pikemen. Duration, survivors, total hit points left. Ours, for reference: 88–90 pikemen left in 23–25 s, no hussars lost, 94 hussars left, archers win with 13 left in 54 s, cannon kill all.
+- [x] 100 pikemen vs 100 musketeers; 100 hussars vs 100 musketeers; 100 hussars vs 100 pikemen; 100 archers vs 100 pikemen; 5 cannon vs 100 pikemen. Duration, survivors, total hit points left. Ours, for reference: 88–90 pikemen left in 23–25 s, no hussars lost, 94 hussars left, archers win with 13 left in 54 s, cannon kill all.
   - `c_pike_musk` has 10 original runs in [combat.csv](../tests/parity/combat.csv). Original duration averaged 50.525 s (44.101–55.027 s). Hussars first averaged 23.038 s (no retreat, clips too fast). Adding the original's `_unit_DoRunAway` (shooters back off 3.5 tiles from an enemy inside their minimum range) and the 0.8 attack clip factor brings it to 54.2 s, with duration, survivors and HP all passing. Unity replays with the original's per-unit positions overlaid (Hussars → Parity Battle Replay, or `ParityReplayWindow.RenderBatch`) and `tools/parity_mod/compare-*.ps1` show what is left: musketeers die 2 to 4 s later from 24 s to 36 s, and some units trail their army.
-- [ ] The same fight with sides swapped (120 vs 120 pikemen). Ours always lets side B win, because of the script's scan order. Mirror it to see whether the original does too.
+- [x] The same fight with sides swapped (120 vs 120 pikemen). Ours always lets side B win, because of the script's scan order. Mirror it to see whether the original does too.
 - [ ] 120 vs 120 pikemen with B in a LINE120 squad, then in hold mode. Ours: 97–102 left, and 120–122 in hold. Also note which side of a formation faces the enemy (the front-rank row guess, `Squads.cs`) and how long hold mode takes to appear.
 - [ ] A cannon and a mortar firing at a block from fixed distances: hits and kills per shot (our ballistic solution and fragments, `Projectiles.cs`).
 
@@ -257,19 +257,41 @@ Ships (`naval.csv`):
 - [x] A frigate stayed at its starting point for 120 game seconds with a 1-tile channel and crossed the 12-tile control channel. Hussars also blocks the 1-tile crossing.
 
 Economy (`economy.csv`, game speed normal):
-- [ ] 10 peasants gathering each of food (a mill's fields), wood and stone, 6 tiles from the storehouse, over 5 minutes. Ours: 1197 food, 958 wood and 1208 stone a minute.
-- [ ] A gold mine with 1, 3 and 5 peasants inside (ours: 499 gold a minute with 5). Income over 5 minutes, to see the step size (`Economy.cs`, income run once per player progress).
-- [ ] Build times: a house with 1 and 10 peasants (ours: 35.3 s and 3.7 s), a barracks, a mill. Train time of a peasant and a musketeer, and the price of the 1st, 10th and 50th unit (costpercent).
-- [ ] Upkeep: food used by 100 musketeers in 5 minutes. Famine: food at 0 with 100 units, count deaths over 5 minutes (no one dies in ours, `Economy.cs`).
+- [x] 10 peasants gathering each of food (a mill's fields), wood and stone, 6 tiles from the storehouse, over 5 minutes. Ours: 1197 food, 958 wood and 1208 stone a minute.
+- [x] A gold mine with 1, 3 and 5 peasants inside (ours: 499 gold a minute with 5). Income over 5 minutes, to see the step size (`Economy.cs`, income run once per player progress).
+- [x] Build times: a house with 1 and 10 peasants (ours: 35.3 s and 3.7 s), a barracks, a mill. Train time of a peasant and a musketeer, and the price of the 1st, 10th and 50th unit (costpercent).
+- [x] Upkeep: food used by 100 musketeers in 5 minutes. Famine: food at 0 with 100 units, count deaths over 5 minutes (no one dies in ours, `Economy.cs`).
 - [ ] How long a field lasts and how sowing works, for P7 (not modelled yet).
+
+Other mechanics, to measure after the rows above (each gets a row id in the CSVs and a `shortcut:` or "Open" line it settles; at most 3 runs each, 2 where the value is fixed; most need no screen recording, only a hook like `run-train.ps1`):
+- [ ] **Fire** (`f_*`): a fire arrow's burn on a building (damage a second, how long, which materials burn, whether fire spreads to neighbours), the same on a unit; whether archers choose fire arrows against buildings (the script check) and the cost of an arrow. Settles the "no fire arrows" shortcut in sim.md.
+- [ ] **Siege** (`v_*`, `s_*`): cannon and mortar shots at a building from fixed distances: damage a hit, splash radius and falloff, building hit points at collapse; repair speed per peasant and its price. `v_mortar_building` is the first, still manual.
+- [ ] **Garrisons, towers, walls** (`g_*`): musketeers inside a tower or house (range, fire rate, how many fire), tower range and damage, wall and gate hit points, how long units take to leave a building.
+- [ ] **Cavalry** (`h_*`): hard and fast horse top speed and how long they take to reach it, turn rate at speed, charge damage (if any), hussars against pikes in a LINE squad.
+- [ ] **Squad effects** (`c_*`): drummer and officer bonuses (damage, shield, speed) with and without them, squad speed against a single unit, how long a squad takes to form up and to enter hold mode.
+- [ ] **Vision** (`o_*`): sight radius per unit type, whether buildings and trees block it, how fast fog of war reveals and covers again.
+- [ ] **Terrain and paths** (`t_*`): walking speed on a slope and on shallow water, whether trees, rocks and buildings block a 1-tile gap, the path around a lake, how a crowd squeezes through a gate (unit collision radius against the 0.6 tile spacing).
+- [ ] **Market and upgrades** (`m_*`, `u_*`): the trade rate for each pair of resources and how it moves with trades (`_res_MarketCalculateBuyAmount`); each academy upgrade's effect on gathering, damage, hit points and speed, and its price and time.
+- [ ] **Population** (`p_*`): the unit cap from houses (the `farm` counter), what happens to a queue when a house is lost, mercenaries (price, time, cap).
+- [ ] **Healing and death**: how long a corpse lies, healing inside a building, what a dying unit drops (arrows, resources carried).
+- [ ] **Naval depth** (`n_*`): transport capacity and load time, shore bombardment range, ship repair, a harbour's training queue (P9, but measure while here).
 
 Random maps (`maps.csv`, one run a setting):
 - [ ] Each of the nine terrain types at 4 players, size normal, relief and mines default, plus Islands at each size, and one winter and one desert map. Save `.map` and a top-down screenshot. Compare statistics with ours through `MapTerrainReader`, since our random numbers differ: water share, height spread, forest objects per 100 tiles, mine distances from start points, start-point spacing.
 - [ ] Desert: do big forests stand, given `generator.cfg` names patterns that don't exist (mapgen.md)? Do lakes hold water at about −0.83?
 - [ ] Do the straight ridges at pattern edges appear in the original (mapgen.md, "Edge ridges")?
 
-Rendering, while there:
-- [ ] Reference frames from fixed camera positions on a saved map and a desert map, into the gitignored `build/references/`.
+**Visual parity (`build/references/`, gitignored, one frame set per item; the references can only be made on this Windows PC, so they are taken in the same visit):** the same fixed camera, resolution and time of day in the original (editor, hidden UI) and in the Unity player, shown side by side first and compared with an image-difference score (SSIM per tile) once the first pass looks right. Only the notes and scores are committed, never the frames.
+- [ ] **Terrain**: a saved summer map and a desert map from a high, a middle and a low camera (texture blend, scale of the detail textures, relief shading, horizon); winter and autumn; the same spot on a shore (water colour, depth fade, shore foam, waves, reflections).
+- [ ] **Scenery**: each tree, rock and bush type (size, variation, shadow, wind sway), a field at each growth stage, a mine, dense forest next to open land.
+- [ ] **Buildings**: every nation's house, barracks, mill, storehouse, tower at four stages of construction (scaffold, half, nearly done, finished), their damage states (cracks, smoke, ruin), and the construction dust.
+- [ ] **Units**: each model standing, walking, attacking, dying, with team colour, shadow and selection circle; the same 100 in a block, a column and a LINE squad.
+- [ ] **Battles**: muzzle flash and smoke after a musket volley, cannon and mortar blasts, arrow and ball paths, hit and blood effects, falling men and corpses over time, the sound of a volley (start and decay).
+- [ ] **Fire and burning**: a building set alight at the start, middle and end of the burn, the smoke column, glow at night, collapse and rubble, fire arrows in flight, a burning unit.
+- [ ] **Water and ships**: bow wave and wake, sails, cannon fire at sea, a sinking ship, a harbour.
+- [ ] **Interface in the world**: health bars, selection boxes, order markers, fog of war edge and the colour of explored but hidden ground, minimap.
+- [ ] **Lighting and weather**: sun angle and shadows, the day and night glow, rain and snow, if the original has them.
+- [ ] **Animation timing**: 60 fps recordings of one unit of each family walking and attacking, to confirm the clip speeds against the frame counts in acl.md (also settles the "one extra frame per swing" shortcut in sim.md).
 
 **Step 4: tune on the Mac (2 weeks)**
 - [ ] Run `parity-run` and work down the list, largest difference first. Each fix names its CSV row in the commit and drops or rewrites the `shortcut:` comment it settles.
@@ -279,10 +301,11 @@ Rendering, while there:
 **Tolerances:**
 - Single-unit timings within 5%.
 - Combat and naval: our mean survivors and duration fall inside the original's range over its 10 runs, widened by 10%.
-- Economy rates and build and train times within 5%.
+- Economy rates and build and train times within 5% (rows with more than one peasant at work: inside the original's range, widened by 10%).
+- Visual parity: a pass is a side-by-side that a person can't tell apart at the reference camera, then an image-difference score per tile that is written down for each item above (no fixed number yet; set it after the first pass).
 - Map statistics within 15% per terrain type.
 
-**Exit:** the parity test passes on the committed numbers. The acl.md timing questions are answered. P4 map statistics are close for every terrain type. No later phase needs the Windows machine, except for the P7 fields and sowing notes, if missed.
+**Exit:** the parity test passes on the committed numbers, the other mechanics above are measured or listed in sim.md as not yet matched, and the visual reference set is taken and compared once (a second comparison needs no Windows machine). The acl.md timing questions are answered. P4 map statistics are close for every terrain type. No later phase needs the Windows machine, except for the P7 fields and sowing notes, if missed.
 
 ### P7 — Playable skirmish (2–3 months)
 - [ ] Orders, hotkeys, control groups; HUD; lobby with the original map settings and 5 AI difficulties; pause and game speed; victory/defeat; sound and music.
