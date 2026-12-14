@@ -119,6 +119,37 @@ namespace Hussars.Headless.ParityRun
             return world.Units.Count > before ? world.Time : -1;
         }
 
+        /// <summary>
+        /// An academy upgrade ordered at a built academy of the player (the u_* rows): the value it changes (<paramref name="probe"/>:
+        /// <c>eff:wood</c>, <c>damage:SID:SLOT</c>, <c>shield:SID</c>, <c>speed:SID</c> as the script's step interval factor, <c>fieldlife</c>) and the seconds of research.
+        /// </summary>
+        public static (double Value, double Seconds) Upgraded(GameData data, string nation, string upgradeId, string probe, int seed)
+        {
+            var world = new World(seed);
+            var table = GiveUpgrades(world, data, nation, 0);
+            var place = upgradeId.Substring(0, upgradeId.IndexOf('.'));
+            var academy = world.Spawn(Type(data, nation, place), 0, 0, 0);
+            foreach (var req in table.Get(upgradeId)!.Requires.Where(r => table.Get(r) == null)) world.Spawn(Type(data, nation, req), 0, 10, 0);   // the original's order does not check them, ours does
+            for (var r = 1; r < PlayerState.Count; r++) world.Player(0).Res[r] = 1_000_000;
+            var parts = probe.Split(':');
+            UnitType Of(string sid) => world.TypeFor(Type(data, nation, sid), 0);
+            var baseSpeed = parts[0] == "speed" ? Of(parts[1]).Speed : 0;
+            if (!world.Research(academy, upgradeId)) throw new InvalidOperationException($"{upgradeId} can't be researched at once");
+            var ticks = 0;
+            while (!world.Player(0).UpgradesDone.Contains(upgradeId) && ticks < 120 * World.TicksPerSecond) { world.Run(1); ticks++; }
+            double value;
+            switch (parts[0])
+            {
+                case "eff": value = world.Player(0).ResEfficiency[ResourceByName(parts[1])]; break;
+                case "damage": value = Of(parts[1]).Weapons.First(w => w.Slot == int.Parse(parts[2])).Damage; break;
+                case "shield": value = Of(parts[1]).Shield; break;
+                case "speed": value = baseSpeed / Of(parts[1]).Speed; break;
+                case "fieldlife": value = world.Player(0).FieldLife; break;
+                default: throw new ArgumentException($"unknown probe '{probe}'");
+            }
+            return (value, ticks / (double)World.TicksPerSecond);
+        }
+
         /// <summary>What ordering the next unit costs when the player already has <paramref name="have"/> of that type (price by gc_resource_type_*).</summary>
         public static int[] Price(GameData data, string nation, UnitType unit, int have, int seed)
         {

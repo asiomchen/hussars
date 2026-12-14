@@ -32,7 +32,7 @@ namespace Hussars.Headless.ParityRun
     public static class ParityScenarios
     {
         public static readonly string[] Kinds =
-            { "battle", "walk", "hits", "turn", "volley", "shipturn", "shipchannel", "gather", "mine", "build", "train", "price", "upkeep", "famine", "map", "manual" };
+            { "battle", "walk", "hits", "turn", "volley", "shipturn", "shipchannel", "gather", "mine", "build", "train", "price", "upkeep", "famine", "upgrade", "map", "manual" };
 
         /// <summary>Our side over seeds 1..<paramref name="seeds"/>: measure name to one value per seed.</summary>
         public static Dictionary<string, List<double>> RunOurs(ParityContext ctx, ParityScenario s, int seeds)
@@ -84,6 +84,11 @@ namespace Hussars.Headless.ParityRun
                     return new Dictionary<string, double> { ["food_used"] = EconomyScenarios.FoodUsed(ctx.Data, Nation(s), Type(ctx, s, s.Text("unit")), s.Int("count", 100), (float)s.Num("minutes", 5), seed) };
                 case "famine":
                     return new Dictionary<string, double> { ["deaths"] = EconomyScenarios.FamineDeaths(ctx.Data, Nation(s), Type(ctx, s, s.Text("unit")), s.Int("count", 100), (float)s.Num("minutes", 5), seed) };
+                case "upgrade":
+                {
+                    var (value, seconds) = EconomyScenarios.Upgraded(ctx.Data, Nation(s), s.Text("upgrade"), s.Text("probe"), seed);
+                    return new Dictionary<string, double> { ["per_min"] = value, ["seconds"] = seconds };
+                }
                 case "map": return Map(ctx, s, seed);
                 default: throw new ArgumentException($"{s}: unknown kind '{s.Kind}' (known: {string.Join(", ", Kinds)})");
             }

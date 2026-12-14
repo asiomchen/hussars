@@ -11,7 +11,7 @@ One CSV per area: `timing.csv`, `combat.csv`, `naval.csv`, `economy.csv`, `maps.
 | Column | Meaning |
 |---|---|
 | `scenario` | id, the same on every row of a scenario |
-| `kind` | how our side plays it (`battle`, `walk`, `hits`, `turn`, `volley`, `shipturn`, `shipchannel`, `gather`, `mine`, `build`, `train`, `price`, `upkeep`, `famine`, `map`). `manual` rows are measured by hand and never simulated |
+| `kind` | how our side plays it (`upgrade` (an academy upgrade: per_min is the value it changes, seconds the research time), `battle`, `walk`, `hits`, `turn`, `volley`, `shipturn`, `shipchannel`, `gather`, `mine`, `build`, `train`, `price`, `upkeep`, `famine`, `map`). `manual` rows are measured by hand and never simulated |
 | `settings` | `key=value;key=value`: what to set up. The headless runner reads it, so change it only when the original's setup differs |
 | `run` | 1, 2, 3 … one row per run of the original |
 | `notes` | free text (first row of a scenario holds how to measure it) |

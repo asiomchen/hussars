@@ -169,3 +169,11 @@ If a number cannot be had this way, `tests/parity/README.md` allows the scenario
 ## Turning a log into a CSV row
 
 Subtract the `PARITY setup done` timestamp from the first snapshot where either side reaches zero, or use the five-minute limit. For a fight ending between snapshots, the first zero-count snapshot gives an upper bound on the duration. Copy `n0` and `n1` into `alive_a` and `alive_b`, and `hp0` and `hp1` into `hp_a` and `hp_b`. Record the sampling interval in `notes`.
+
+## Academy upgrades (`u_*`)
+
+`run-upgrade.ps1` runs the `kind=upgrade` rows of [economy.csv](../../tests/parity/economy.csv): it builds the upgrade's academy, gives the player plenty, orders the upgrade as the interface does (`_unit_OrderUpgrade`, `_unit_ApplyUpgradeCostBySID`, `inprogress`, `timestart`), and logs the probed value before and after, the research time (first progress step after `upgstate.done`), and what the order took. Probes: `eff:RES`, `damage:SID:SLOT`, `shield:SID`, `speed:SID`, `fieldlife`. Prerequisites are not checked by the order functions.
+
+```powershell
+& .\tools\parity_mod\run-upgrade.ps1 -GameFolder 'D:\SteamLibrary\steamapps\common\Cossacks 3' -Runs 3 -Speed 40
+```

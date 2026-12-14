@@ -56,9 +56,9 @@ namespace Hussars.Tests
             Assert.True(world.Research(academy, "engaca.5"));
             Assert.Equal(0, world.Player(0).Res[PlayerState.Gold]);
             Assert.False(world.CanResearch(academy, "engaca.5"));   // one at a time
-            world.Run(2 * World.TicksPerSecond - 1);
+            world.Run(3 * World.TicksPerSecond);   // 2 s of research after the 1.15 s wait
             Assert.DoesNotContain("engaca.5", world.Player(0).UpgradesDone);
-            world.Run(1);
+            world.Run(World.TicksPerSecond / 2);
             Assert.Contains("engaca.5", world.Player(0).UpgradesDone);
             Assert.False(world.CanResearch(academy, "engaca.5"));   // done
             Assert.Equal(85, world.Spawn(Musketeer(), 0, 5, 5).Type.Shield);
@@ -163,7 +163,7 @@ namespace Hussars.Tests
             var (world, academy) = Setup(table);
             Assert.False(world.CanResearch(academy, "engaca.2"));   // locked until engaca.1 is done
             Assert.True(world.Research(academy, "engaca.1"));
-            world.Run(10 * World.TicksPerSecond);
+            world.Run(12 * World.TicksPerSecond);
             Assert.True(world.CanResearch(academy, "engaca.2"));
             Assert.False(world.CanResearch(academy, "engaca.3"));   // needs a blacksmith
             world.Spawn(new UnitType { Sid = "engbla", MaxHp = 1000, IsBuilding = true, NoHungry = true }, 0, 9, 9);

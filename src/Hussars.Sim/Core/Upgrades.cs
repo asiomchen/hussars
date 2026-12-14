@@ -161,7 +161,9 @@ namespace Hussars.Sim
             var up = pl.Upgrades!.Get(upgradeId)!;
             if (!pl.CanPay(up.Price)) return false;
             pl.Pay(up.Price);
-            (building.Research ??= new Queue<UpgradeType>()).Enqueue(up);
+            building.Research ??= new Queue<UpgradeType>();
+            if (building.Research.Count == 0) building.ResearchWait = ResearchStartDelay;
+            building.Research.Enqueue(up);
             if (!up.Individual) pl.UpgradesBusy.Add(up.Id);
             return true;
         }
@@ -176,11 +178,13 @@ namespace Hussars.Sim
         private void StepResearch(Unit b)
         {
             if (b.Research == null || b.Research.Count == 0) return;
+            if (b.ResearchWait > 0) { b.ResearchWait -= Dt; return; }
             var up = b.Research.Peek();
             b.ResearchProgress += up.Time > 0 ? Dt / up.Time : 1;
             if (b.ResearchProgress < 1 - 1e-5f) return;   // float steps of Dt / time fall just short of 1
             b.ResearchProgress = 0;
             b.Research.Dequeue();
+            b.ResearchWait = ResearchStartDelay;
             ApplyUpgrade(b.Player, up, b);
         }
 
@@ -190,6 +194,9 @@ namespace Hussars.Sim
             var up = Player(player).Upgrades?.Get(upgradeId) ?? throw new ArgumentException($"no upgrade '{upgradeId}'");
             ApplyUpgrade(player, up, building);
         }
+
+        /// <summary>shortcut: measured research takes 16.8 s (15 runs, 16.6 to 17.0) for an upgrade whose record says 15.625 s. Not found in the scripts; modelled as a wait before progress starts (fitted).</summary>
+        public const float ResearchStartDelay = 1.15f;
 
         private static int Round(double v) => (int)Math.Round(v, MidpointRounding.AwayFromZero);
 
@@ -273,7 +280,7 @@ namespace Hussars.Sim
                 case UpgradeType.Balloon: pl.Balloon = true; break;
                 case UpgradeType.SpeedPerc:
                     // shortcut: the script keeps a speed factor per type and rescales the step interval of units on the map; here every upgrade multiplies the speed (the script's second one inverts the first's factor)
-                    foreach (var t in Types()) t.Speed = (float)(t.Speed * (1 + v / 100));
+                    foreach (var t in Types()) { t.Speed = (float)(t.Speed * (1 + v / 100)); t.TurnRate = (float)(t.TurnRate * (1 + v / 100)); }   // the script scales the move and the turn step interval alike
                     break;
                 case UpgradeType.FieldLifePerc: pl.FieldLife = Round(pl.FieldLife + v); break;
                 case UpgradeType.SingleInsideMine:

@@ -76,7 +76,7 @@ namespace Hussars.Sim
         internal Queue<UnitType>? Queue;
         /// <summary>Upgrades this building is researching, in order; the head has taken <see cref="ResearchProgress"/> of its time.</summary>
         internal Queue<UpgradeType>? Research;
-        internal float ResearchProgress;
+        internal float ResearchProgress, ResearchWait;
         /// <summary>Individual upgrades done here (TObj.individual.upglevel) and what they added (peasants a mine takes).</summary>
         public int UpgLevel { get; internal set; }
         public int AddAbsorber { get; internal set; }
