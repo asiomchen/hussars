@@ -78,13 +78,14 @@ namespace Hussars.Skirmish
                 House = types.First(o => o.IsBuilding && TypeCatalog.UsageOf(o) == 2),
                 Mill = types.First(o => o.IsBuilding && TypeCatalog.UsageOf(o) == 1),
             };
+            var aiNation = Hussars.AI.AiNation.FromScript(types.NationData.Country, sid => types.Has(sid) ? types.Get(sid) : null);
             world.AddMapResources(map.Objects);
             foreach (var o in map.Objects.Where(o => o.Category == "units" && o.Owner.StartsWith("player", StringComparison.Ordinal)))
                 world.Spawn(peasant, int.Parse(o.Owner.Substring(6)), o.X, o.Z);
             for (var p = 0; p < options.Players; p++)
             {
                 Array.Fill(world.Player(p).Res, StartResources);
-                if (p != session.Human) session._bots.Add(new Hussars.AI.EconomyAi(world, p, map.Starts[p], peasant, session.Centre, session.House, session.Mill));
+                if (p != session.Human) session._bots.Add(new Hussars.AI.EconomyAi(world, p, map.Starts[p], aiNation));
             }
             return session;
         }

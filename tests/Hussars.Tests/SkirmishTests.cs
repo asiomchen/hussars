@@ -98,5 +98,17 @@ namespace Hussars.Tests
             }
             Assert.Equal(Run(), Run());
         }
+
+        [SkirmishFact]
+        public void TheOriginalEconomyAiBuildsUpAndDoesNotStarve()
+        {
+            var game = New();
+            game.Advance(8 * 60);
+            var mine = game.World.Units.Where(u => u.Player == 1 && !u.Dead).ToList();
+            Assert.True(mine.Count(u => u.Type.Usage == UnitType.UsagePeasant) >= 40);
+            foreach (var sid in new[] { "engcen", "eurmil", "eurmar", "engbla", "engbar" })
+                Assert.Contains(mine, u => u.Type.Sid == sid && u.Built);
+            Assert.False(game.World.Player(1).Famine);
+        }
     }
 }

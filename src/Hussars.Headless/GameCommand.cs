@@ -68,7 +68,8 @@ namespace Hussars.Headless
             var resources = world.AddMapResources(map.Objects);
             foreach (var o in map.Objects.Where(o => o.Category == "units" && o.Owner.StartsWith("player", StringComparison.Ordinal)))
                 world.Spawn(peasant, int.Parse(o.Owner.Substring(6)), o.X, o.Z);
-            var bots = Enumerable.Range(0, players).Select(p => new Hussars.AI.EconomyAi(world, p, map.Starts[p], peasant, centre, house, mill)).ToList();
+            var aiNation = Hussars.AI.AiNation.FromScript(n.Country, sid => n.Objects.Any(o => o.Sid == sid) ? T(sid) : null);
+            var bots = Enumerable.Range(0, players).Select(p => new Hussars.AI.EconomyAi(world, p, map.Starts[p], aiNation)).ToList();
             for (var p = 0; p < players; p++) Array.Fill(world.Player(p).Res, 1000);   // gMap.settings.gen.resourcestart 0
             var setup = sw.Elapsed.TotalSeconds;
 
