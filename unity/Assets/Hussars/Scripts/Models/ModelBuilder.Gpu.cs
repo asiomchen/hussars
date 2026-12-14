@@ -101,6 +101,13 @@ namespace Hussars.Game.Models
                 var c = BuildGpu(child.Sid, child.Material);
                 if (c != null) actor.Attached.Add(c);
             }
+            // building.inc adds <actor>anim / <actor>anim2 (mill sails, banners) once a building stands; under construction they are absent
+            if (visual.Category == "buildings" && constructionStage == 0)
+                foreach (var name in new[] { (visual.ActorName ?? sid) + "anim", (visual.ActorName ?? sid) + "anim2" }.Where(_catalog.ContainsKey))
+                {
+                    var c = BuildGpu(name);
+                    if (c != null) actor.Attached.Add(c);
+                }
             return actor;
         }
     }
