@@ -337,6 +337,12 @@ namespace Hussars.Sim
             if (!TurnTowards(u, aim)) return;   // _unit_TryAttack: bTurn first
             if (u.AttackDelay > 0 || !Player(u.Player).CanPay(w.Cost)) return;   // _unit_EnoughResForShot
             u.Weapon = w;
+            // OnTagStates fires ships on entering the attack state and clears the action immediately.
+            if (u.Type.Water)
+            {
+                Hit(u, t, dist);
+                return;
+            }
             if (u.Stance != w.Slot && w.PrepareTime > 0)
             {
                 u.Stance = w.Slot;
@@ -394,7 +400,7 @@ namespace Hussars.Sim
             return best;
         }
 
-        /// <summary>OnAclAnimationReachedAttack: the hit lands now if the target is still in reach.</summary>
+        /// <summary>Fires from the attack animation callback on land or from OnTagStates for ships.</summary>
         private void Hit(Unit u, Unit t, float dist)
         {
             var w = u.Weapon!;

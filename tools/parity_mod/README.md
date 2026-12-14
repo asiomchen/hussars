@@ -34,7 +34,7 @@ Enable editor logging and ensure `steam_appid.txt` contains `333420` next to `ed
 
 The script launches a fresh editor for each seed. It builds topology on the flat map, spawns the two English armies, checks their starting headings, then issues orders once the units are playable. It returns each seed's duration, survivor counts, total HP and source log path. It reads the measuring scripts from the repository and restores the installed scripts it temporarily edits when it finishes or reports an error.
 
-For `-OpenWater`, the pilot floods the editor map before building topology and counts ships using their wood material. The `PARITY shot` log includes the firing side (`s`) and weapon slot (`w`).
+For `-OpenWater`, the pilot floods the editor map before building topology and counts ships using their wood material. The `PARITY shot` log includes the firing side (`s`), weapon slot (`w`), and shooter handle (`h`). Group shots by handle to measure a ship's firing interval.
 
 The editor needs all regular player slots before it can create the service player that processes movement paths. Without that service, the test observed 200 queued paths and a stationary battle even though the game clock and unit ticks advanced.
 

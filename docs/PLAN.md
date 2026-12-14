@@ -252,7 +252,7 @@ Land combat (`combat.csv`):
 
 Ships (`naval.csv`):
 - [ ] 5 galleys vs 5 frigates, 5 frigates vs 5 yachts, 3 battleships vs 5 frigates. Ours: galleys win with no losses in 125 s; frigates win in 111 s; the last hits the time limit.
-  - The first three original galley–frigate runs averaged 63.023 s, with 3 or 4 frigates surviving each time. Hussars averaged 142.963 s across 10 seeds, with 4.5 galleys surviving on average and every frigate sunk. Duration, survivors, and surviving HP are outside tolerance.
+  - Four original galley–frigate runs averaged 65.276 s, with 2 to 4 frigates surviving. After making ships fire on entering the attack state and reload from the weapon's pause, Hussars averages 50.000 s with 4.2 frigates surviving across 10 seeds. Duration, survivors, and surviving HP now pass the naval tolerances.
 - [x] Frigate speed and turn timing. Three original runs averaged 35.541 s over 40 tiles and 4.099 s to turn within 10° of the ordered bearing. Hussars took 35.563 s and 3.906 s, both within 5%.
 - [x] A frigate stayed at its starting point for 120 game seconds with a 1-tile channel and crossed the 12-tile control channel. Hussars also blocks the 1-tile crossing.
 

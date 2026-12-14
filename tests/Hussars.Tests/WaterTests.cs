@@ -79,5 +79,24 @@ namespace Hussars.Tests
             Assert.Equal(1, frigate.Hits);
             Assert.InRange(Math.Abs(Math.IEEERemainder(frigate.Facing, 2 * Math.PI)), 0, 0.09);   // turned back to 0: target abeam
         }
+
+        [Fact]
+        public void ShipsFireOnOrderAndReloadWithoutWaitingForTheAttackClip()
+        {
+            var world = new World(1);
+            var gun = new WeaponType { Kind = 7, Damage = 10, RangeMax = 10, Pause = 2, PrepareTime = 3, CycleTime = 11 };
+            var ship = Ship();
+            ship.Weapons = new[] { gun };
+            var attacker = world.Spawn(ship, 0, 0, 0);
+            var target = world.Spawn(new UnitType { MaxHp = 1000 }, 1, 5, 0);
+            world.Attack(attacker, target);
+
+            world.Step();
+            Assert.Equal(1, attacker.Hits);
+            world.Run(2 * World.TicksPerSecond - 1);
+            Assert.Equal(1, attacker.Hits);
+            world.Step();
+            Assert.Equal(2, attacker.Hits);
+        }
     }
 }

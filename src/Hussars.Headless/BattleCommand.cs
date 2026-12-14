@@ -44,8 +44,15 @@ namespace Hussars.Headless
             var types = run.Types;
 
             Console.WriteLine($"Battle {sides[0].Count} {types[0].Sid} vs {sides[1].Count} {types[1].Sid} ({setup.Nation}), gap {setup.Gap} tiles, seed {setup.Seed}");
-            foreach (var (t, w) in types.Select((t, p) => (t, p)))
-                Console.WriteLine($"  {t.Sid,-12} hp {t.MaxHp}, speed {t.Speed:0.##} tiles/s, turn {t.TurnRate:0.#}°/s, weapons {string.Join("; ", t.Weapons.Select(x => $"kind {x.Kind} proj {x.ProjectileId} dmg {x.Damage} range {x.RangeMin:0.#}-{x.RangeMax:0.#} pause {x.Pause:0.###}s prepare {x.PrepareTime:0.###}s cycle {x.CycleTime:0.###}s"))}");
+            foreach (var type in types)
+            {
+                var weapons = type.Weapons.Select(weapon =>
+                {
+                    var description = $"kind {weapon.Kind} proj {weapon.ProjectileId} dmg {weapon.Damage} range {weapon.RangeMin:0.#}-{weapon.RangeMax:0.#} pause {weapon.Pause:0.###}s";
+                    return type.Water ? description : $"{description} prepare {weapon.PrepareTime:0.###}s cycle {weapon.CycleTime:0.###}s";
+                });
+                Console.WriteLine($"  {type.Sid,-12} hp {type.MaxHp}, speed {type.Speed:0.##} tiles/s, turn {type.TurnRate:0.#}°/s, weapons {string.Join("; ", weapons)}");
+            }
             foreach (var q in run.Squads.Where(q => q != null))
                 Console.WriteLine($"  side {(char)('A' + q!.Player)} squad {q.Formation.Sid}: damage +{q.Formation.BonusDamage} shield +{q.Formation.BonusShield} (hold +{q.Formation.BonusDamageHold}/+{q.Formation.BonusShieldHold}), hold mode {(q.HoldMode ? "on" : "off")}");
             Console.WriteLine($"  ended at {world.Time:0.0} game-seconds ({run.Duration:0.0} s of fighting), {run.Why} ({world.Tick} ticks, {run.Elapsed.TotalMilliseconds:0} ms)");

@@ -26,7 +26,7 @@ $shotAnchor = '      _weapon_CalcShotDispertion(goHnd, disp, tx, ty, tz, tx, ty,
 $shotAt = $shotText.IndexOf($shotAnchor, [StringComparison]::Ordinal)
 if ($shotAt -lt 0) { throw 'Missing shot hook anchor in unit.script.' }
 $shotHook = $shotText.Insert($shotAt + $shotAnchor.Length, "
-      Log('PARITY shot t=' + FloatToStr(GetGameTime()) + ' w=' + IntToStr(weapind) + ' s=' + IntToStr(TObj(pobj).pl));")
+      Log('PARITY shot t=' + FloatToStr(GetGameTime()) + ' w=' + IntToStr(weapind) + ' s=' + IntToStr(TObj(pobj).pl) + ' h=' + IntToStr(goHnd));")
 $hookText = $encoding.GetString($originalHook)
 $progressText = $encoding.GetString($originalProgress)
 $newline = "`r`n"
