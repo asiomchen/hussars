@@ -30,7 +30,7 @@ namespace Hussars.Skirmish
         /// <summary>Every player starts with this much of every resource (gMap.settings.gen.resourcestart 0).</summary>
         public const int StartResources = 1000;
 
-        private readonly List<StarterBot> _bots = new List<StarterBot>();
+        private readonly List<Hussars.AI.EconomyAi> _bots = new List<Hussars.AI.EconomyAi>();
         private float _carry;
         private readonly bool[] _out;
 
@@ -84,7 +84,7 @@ namespace Hussars.Skirmish
             for (var p = 0; p < options.Players; p++)
             {
                 Array.Fill(world.Player(p).Res, StartResources);
-                if (p != session.Human) session._bots.Add(new StarterBot(world, p, map.Starts[p], peasant, session.Centre, session.House, session.Mill));
+                if (p != session.Human) session._bots.Add(new Hussars.AI.EconomyAi(world, p, map.Starts[p], peasant, session.Centre, session.House, session.Mill));
             }
             return session;
         }

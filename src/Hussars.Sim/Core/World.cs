@@ -84,6 +84,8 @@ namespace Hussars.Sim
         /// <summary>No job, no order, no target, not inside a building: free for new work.</summary>
         public bool Idle => Job == Job.None && !HasGoal && Target == null && Inside == null && !Type.IsBuilding;
         public bool Training => Queue != null && Queue.Count > 0;
+        /// <summary>The resource type (PlayerState.Food, Wood, ...) this unit is gathering, 0 when it is not gathering.</summary>
+        public int GatheringType => Job == Job.Gather && Node != null ? Node.Type : 0;
         /// <summary>What a drawn unit should be doing: the clip family to play.</summary>
         public UnitActivity Activity => Dead ? UnitActivity.Dead : Phase != Phase.None ? UnitActivity.Attack : Job == Job.Gather || Job == Job.Build ? UnitActivity.Work : Walking ? UnitActivity.Walk : UnitActivity.Idle;
     }
