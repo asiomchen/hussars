@@ -19,36 +19,72 @@ namespace Hussars.Game
     {
         public readonly struct Icon
         {
-            public Icon(Texture2D texture, Rect uv) { Texture = texture; Uv = uv; }
+            public Icon(Texture2D texture, Rect uv, int width = 46, int height = 46) { Texture = texture; Uv = uv; Width = width; Height = height; }
+            public int Width { get; }
+            public int Height { get; }
             public Texture2D Texture { get; }
             /// <summary>Texture coordinates for <see cref="GUI.DrawTextureWithTexCoords"/> (origin bottom left).</summary>
             public Rect Uv { get; }
         }
 
-        private readonly Dictionary<string, Icon> _icons = new Dictionary<string, Icon>();
+        private sealed class Entry { public string Atlas = ""; public int W = 2048, H = 2048, X, Y, CW, CH; }
+
+        private readonly Dictionary<string, Entry> _entries = new Dictionary<string, Entry>();
+        private readonly Dictionary<string, Texture2D?> _textures = new Dictionary<string, Texture2D?>();
+        private string _uiDir = "";
 
         public static UiIcons Load(GameInstall install)
         {
-            var result = new UiIcons();
-            var hud = Path.Combine(install.DataDir, "hud");
-            var textures = new Dictionary<string, Texture2D>();
-            var text = File.ReadAllText(Path.Combine(hud, "hud.mat"));
-            foreach (Match m in Regex.Matches(text, @"Material\.Name = (icons\.[^\r\n]+)\r?\n\s*Material\.LibTextureName = (\w+)\r?\n\s*Material\.TextureCoord\.ImageW = (\d+)\r?\n\s*Material\.TextureCoord\.ImageH = (\d+)\r?\n\s*Material\.TextureCoord\.CoordX = (\d+)\r?\n\s*Material\.TextureCoord\.CoordY = (\d+)\r?\n\s*Material\.TextureCoord\.CoordW = (\d+)\r?\n\s*Material\.TextureCoord\.CoordH = (\d+)"))
+            var result = new UiIcons { _uiDir = Path.Combine(install.DataDir, "hud", "textures", "ui") };
+            Entry? e = null;
+            string? name = null;
+            foreach (var raw in File.ReadLines(Path.Combine(install.DataDir, "hud", "hud.mat")))
             {
-                var atlas = m.Groups[2].Value;
-                if (!textures.TryGetValue(atlas, out var tex))
+                var line = raw.Trim();
+                if (line.StartsWith("//", System.StringComparison.Ordinal)) continue;
+                if (line.StartsWith("section.begin", System.StringComparison.Ordinal)) { e = new Entry(); name = null; continue; }
+                var eq = line.IndexOf('=');
+                if (eq < 0 || e == null) continue;
+                var key = line.Substring(0, eq).Trim();
+                var value = line.Substring(eq + 1).Trim();
+                int Int() => int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) ? v : 0;
+                switch (key)
                 {
-                    var path = Path.Combine(hud, "textures", "ui", atlas + ".bmp");
-                    if (!File.Exists(path)) continue;
-                    tex = Make(ImageReader.Read(path));
-                    textures[atlas] = tex;
+                    case "Material.Name": name = value; break;
+                    case "Material.LibTextureName": e.Atlas = value; break;
+                    case "Material.TextureCoord.ImageW": e.W = Int(); break;
+                    case "Material.TextureCoord.ImageH": e.H = Int(); break;
+                    case "Material.TextureCoord.CoordX": e.X = Int(); break;
+                    case "Material.TextureCoord.CoordY": e.Y = Int(); break;
+                    case "Material.TextureCoord.CoordW": e.CW = Int(); break;
+                    case "Material.TextureCoord.CoordH":
+                        e.CH = Int();
+                        if (name != null && e.Atlas.Length > 0 && e.CW > 0) result._entries[name] = e;
+                        break;
                 }
-                int I(int g) => int.Parse(m.Groups[g].Value, CultureInfo.InvariantCulture);
-                float iw = I(3), ih = I(4);
-                var (x, y, w, h) = (I(5), I(6), I(7), I(8));
-                result._icons[m.Groups[1].Value] = new Icon(tex, new Rect(x / iw, 1 - (y + h) / ih, w / iw, h / ih));
             }
             return result;
+        }
+
+        private Texture2D? TextureOf(string atlas)
+        {
+            if (_textures.TryGetValue(atlas, out var t)) return t;
+            var path = Path.Combine(_uiDir, atlas + ".bmp");
+            t = File.Exists(path) ? Make(ImageReader.Read(path)) : null;
+            _textures[atlas] = t;
+            return t;
+        }
+
+        public bool TryGet(string name, out Icon icon)
+        {
+            icon = default;
+            if (!_entries.TryGetValue(name, out var e)) return false;
+            var tex = TextureOf(e.Atlas);
+            if (tex == null) return false;
+            // the atlas file may be smaller than the size the entry names (tex03 is 2048 x 512): the rectangle is in pixels of the file
+            float iw = tex.width, ih = tex.height;
+            icon = new Icon(tex, new Rect(e.X / iw, 1 - (e.Y + e.CH) / ih, e.CW / iw, e.CH / ih), e.CW, e.CH);
+            return true;
         }
 
         private static Texture2D Make(RgbaImage image)
@@ -59,14 +95,13 @@ namespace Hussars.Game
             for (var y = 0; y < image.Height; y++)
             {
                 System.Buffer.BlockCopy(image.Pixels, (image.Height - 1 - y) * row, flipped, y * row, row);
-                for (var x = 3; x < row; x += 4) flipped[y * row + x] = 255;
+                if (!image.HasAlpha) for (var x = 3; x < row; x += 4) flipped[y * row + x] = 255;   // tex03 and icons carry real alpha; iconsunits is 24 bit
             }
             tex.LoadRawTextureData(flipped);
             tex.Apply();
             return tex;
         }
 
-        public bool TryGet(string name, out Icon icon) => _icons.TryGetValue(name, out icon);
 
         /// <summary>A building's icon: engcen and eurmil both drop their three-letter prefix; eurtow and the like keep it.</summary>
         public bool Building(string sid, out Icon icon) =>
@@ -79,10 +114,12 @@ namespace Hussars.Game
 
         public bool Resource(int type, out Icon icon) => TryGet("icons.res." + type, out icon);
 
-        public static void Draw(Rect r, Icon icon, bool enabled = true)
+        public static void Draw(Rect r, Icon icon, bool enabled = true) => Draw(r, icon, enabled ? 1f : 0.4f);
+
+        public static void Draw(Rect r, Icon icon, float alpha)
         {
             var old = GUI.color;
-            GUI.color = enabled ? Color.white : new Color(0.45f, 0.45f, 0.45f, 1);
+            GUI.color = new Color(1, 1, 1, alpha);
             GUI.DrawTextureWithTexCoords(r, icon.Texture, icon.Uv);
             GUI.color = old;
         }

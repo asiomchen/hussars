@@ -246,94 +246,183 @@ namespace Hussars.Game
             DrawPanel();
         }
 
+        // ---- the unit panel, laid out like the original's (docs/ui-unitpanel.md) ----
+
+        private static readonly Color Brown = new Color(1f, 225 / 255f, 185 / 255f, 1);
+        private GUIStyle _name = null!, _num = null!, _numRight = null!;
+
+        private void Sprite(string name, Rect dest, float cropW = -1, float alpha = 1)
+        {
+            if (!_icons.TryGet(name, out var ic)) return;
+            var uv = ic.Uv;
+            if (cropW >= 0 && cropW < dest.width) { uv.width *= cropW / dest.width; dest.width = cropW; }
+            var old = GUI.color;
+            GUI.color = new Color(1, 1, 1, alpha);
+            GUI.DrawTextureWithTexCoords(dest, ic.Texture, uv);
+            GUI.color = old;
+        }
+
+        private void Text(Rect r, string text, GUIStyle style)
+        {
+            var old = style.normal.textColor;
+            style.normal.textColor = Color.black;
+            GUI.Label(new Rect(r.x + 1, r.y + 1, r.width, r.height), text, style);
+            style.normal.textColor = old;
+            GUI.Label(r, text, style);
+        }
+
         private void DrawPanel()
         {
-            var w = 560f;
-            var rows = new List<System.Action<Rect>>();
-            string title = "";
             var buildings = _selected.Where(u => u.Type.IsBuilding).ToList();
             var mobile = _selected.Where(u => !u.Type.IsBuilding).ToList();
-            var peasants = mobile.Where(u => u.Type.Usage == UnitType.UsagePeasant).ToList();
+            if (_selected.Count == 0) { _panel = default; return; }
+            _name ??= new GUIStyle(GUI.skin.label) { fontSize = 13, normal = { textColor = Brown } };
+            _num ??= new GUIStyle(_name) { fontSize = 13, alignment = TextAnchor.MiddleLeft };
+            _numRight ??= new GUIStyle(_name) { fontSize = 13, alignment = TextAnchor.LowerRight };
             var pl = _game.World.Player(Human);
-            var buttons = new List<(string Text, bool Enabled, System.Action Click, UiIcons.Icon? Icon)>();
 
-            if (buildings.Count == 1 && mobile.Count == 0)
+            // frame: params 209 x 142 at the bottom left, the control side to its right up to the minimap's width
+            float width = Screen.width - 289, top = Screen.height - 142f;
+            _panel = new Rect(0, top - 9, width, 151);
+            var controlLeft = 209f;
+            var controlWidth = width - 209 - 35;
+            Sprite("unitpanel.leftbackground", new Rect(0, top, 209, 142));
+            Sprite("unitpanel.rightbackground", new Rect(controlLeft, top, 1663, 142), controlWidth);
+            Sprite("unitpanel.topframe", new Rect(0, top - 9, 1872, 15), width - 35);
+            Sprite("unitpanel.bottomframe", new Rect(0, top + 136, 1872, 15), width - 35);
+            Sprite("unitpanel.rightframe", new Rect(width - 35, top - 9, 35, 160));
+
+            // the first selected thing is shown; more than one type shows the list instead
+            var types = _selected.GroupBy(u => u.Type.Sid).ToList();
+            var single = types.Count == 1;
+            var lead = _selected[0];
+
+            if (single)
             {
-                var b = buildings[0];
-                title = b.Built ? $"{b.Type.Sid}{(b.Training ? "  (training)" : "")}" : $"{b.Type.Sid}: under construction";
-                if (b.Built)
+                Sprite("unitpanel.unitname.background", new Rect(-16, top - 48, 380, 39));
+                GUI.Label(new Rect(-16 + 27, top - 48 + 6, 340, 24), lead.Type.Sid, _name);
+                if (UiIconOf(lead, out var portrait)) UiIcons.Draw(new Rect(17, top + 10, 46, 46), portrait);
+                if (_selected.Count > 1) Text(new Rect(17, top + 10, 44, 44), _selected.Count.ToString(), _numRight);
+                if (lead.Type.MaxHp > 0)
                 {
-                    foreach (var sid in _nation.Produces(b.Type.Sid).OrderBy(s => s))
-                    {
-                        if (!_game.Types.Has(sid) || (pl.EnabledUnits != null && !pl.EnabledUnits.Contains(sid))) continue;
-                        var type = _game.Types.Get(sid);
-                        var ok = pl.CanPay(_game.World.Cost(type, Human)) && _nation.Requires(sid).All(r => _game.World.BuiltCount(Human, r) > 0);
-                        var s = sid;
-                        buttons.Add(($"{sid}\n{Price(type)}", ok, () => _game.Train(b, s), _icons.Unit(sid, out var ic) ? ic : (UiIcons.Icon?)null));
-                    }
-                    if (pl.Upgrades != null)
-                        foreach (var up in pl.Upgrades.All.Where(u => u.Place == b.Type.Sid).OrderBy(u => u.Id))
-                        {
-                            if (!_game.World.CanResearch(b, up.Id)) continue;
-                            var ok = pl.CanPay(up.Price);
-                            var id = up.Id;
-                            buttons.Add(($"Research {id}\n{PriceOf(up.Price)}", ok, () => _game.Research(b, id), _icons.Upgrade(id, out var ic) ? ic : (UiIcons.Icon?)null));
-                        }
+                    var frac = Mathf.Clamp01(lead.Hp / (float)lead.Type.MaxHp);
+                    var perc = frac * 1.2f - 0.2f;
+                    var colour = perc >= 0.66f ? new Color(Mathf.Lerp(1, 0, (perc - 0.5f) * 2), 1, 0) : new Color(1, Mathf.Lerp(0, 1, perc * 2), 0);
+                    var old = GUI.color;
+                    GUI.color = colour;
+                    GUI.DrawTexture(new Rect(17, top + 10 + 46 - 10, Mathf.Clamp(Mathf.Round(frac * 46), 2, 46), 4), _white);
+                    GUI.color = old;
+                    GUI.Label(new Rect(17, top + 10 + 48, 46, 20), lead.Hp.ToString(), _num);
                 }
+                if (!lead.Type.IsBuilding || lead.Built) DrawStats(lead, top);
+                else GUI.Label(new Rect(75, top + 14, 130, 24), $"Building {(int)(lead.BuildProgress * 100)}%", _name);
+            }
+
+            // the control side: icons in three rows, filled by column
+            var buttons = new List<(string Text, float Alpha, bool Dark, System.Action Click, UiIcons.Icon? Icon, string Corner, float Progress)>();
+            var peasants = mobile.Where(u => u.Type.Usage == UnitType.UsagePeasant).ToList();
+            if (!single)
+            {
+                foreach (var g in types)
+                {
+                    var first = g.First();
+                    var list = g.ToList();
+                    buttons.Add((g.Key, 1, false, () => { _selected.RemoveAll(u => u.Type.Sid != first.Type.Sid); }, UiIconOf(first, out var ic) ? ic : (UiIcons.Icon?)null, list.Count.ToString(), 0));
+                }
+            }
+            else if (buildings.Count == 1 && mobile.Count == 0 && lead.Built)
+            {
+                var b = lead;
+                foreach (var sid in _nation.Produces(b.Type.Sid).OrderBy(s => s))
+                {
+                    if (!_game.Types.Has(sid) || (pl.EnabledUnits != null && !pl.EnabledUnits.Contains(sid))) continue;
+                    var type = _game.Types.Get(sid);
+                    var reqs = _nation.Requires(sid).All(r => _game.World.BuiltCount(Human, r) > 0);
+                    var pay = pl.CanPay(_game.World.Cost(type, Human));
+                    var s = sid;
+                    var queued = b.Queued(sid);
+                    var head = b.Training && b.Queued().First().Sid == sid;
+                    buttons.Add(($"{sid}   {Price(type)}", pay ? 1 : 0.4f, !reqs, () => _game.Train(b, s), _icons.Unit(sid, out var ic) ? ic : (UiIcons.Icon?)null, queued > 0 ? queued.ToString() : "", head ? b.TrainFraction : 0));
+                }
+                if (pl.Upgrades != null)
+                    foreach (var up in pl.Upgrades.All.Where(u => u.Place == b.Type.Sid).OrderBy(u => u.Id))
+                    {
+                        if (!_game.World.CanResearch(b, up.Id)) continue;
+                        var id = up.Id;
+                        buttons.Add(($"Research {id}   {PriceOf(up.Price)}", pl.CanPay(up.Price) ? 1 : 0.4f, false, () => _game.Research(b, id), _icons.Upgrade(id, out var ic) ? ic : (UiIcons.Icon?)null, "", 0));
+                    }
             }
             else if (peasants.Count > 0)
             {
-                title = $"{mobile.Count} selected: build";
                 foreach (var role in BuildRoles)
                 {
                     var type = _nation.Role(role);
                     if (type == null || !type.IsBuilding) continue;
-                    var ok = pl.CanPay(_game.World.Cost(type, Human)) && _nation.Requires(type.Sid).All(r => _game.World.BuiltCount(Human, r) > 0);
+                    var reqs = _nation.Requires(type.Sid).All(r => _game.World.BuiltCount(Human, r) > 0);
+                    var pay = pl.CanPay(_game.World.Cost(type, Human));
                     var t = type;
-                    buttons.Add(($"{type.Sid}\n{Price(type)}", ok, () => _placing = t, _icons.Building(type.Sid, out var ic) ? ic : (UiIcons.Icon?)null));
+                    buttons.Add(($"{type.Sid}   {Price(type)}", pay ? 1 : 0.4f, !reqs, () => _placing = t, _icons.Building(type.Sid, out var ic) ? ic : (UiIcons.Icon?)null, "", 0));
                 }
-            }
-            else if (_selected.Count > 0)
-            {
-                title = $"{_selected.Count} selected: " + string.Join(", ", _selected.GroupBy(u => u.Type.Sid).Select(g => $"{g.Count()} {g.Key}"));
             }
 
-            if (title.Length == 0) { _panel = default; return; }
-            const float bw = 56, bh = 56;
-            var cols = 8;
-            var lines = (buttons.Count + cols - 1) / cols;
-            var height = 34 + lines * (bh + 3) + 8;
-            _panel = new Rect(8, Screen.height - height - 8, w, height);
-            var old = GUI.color;
-            GUI.color = new Color(0.1f, 0.075f, 0.05f, 0.9f);
-            GUI.DrawTexture(_panel, _white);
-            GUI.color = old;
-            Rectangle(_panel, new Color(0.45f, 0.36f, 0.24f), 2);
-            GUI.Label(new Rect(_panel.x + 10, _panel.y + 4, _panel.width - 20, 26), title, _label);
+            var maxColumns = Mathf.Min(Mathf.FloorToInt((Screen.width - 270 - 220 - 2) / 46f), 35);
             var tip = "";
-            for (var i = 0; i < buttons.Count; i++)
+            for (var i = 0; i < buttons.Count && i / 3 < maxColumns; i++)
             {
-                var r = new Rect(_panel.x + 8 + (i % cols) * (bw + 4), _panel.y + 32 + (i / cols) * (bh + 3), bw, bh);
-                var (text, enabled, click, icon) = buttons[i];
-                if (icon.HasValue)
+                var (text, alpha, dark, click, icon, corner, progress) = buttons[i];
+                var r = new Rect(controlLeft + 12 + (i / 3) * 46, top + 2 + (i % 3) * 47, 46, 46);
+                if (icon.HasValue) UiIcons.Draw(r, icon.Value, alpha);
+                else Rectangle(r, Brown, 1);
+                if (dark) { var old = GUI.color; GUI.color = new Color(0, 0, 0, 0.75f); GUI.DrawTexture(r, _white); GUI.color = old; }
+                if (corner.Length > 0) Text(new Rect(r.x + 2, r.y, r.width - 4, r.height - 1), corner, _numRight);
+                if (progress > 0)
                 {
-                    UiIcons.Draw(r, icon.Value, enabled);
-                    Rectangle(r, enabled ? new Color(0.45f, 0.36f, 0.24f) : new Color(0.25f, 0.2f, 0.15f), 1);
-                    if (enabled && GUI.Button(r, GUIContent.none, GUIStyle.none)) click();
+                    Sprite("icons.progress.frame", new Rect(r.x + 2, r.yMax - 8, 42, 6));
+                    Sprite("icons.progress.background", new Rect(r.x + 3, r.yMax - 7, 40, 4));
+                    Sprite("icons.progress.meter", new Rect(r.x + 3, r.yMax - 7, 40, 4), 40 * progress);
                 }
-                else
+                if (r.Contains(Event.current.mousePosition))
                 {
-                    var was = GUI.enabled;
-                    GUI.enabled = enabled;
-                    if (GUI.Button(r, text, _button)) click();
-                    GUI.enabled = was;
+                    tip = text;
+                    if (Event.current.type == EventType.MouseDown && Event.current.button == 0) { click(); Event.current.Use(); }
                 }
-                if (r.Contains(Event.current.mousePosition)) tip = text.Replace("\n", "   ");
             }
             if (tip.Length > 0)
             {
-                GUI.color = new Color(0.1f, 0.075f, 0.05f, 1); GUI.DrawTexture(new Rect(_panel.x + 4, _panel.y + 4, _panel.width - 8, 26), _white); GUI.color = Color.white;
-                GUI.Label(new Rect(_panel.x + 10, _panel.y + 4, _panel.width - 20, 26), tip, _label);
+                var m = Event.current.mousePosition;
+                var box = new Rect(Mathf.Min(m.x + 14, Screen.width - 330), m.y - 34, 320, 26);
+                var old = GUI.color;
+                GUI.color = new Color(0.1f, 0.075f, 0.05f, 0.95f); GUI.DrawTexture(box, _white); GUI.color = old;
+                Rectangle(box, new Color(0.45f, 0.36f, 0.24f), 1);
+                GUI.Label(box, " " + tip, _num);
+            }
+        }
+
+        private bool UiIconOf(Unit u, out UiIcons.Icon icon) => u.Type.IsBuilding ? _icons.Building(u.Type.Sid, out icon) : _icons.Unit(u.Type.Sid, out icon);
+
+        /// <summary>Weapons, shield and protection icons beside the portrait (docs/ui-unitpanel.md).</summary>
+        private void DrawStats(Unit u, float top)
+        {
+            var shown = 0;
+            foreach (var w in u.Type.Weapons)
+            {
+                if (shown >= 2 || w.Damage == 0) continue;
+                var x = shown * 66 + 66 + 15;
+                Sprite("icons.weapon." + w.Kind, new Rect(x, top + 12, 24, 24));
+                GUI.Label(new Rect(x + 29, top + 12, 40, 24), w.Damage.ToString(), _num);
+                shown++;
+            }
+            Sprite("icons.defence.0", new Rect(81, top + 41, 24, 24), -1, u.Type.Shield == 0 ? 0.125f : 1);
+            if (u.Type.Shield != 0) GUI.Label(new Rect(110, top + 41, 40, 24), u.Type.Shield.ToString(), _num);
+            var row = 0;
+            for (var kind = 1; kind < u.Type.Protection.Length; kind++)
+            {
+                if (u.Type.Protection[kind] == 0) continue;
+                var x = 15 + (row % 3) * 66 + 14;
+                var y = top + 70 + (row / 3) * 29;
+                Sprite("icons.defence." + kind, new Rect(x, y, 24, 24));
+                GUI.Label(new Rect(x + 29, y, 40, 24), u.Type.Protection[kind].ToString(), _num);
+                row++;
             }
         }
 

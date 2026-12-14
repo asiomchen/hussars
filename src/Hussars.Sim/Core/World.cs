@@ -86,6 +86,10 @@ namespace Hussars.Sim
         /// <summary>No job, no order, no target, not inside a building: free for new work.</summary>
         public bool Idle => Job == Job.None && !HasGoal && Target == null && Inside == null && !Type.IsBuilding;
         public bool Training => Queue != null && Queue.Count > 0;
+        /// <summary>How far the unit at the head of the queue is made, 0 to 1.</summary>
+        public float TrainFraction => Training ? Math.Min(1, TrainProgress) : 0;
+        /// <summary>The unit types waiting in the queue, head first.</summary>
+        public IEnumerable<UnitType> Queued() => Queue ?? (IEnumerable<UnitType>)Array.Empty<UnitType>();
         /// <summary>How many units of this sid wait in the training queue.</summary>
         public int Queued(string sid) { var n = 0; if (Queue != null) foreach (var t in Queue) if (t.Sid == sid) n++; return n; }
         /// <summary>The resource type (PlayerState.Food, Wood, ...) this unit is gathering, 0 when it is not gathering.</summary>
