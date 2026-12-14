@@ -160,13 +160,12 @@ Defaults from `_profile_SetDefault` (`scripts/lib/profile.script` 7-62): `[scrip
 
 ## Implementation impact
 
-Compared with `src/Hussars.Skirmish/SkirmishSession.cs`, `unity/Assets/Hussars/Scripts/Game/SkirmishInput.cs`, `SkirmishGame.cs` and [sim.md](../sim.md), R1 has **no menu layer at all**: `[script]`
+First playable shell (rough, `MainMenu.cs`, `GameShell.cs`, `SkirmishGame.cs`, `SkirmishSave.cs`). Based on the scripts above, not compared with the running original menu.
 
-| Original screen / flow | What exists in R1 | Missing for P7/R2 |
+| Original screen / flow | What exists | Missing |
 |---|---|---|
-| Main menu, Settings, Profile, Load/Save dialog | Nothing; `SkirmishGame.Start` reads `HUSSARS_SKIRMISH=terrain:players:seed` and `HUSSARS_SKIRMISH_SPEED` from the environment and builds the game immediately | Whole menu stack, profile/settings store, save/load (PLAN R2/P7) |
-| Custom Game lobby | No UI; `SkirmishOptions` exposes only Seed, Terrain, Players, MapSize, Nation, Desert, Winter; only Terrain/Players/Seed are set from env | Lobby UI and the other fields (see [lobby.md](lobby.md)) |
-| In-game Game Menu / pause overlay | `SkirmishInput.Update` binds Space to `_game.Paused`, Esc to cancel placing, `+`/`-` to continuous speed, `S` to stop. `Hud` draws a "Game Menu" label top-right (`Hud.cs`) with no button or handler | Pause overlay, F10 Game Menu, Surrender/Exit/Settings buttons, fixed speed modes |
-| Load/Save dialog and autosave | None (`SkirmishSession` has no snapshot/save API) | Versioned saves, slots list, autosave every 450 s |
-| End-game dialog and statistics | `SkirmishGame.OnGUI` shows a 320x140 IMGUI box with "Victory!" or "Defeat" and a "New game" button reloading the active scene; `SkirmishSession.Resign(int)` exists only as code, not bound to input; no statistics screen | End-game dialog, statistics pages, score/stat counters; see [endgame.md](endgame.md) |
-| Pause overlay text | `Hud.cs` draws match time from `Time.timeSinceLevelLoad` (real time), not game time; no pause label | Pause/saving overlay, game-time display |
+| Main menu | `MainMenu`: the original's `mainmenu_art` and `logo_small` pictures, buttons New Game (last lobby settings, new random map), Load Game, Skirmish Editor (the Custom Game lobby), Quit. Asks for the Cossacks 3 folder when it finds none | Campaign, Multiplayer, Tutorial, Encyclopedia, Settings, Profile, version/news strip, original button art (plain IMGUI buttons in the original's text colour) |
+| Custom Game lobby ("Skirmish Editor") | Player rows (you + up to 7 AI, None/Normal/Hard/Very Hard/Impossible), Season, Map Shape, Terrain Type, Starting Resources, Minerals, Map Size, seed and "new random map every game"; choices remembered in PlayerPrefs like the profile's `custommap` | Per-slot nation, team and colour (one nation, no teams in the sim), AI difficulty (stored, not used), Additional Options (start options, peace time, population limit ...), game speed list |
+| In-game Game Menu | Esc (when not placing) or F10: Continue, Save Game, Load Game, Exit to Main Menu (confirm), Quit to Desktop; pauses the game | Settings, Surrender, Send resources, Statistics; pause overlay text; Space-pause still works without a label |
+| Load/Save dialog | Saves in `<persistentDataPath>/saves/*.hsav`: lobby options + tick + every human order (`SkirmishSave`); loading regenerates the map and replays the orders (a checksum tells when the sim rules changed) | Autosave every 450 s, replays list, save screenshots/thumbnails, saves surviving a sim change |
+| End-game dialog | "Victory!"/"Defeat" box with a Main Menu button | Statistics pages |

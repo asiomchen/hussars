@@ -227,5 +227,30 @@ namespace Hussars.Tests
             Assert.False(game.CheckPlacement(house, terrain.Width, 0).Valid);
             Assert.Contains("outside", game.CheckPlacement(house, terrain.Width, 0).Reason);
         }
+
+        [SkirmishFact]
+        public void ASavedGameReplaysToTheSameState()
+        {
+            var game = New();
+            var peasants = game.World.Units.Where(u => u.Player == 0 && u.Type.Usage == UnitType.UsagePeasant).Take(6).ToList();
+            var tree = game.World.Resources.First(r => r.Type == PlayerState.Wood);
+            game.Gather(peasants.Take(3), tree);
+            game.Advance(5);
+            var (x, z) = FindValidSpot(game, game.House, peasants[0].X, peasants[0].Z);
+            Assert.NotNull(game.Build(game.House.Sid, x, z, peasants.Skip(3)));
+            game.Move(peasants.Take(1), peasants[0].X + 6, peasants[0].Z);
+            game.Advance(40);
+            Assert.True(game.Log.Count >= 3);
+
+            var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "hussars-test.hsav");
+            SkirmishSave.Of(game, "test").Write(path);
+            var save = SkirmishSave.Read(path)!;
+            Assert.Equal(game.World.Tick, save.Ticks);
+            var again = save.Restore(InstallLocator.Find(null)!, Cache[1].Data, out var matches, game.Map);
+            Assert.True(matches);
+            Assert.Equal(game.World.Checksum(), again.World.Checksum());
+            Assert.Equal(game.Log, again.Log);
+            System.IO.File.Delete(path);
+        }
     }
 }

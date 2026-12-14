@@ -77,11 +77,16 @@ namespace Hussars.Game
         private bool _ready;
         private readonly HashSet<string> _missing = new HashSet<string>();
 
-        private void Start()
+        private string _loading = "Starting...";
+
+        private System.Collections.IEnumerator Start()
         {
             Application.runInBackground = true;
             Screen.SetResolution(1600, 900, FullScreenMode.Windowed);
-            _install = InstallLocator.Find() ?? throw new InvalidOperationException("Cossacks 3 install not found");
+            var cover = new GameObject("Loading camera").AddComponent<Camera>();   // something to draw the loading text on until the game camera exists
+            cover.clearFlags = CameraClearFlags.SolidColor; cover.backgroundColor = new Color(0.08f, 0.06f, 0.05f);
+            yield return null;
+            _install = GameShell.Install() ?? throw new InvalidOperationException("Cossacks 3 install not found");
             var spec = (Environment.GetEnvironmentVariable("HUSSARS_SKIRMISH") ?? "Land:2:1").Split(':');
             var options = new SkirmishOptions
             {
@@ -89,14 +94,24 @@ namespace Hussars.Game
                 Players = spec.Length > 1 ? int.Parse(spec[1]) : 2,
                 Seed = spec.Length > 2 ? int.Parse(spec[2]) : 1,
             };
+            if (GameShell.Options != null) options = GameShell.Options;   // from the menu; the environment only serves scripted runs
             var watch = System.Diagnostics.Stopwatch.StartNew();
-            _game = SkirmishSession.Create(_install, GameImporter.Import(_install), options);
+            var resume = GameShell.Load;
+            _loading = resume != null ? "Reading the game data and rebuilding the saved game..." : "Reading the game data and generating the map...";
+            yield return null;
+            var data = GameImporter.Import(_install);
+            var same = true;
+            _game = resume != null ? resume.Restore(_install, data, out same) : SkirmishSession.Create(_install, data, options);
+            if (resume != null) Debug.Log($"[Hussars] saved game loaded: {resume.Ticks} ticks replayed, state {(same ? "matches" : "DIFFERS")}");
+            if (!same) Debug.LogWarning("[Hussars] the saved game replayed to a different state: it was saved by other simulation rules");
             if (float.TryParse(Environment.GetEnvironmentVariable("HUSSARS_SKIRMISH_SPEED"), out var speed)) _game.Speed = speed;
             _out = Environment.GetEnvironmentVariable("HUSSARS_SKIRMISH_OUT");
             if (!string.IsNullOrEmpty(_out)) Directory.CreateDirectory(_out!);
             var map = _game.Map.Terrain;
             Debug.Log($"[Hussars] skirmish {options.Terrain} {map.Width}x{map.Height}, {options.Players} players, seed {options.Seed}: set up in {watch.Elapsed.TotalSeconds:0.0}s");
 
+            _loading = "Building the terrain...";
+            yield return null;
             MapLandscape.Build(map, _install, "Summer");
             LandscapeDemo.BuildWater(map, _game.Map.WaterTiles);
             _builder = new ModelBuilder(ActorCatalog.Load(_install, new List<string>()));
@@ -109,7 +124,10 @@ namespace Hussars.Game
             _minimap.Init(map.Width, map.Height);
             var pc = PlayerColours[_game.Human % PlayerColours.Length];
             _minimap.FrameColor = new Color(pc.x, pc.y, pc.z, 1);
+            _loading = "Placing trees and buildings...";
+            yield return null;
             DrawScenery();
+            _loading = "";
             Debug.Log($"[Hussars] skirmish drawn: {_scenery.Sum(s => s.Value.Count)} scenery entities");
             _ready = true;
         }
@@ -238,6 +256,8 @@ namespace Hussars.Game
             UpdateFog();
             SyncVisuals();
             HideGoneResources();
+            Auto();
+            if (Input.GetKeyDown(KeyCode.F10) || (Input.GetKeyDown(KeyCode.Escape) && (_menu || !_wasPlacing))) ToggleMenu();
             UpdateGhost();
             UpdateHud();
             UpdateMinimapData();
@@ -436,15 +456,150 @@ namespace Hussars.Game
             _status = $"{(int)(_game.World.Time / 60):00}:{(int)(_game.World.Time % 60):00}  x{_game.Speed:0.#}  {alive} units  {_game.State}";
         }
 
+        private void LateUpdate() => _wasPlacing = _input != null && _input.Placing != null;
+
+        // scripted runs: HUSSARS_AUTO="<seconds after the game started>:<op>;..." with op gather | menu | savemenu | loadmenu | save=<name> | load | exit
+        private static readonly HashSet<string> AutoDone = new HashSet<string>();   // each step runs once per process, also across scene reloads
+        private string[]? _auto;
+        private float _autoStart;
+
+        private void Auto()
+        {
+            if (_auto == null)
+            {
+                _auto = (Environment.GetEnvironmentVariable("HUSSARS_AUTO") ?? "").Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries);
+                _autoStart = Time.realtimeSinceStartup;
+            }
+            for (var i = 0; i < _auto.Length; i++)
+            {
+                var step = _auto[i];
+                var colon = step.IndexOf(':');
+                if (colon < 0 || !float.TryParse(step.Substring(0, colon), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var at) || Time.realtimeSinceStartup - _autoStart < at || !AutoDone.Add(step)) continue;
+                var op = step.Substring(colon + 1);
+                Debug.Log("[Hussars] auto: " + op);
+                if (op == "gather")
+                {
+                    var peasants = _game.World.Units.Where(u => u.Player == _game.Human && u.Type.Usage == UnitType.UsagePeasant).ToList();
+                    var tree = _game.World.Resources.Where(r => r.Type == PlayerState.Wood && !r.Gone).OrderBy(r => { var p = peasants[0]; return (r.X - p.X) * (r.X - p.X) + (r.Z - p.Z) * (r.Z - p.Z); }).First();
+                    _game.Gather(peasants, tree);
+                }
+                else if (op == "menu") ToggleMenu();
+                else if (op == "savemenu") { if (!_menu) ToggleMenu(); _menuPage = 1; }
+                else if (op == "loadmenu") { if (!_menu) ToggleMenu(); _menuPage = 2; }
+                else if (op.StartsWith("save=", StringComparison.Ordinal)) { SkirmishSave.Of(_game, op.Substring(5)).Write(GameShell.SavePath(op.Substring(5))); }
+                else if (op == "load") GameShell.Resume(GameShell.Saves().First().Save);
+                else if (op == "exit") GameShell.ToMenu();
+                return;
+            }
+        }
+
+        private void OnDestroy()
+        {
+            // the entities live in the default world, which outlives the scene
+            if (!_ready || Unity.Entities.World.DefaultGameObjectInjectionWorld is not { IsCreated: true }) return;
+            void Kill(IEnumerable<Entity> list) { foreach (var e in list) if (_em.Exists(e)) _em.DestroyEntity(e); }
+            Kill(_visuals.Values.SelectMany(v => v.Entities));
+            Kill(_scenery.Values.SelectMany(l => l));
+            Kill(_ghost);
+            Kill(_prototypes.Values.SelectMany(p => p.Entities));
+            foreach (var p in _ghostPrototypes.Values) Kill(p.Entities);
+        }
+
+        // ---- the game menu (docs/ui/screens.md): Esc or F10, pauses the game
+
+        private bool _menu, _pausedBefore, _wasPlacing, _confirmExit;
+        private int _menuPage;
+        private string _saveName = "", _menuNote = "";
+        private Vector2 _menuScroll;
+
+        private void ToggleMenu()
+        {
+            _menu = !_menu;
+            _menuPage = 0; _confirmExit = false; _menuNote = "";
+            if (_menu) { _pausedBefore = _game.Paused; _game.Paused = true; _saveName = "Game " + DateTime.Now.ToString("yyyy-MM-dd HH-mm"); }
+            else _game.Paused = _pausedBefore;
+            _input.enabled = !_menu;
+        }
+
+        private void MenuGui()
+        {
+            var scale = Screen.height / 900f;
+            var old = GUI.matrix;
+            GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1));
+            var w = Screen.width / scale;
+            var dim = new Texture2D(1, 1); dim.SetPixel(0, 0, new Color(0, 0, 0, 0.45f)); dim.Apply();
+            GUI.DrawTexture(new Rect(0, 0, w, 900), dim);
+            Destroy(dim);
+            var box = new Rect(w / 2 - 230, 150, 460, _menuPage == 2 ? 600 : 460);
+            GUI.Box(box, "");
+            GUI.Box(box, "");
+            var title = new GUIStyle(GUI.skin.label) { fontSize = 26, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
+            var button = new GUIStyle(GUI.skin.button) { fontSize = 20 };
+            GUI.Label(new Rect(box.x, box.y + 12, box.width, 40), _menuPage == 1 ? "Save Game" : _menuPage == 2 ? "Load Game" : "Game Menu", title);
+            float y = box.y + 70, x = box.x + 40, bw = box.width - 80;
+            if (_menuPage == 0)
+            {
+                if (GUI.Button(new Rect(x, y, bw, 52), "Continue", button)) ToggleMenu();
+                y += 64;
+                if (GUI.Button(new Rect(x, y, bw, 52), "Save Game", button)) { _menuPage = 1; _menuNote = ""; }
+                y += 64;
+                if (GUI.Button(new Rect(x, y, bw, 52), "Load Game", button)) { _menuPage = 2; _menuNote = ""; _menuScroll = Vector2.zero; }
+                y += 64;
+                if (GUI.Button(new Rect(x, y, bw, 52), _confirmExit ? "Really leave this game?" : "Exit to Main Menu", button))
+                {
+                    if (_confirmExit) GameShell.ToMenu(); else _confirmExit = true;
+                }
+                y += 64;
+                if (GUI.Button(new Rect(x, y, bw, 52), "Quit to Desktop", button)) Quit();
+            }
+            else if (_menuPage == 1)
+            {
+                GUI.Label(new Rect(x, y, bw, 28), "Name");
+                _saveName = GUI.TextField(new Rect(x, y + 30, bw, 34), _saveName, 60, new GUIStyle(GUI.skin.textField) { fontSize = 18 });
+                if (GUI.Button(new Rect(x, y + 84, bw, 52), "Save", button))
+                {
+                    try
+                    {
+                        SkirmishSave.Of(_game, _saveName.Trim()).Write(GameShell.SavePath(_saveName));
+                        _menuNote = "Saved.";
+                    }
+                    catch (Exception e) { _menuNote = "Could not save: " + e.Message; }
+                }
+                GUI.Label(new Rect(x, y + 146, bw, 60), _menuNote);
+                if (GUI.Button(new Rect(x, box.yMax - 70, bw, 48), "Back", button)) _menuPage = 0;
+            }
+            else
+            {
+                var saves = GameShell.Saves();
+                if (saves.Count == 0) GUI.Label(new Rect(x, y, bw, 30), "No saved games.");
+                _menuScroll = GUI.BeginScrollView(new Rect(x - 10, y, bw + 20, box.height - 160), _menuScroll, new Rect(0, 0, bw, saves.Count * 62));
+                for (var i = 0; i < saves.Count; i++)
+                {
+                    var save = saves[i].Save;
+                    if (GUI.Button(new Rect(0, i * 62, bw, 56), save.Name + "\n" + $"{save.SavedAt:g}   {save.Minutes:0.0} min")) GameShell.Resume(save);
+                }
+                GUI.EndScrollView();
+                if (GUI.Button(new Rect(x, box.yMax - 70, bw, 48), "Back", button)) _menuPage = 0;
+            }
+            GUI.matrix = old;
+        }
+
         private void OnGUI()
         {
+            if (!_ready)
+            {
+                var style = new GUIStyle(GUI.skin.label) { fontSize = 28, alignment = TextAnchor.MiddleCenter, normal = { textColor = new Color(1f, 0.86f, 0.67f) } };
+                GUI.Label(new Rect(0, 0, Screen.width, Screen.height), _loading, style);
+                return;
+            }
+            if (_menu) { MenuGui(); return; }
             GUI.Label(new Rect(Screen.width - 330, Screen.height - 28, 320, 24), _status);
             if (_game == null || _game.State == SkirmishState.Playing) return;
             var box = new Rect(Screen.width / 2f - 160, Screen.height / 2f - 70, 320, 140);
             GUI.Box(box, "");
             var big = new GUIStyle(GUI.skin.label) { fontSize = 32, alignment = TextAnchor.MiddleCenter, normal = { textColor = Color.white } };
             GUI.Label(new Rect(box.x, box.y + 10, box.width, 60), _game.State == SkirmishState.Won ? "Victory!" : "Defeat", big);
-            if (GUI.Button(new Rect(box.x + 60, box.y + 85, 200, 36), "New game")) UnityEngine.SceneManagement.SceneManager.LoadScene(UnityEngine.SceneManagement.SceneManager.GetActiveScene().buildIndex < 0 ? 0 : UnityEngine.SceneManagement.SceneManager.GetActiveScene().buildIndex);
+            if (GUI.Button(new Rect(box.x + 60, box.y + 85, 200, 36), "Main Menu")) GameShell.ToMenu();
         }
 
 

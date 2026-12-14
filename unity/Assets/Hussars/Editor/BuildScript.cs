@@ -19,6 +19,8 @@ namespace Hussars.EditorTools
         private const string LandscapeOutputPath = "../build/landscape/HussarsLandscape.app";
         public const string BenchScenePath = "Assets/Hussars/Scenes/Bench.unity";
         public const string LandscapeScenePath = "Assets/Hussars/Scenes/Landscape.unity";
+        public const string MenuScenePath = "Assets/Hussars/Scenes/Menu.unity";
+        private const string WindowsOutputPath = "../build/win/Hussars/Hussars.exe";
 
         [MenuItem("Hussars/4. Build macOS app (Apple silicon)")]
         public static void BuildMac()
@@ -26,6 +28,20 @@ namespace Hussars.EditorTools
             if (!File.Exists(HussarsSetup.BootScenePath))
                 HussarsSetup.CreateBootScene();
             Build(HussarsSetup.BootScenePath, OutputPath);
+        }
+
+        /// <summary>The game: main menu scene first, the skirmish scene it loads second. Headless: tools/build_win.ps1.</summary>
+        [MenuItem("Hussars/5. Build Windows player")]
+        public static void BuildWindows()
+        {
+            var menu = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            new GameObject("Main menu").AddComponent<Hussars.Game.MainMenu>();
+            EditorSceneManager.SaveScene(menu, MenuScenePath);
+            var game = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            new GameObject("Skirmish").AddComponent<Hussars.Game.SkirmishGame>();
+            EditorSceneManager.SaveScene(game, SkirmishRun.ScenePath);
+            EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(MenuScenePath, true), new EditorBuildSettingsScene(SkirmishRun.ScenePath, true) };
+            Build(new[] { MenuScenePath, SkirmishRun.ScenePath }, WindowsOutputPath, BuildTarget.StandaloneWindows64);
         }
 
         /// <summary>Headless: the unit benchmark player (tools/bench_units.sh), .</summary>
@@ -47,7 +63,9 @@ namespace Hussars.EditorTools
             Build(LandscapeScenePath, LandscapeOutputPath);
         }
 
-        private static void Build(string scenePath, string outputPath)
+        private static void Build(string scenePath, string outputPath) => Build(new[] { scenePath }, outputPath, BuildTarget.StandaloneOSX);
+
+        private static void Build(string[] scenes, string outputPath, BuildTarget target)
         {
             HussarsSetup.EnsureSsao();
             PlayerSettings.productName = "Hussars";
@@ -69,9 +87,9 @@ namespace Hussars.EditorTools
 
             var options = new BuildPlayerOptions
             {
-                scenes = new[] { scenePath },
+                scenes = scenes,
                 locationPathName = outputPath,
-                target = BuildTarget.StandaloneOSX,
+                target = target,
                 options = BuildOptions.None,
             };
 

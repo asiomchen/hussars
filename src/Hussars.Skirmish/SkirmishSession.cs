@@ -18,6 +18,31 @@ namespace Hussars.Skirmish
         public string Nation { get; set; } = "eng";
         public bool Desert { get; set; }
         public bool Winter { get; set; }
+        /// <summary>Terrain relief 0..4, or 5 for random (lobby "Terrain Type").</summary>
+        public int Relief { get; set; } = 5;
+        /// <summary>Mine richness 0..2, or 3 for random (lobby "Minerals").</summary>
+        public int Mines { get; set; } = 3;
+        /// <summary>Lobby "Starting Resources" 0..3: 1000, 4000, 5000, 1,000,000 of every resource.</summary>
+        public int Resources { get; set; }
+
+        public string Encode() => string.Join(";", new object[] { Seed, Terrain, Players, MapSize, Nation, Desert ? 1 : 0, Winter ? 1 : 0, Relief, Mines, Resources });
+
+        /// <summary>Reads <see cref="Encode"/>; null when the text is not from a version that wrote these ten fields.</summary>
+        public static SkirmishOptions? Decode(string? text)
+        {
+            var f = (text ?? "").Split(';');
+            if (f.Length != 10) return null;
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            try
+            {
+                return new SkirmishOptions
+                {
+                    Seed = int.Parse(f[0], inv), Terrain = f[1], Players = int.Parse(f[2], inv), MapSize = int.Parse(f[3], inv), Nation = f[4],
+                    Desert = f[5] == "1", Winter = f[6] == "1", Relief = int.Parse(f[7], inv), Mines = int.Parse(f[8], inv), Resources = int.Parse(f[9], inv),
+                };
+            }
+            catch (FormatException) { return null; }
+        }
     }
 
     public enum SkirmishState { Playing, Won, Lost }
@@ -40,6 +65,8 @@ namespace Hussars.Skirmish
     {
         /// <summary>Every player starts with this much of every resource (gMap.settings.gen.resourcestart 0).</summary>
         public const int StartResources = 1000;
+        /// <summary>initmapgen.inc: the four "Starting Resources" choices.</summary>
+        public static readonly int[] StartAmounts = { 1000, 4000, 5000, 1000000 };
 
         private readonly List<Hussars.AI.ProgressAi> _bots = new List<Hussars.AI.ProgressAi>();
         private float _carry;
@@ -75,7 +102,7 @@ namespace Hussars.Skirmish
             var settings = new MapGenSettings
             {
                 Seed = options.Seed, Players = options.Players, MapSize = options.MapSize, Desert = options.Desert, Winter = options.Winter,
-                TerrainType = named >= 0 ? named : int.Parse(options.Terrain),
+                TerrainType = named >= 0 ? named : int.Parse(options.Terrain), Relief = options.Relief, Mines = options.Mines,
                 PeasantTypes = Enumerable.Repeat<string?>(peasant.Sid, options.Players).ToList(),
             };
             map ??= MapGenerator.Generate(GeneratorData.Load(install.Root), settings);   // a map generated before (same options) can be passed to skip the 10 s of generating
@@ -100,7 +127,7 @@ namespace Hussars.Skirmish
                 world.Spawn(peasant, int.Parse(o.Owner.Substring(6)), o.X, o.Z);
             for (var p = 0; p < options.Players; p++)
             {
-                Array.Fill(world.Player(p).Res, StartResources);
+                Array.Fill(world.Player(p).Res, StartAmounts[Math.Max(0, Math.Min(3, options.Resources))]);
                 if (p != session.Human) session._bots.Add(new Hussars.AI.ProgressAi(world, p, map.Starts[p], aiNation, ores));
             }
             return session;
@@ -131,6 +158,7 @@ namespace Hussars.Skirmish
         /// <summary>A player gives up: all their units and buildings go.</summary>
         public void Resign(int player)
         {
+            if (player == Human) Record('X', null, "");
             foreach (var u in World.Units.Where(u => u.Player == player && !u.Dead).ToList()) World.Kill(u);
             CheckEnd();
         }
@@ -154,6 +182,7 @@ namespace Hussars.Skirmish
         public void Move(IEnumerable<Unit> units, float x, float z, bool attackMove = false)
         {
             var list = Mine(units).ToList();
+            Record('M', list, F(x) + "|" + F(z) + "|" + (attackMove ? 1 : 0));
             for (var i = 0; i < list.Count; i++)
             {
                 // a loose block around the click, so the men do not all aim at one point
@@ -166,12 +195,18 @@ namespace Hussars.Skirmish
         public void Attack(IEnumerable<Unit> units, Unit target)
         {
             if (target.Dead || target.Player == Human) return;
-            foreach (var u in Mine(units)) World.Attack(u, target);
+            var list = Mine(units).ToList();
+            Record('A', list, target.Id.ToString());
+            foreach (var u in list) World.Attack(u, target);
         }
 
         public void Gather(IEnumerable<Unit> units, ResourceNode node)
         {
-            foreach (var u in Mine(units).Where(u => u.Type.Usage == UnitType.UsagePeasant)) World.Gather(u, node);
+            var list = Mine(units).Where(u => u.Type.Usage == UnitType.UsagePeasant).ToList();
+            var at = 0;
+            while (at < World.Resources.Count && World.Resources[at] != node) at++;
+            Record('G', list, at.ToString());
+            foreach (var u in list) World.Gather(u, node);
         }
 
         // ---- building placement (docs/behavior/buildings.md "Placement constraints")
@@ -293,6 +328,9 @@ namespace Hussars.Skirmish
         {
             var type = Types.Get(sid);
             if (!type.IsBuilding) return null;
+            var crew = Mine(builders).ToList();
+            Record('B', crew, sid + "|" + F(x) + "|" + F(z));
+            builders = crew;
             var check = CheckPlacement(type, x, z);
             if (!check.Valid) return null;
             var site = World.Found(type, Human, check.X, check.Z);
@@ -306,16 +344,66 @@ namespace Hussars.Skirmish
         public void Help(IEnumerable<Unit> builders, Unit site)
         {
             if (site.Player != Human || site.Built) return;
-            foreach (var u in Mine(builders).Where(u => u.Type.Usage == UnitType.UsagePeasant)) World.Build(u, site);
+            var crew = Mine(builders).Where(u => u.Type.Usage == UnitType.UsagePeasant).ToList();
+            Record('H', crew, site.Id.ToString());
+            foreach (var u in crew) World.Build(u, site);
         }
 
-        public bool Train(Unit building, string sid) => building.Player == Human && World.Train(building, Types.Get(sid));
+        public bool Train(Unit building, string sid)
+        {
+            if (building.Player != Human) return false;
+            Record('T', new[] { building }, sid);
+            return World.Train(building, Types.Get(sid));
+        }
 
-        public bool Research(Unit building, string upgradeId) => building.Player == Human && World.Research(building, upgradeId);
+        public bool Research(Unit building, string upgradeId)
+        {
+            if (building.Player != Human) return false;
+            Record('R', new[] { building }, upgradeId);
+            return World.Research(building, upgradeId);
+        }
 
         public void Stop(IEnumerable<Unit> units)
         {
-            foreach (var u in Mine(units)) World.Order(u, u.X, u.Z);
+            var list = Mine(units).ToList();
+            Record('S', list, "");
+            foreach (var u in list) World.Order(u, u.X, u.Z);
+        }
+
+        // ---- saving: every order of the human, with the tick it was given at (see SkirmishSave)
+
+        private readonly List<string> _log = new List<string>();
+
+        /// <summary>The human's orders so far, one line each: tick|op|unit ids|arguments.</summary>
+        public IReadOnlyList<string> Log => _log;
+
+        private static string F(float v) => v.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+
+        private void Record(char op, IEnumerable<Unit>? units, string args)
+        {
+            _log.Add(World.Tick + "|" + op + "|" + (units == null ? "" : string.Join(",", units.Select(u => u.Id))) + "|" + args);
+        }
+
+        /// <summary>Gives one logged order if it was given at <paramref name="tick"/>; false when it belongs to a later tick.</summary>
+        internal bool ApplyOrder(string line, int tick)
+        {
+            var f = line.Split('|');
+            if (int.Parse(f[0]) > tick) return false;
+            var units = f[2].Length == 0 ? new List<Unit>() : f[2].Split(',').Select(i => World.Units[int.Parse(i)]).ToList();
+            float X(int i) => float.Parse(f[i], System.Globalization.CultureInfo.InvariantCulture);
+            switch (f[1][0])
+            {
+                case 'M': Move(units, X(3), X(4), f[5] == "1"); break;
+                case 'A': Attack(units, World.Units[int.Parse(f[3])]); break;
+                case 'G': Gather(units, World.Resources[int.Parse(f[3])]); break;
+                case 'B': Build(f[3], X(4), X(5), units); break;
+                case 'H': Help(units, World.Units[int.Parse(f[3])]); break;
+                case 'T': Train(units[0], f[3]); break;
+                case 'R': Research(units[0], f[3]); break;
+                case 'S': Stop(units); break;
+                case 'X': Resign(Human); break;
+            }
+            return true;
         }
     }
 }

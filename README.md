@@ -95,6 +95,7 @@ bash tools/camera_demo.sh                              # P3 camera movement chec
 bash tools/landscape_demo.sh                           # P3: original mission terrain and saved armies, screenshots and frame times
 bash tools/setup_unity.sh                           # one-time Unity setup (packages, boot scene)
 bash tools/build_mac.sh                             # full macOS app build
+powershell -ExecutionPolicy Bypass -File tools\build_win.ps1   # Windows player + build\Hussars-win64.zip (unzip, run Install.cmd); close the Unity editor first
 cd tools/research && uv run inventory.py            # list file types in your game data
 ```
 
