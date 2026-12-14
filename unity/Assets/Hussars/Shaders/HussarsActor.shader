@@ -135,7 +135,9 @@ Shader "Hussars/Actor"
                 Light l = GetMainLight(TransformWorldToShadowCoord(i.posWS));
                 // unity_AmbientSky, not SampleSH: SH was ~black for runtime-set ambient. Values: see GameLook.cs.
                 half3 light = l.color * (saturate(dot(n, l.direction)) * l.shadowAttenuation) + unity_AmbientSky.rgb;
-                return half4(albedo * light * HussarsFog(i.posWS), 1);
+                // Scenery and units deep under the cloud bank are hidden, so no silhouettes show through thick fog.
+                clip(HussarsFogVisibility(i.posWS) - 0.30h);
+                return HussarsFogApply(half4(albedo * light, 1), i.posWS);
             }
             ENDHLSL
         }

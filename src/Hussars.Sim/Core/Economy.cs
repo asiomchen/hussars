@@ -115,6 +115,24 @@ namespace Hussars.Sim
         }
 
         /// <summary>
+        /// <c>_player_ConstructBuildingList</c>: wood and decor inside the footprint cells are removed when a building is placed
+        /// (|tree - cell centre| &lt; 0.75 on both axes); stone, food and ore stay (docs/behavior/buildings.md).
+        /// </summary>
+        public int ClearWood(UnitType type, float x, float z)
+        {
+            var cells = type.MaskCells(x, z);
+            if (cells.Length == 0) return 0;
+            var cleared = 0;
+            foreach (var r in _resources)
+            {
+                if (r.Type != PlayerState.Wood || r.IsField || r.Gone) continue;
+                foreach (var (cx, cz) in cells)
+                    if (System.Math.Abs(r.X - cx) < 0.75f && System.Math.Abs(r.Z - cz) < 0.75f) { r.Hp = 0; cleared++; break; }
+            }
+            return cleared;
+        }
+
+        /// <summary>
         /// env.inc Initial: which map objects are resources, by base name. Trees (and palms, dry and broken trees) are wood,
         /// stones and rocks (not sea ones) are stone; everything else is decoration (0).
         /// </summary>

@@ -22,7 +22,17 @@ namespace Hussars.Game.Rendering
 
         private bool _enabled;
 
+        /// <summary>When false the owner calls <see cref="Refresh"/> itself (the skirmish does, after filling Sources); F still toggles.</summary>
+        public bool AutoRefresh { get; set; } = true;
+
         public int VisibleTiles { get; private set; }
+
+        /// <summary>True when the tile under a world position is in current sight (or fog is off/not initialised).</summary>
+        public bool IsVisibleAt(float worldX, float worldZ)
+        {
+            if (!_enabled || _grid == null) return true;
+            return _grid.IsVisible((int)Mathf.Floor(worldX - _rect.x), (int)Mathf.Floor(worldZ - _rect.y));
+        }
 
         public bool Enabled
         {
@@ -63,7 +73,7 @@ namespace Hussars.Game.Rendering
         private void Update()
         {
             if (Input.GetKeyDown(KeyCode.F)) Enabled = !Enabled;
-            if (Time.realtimeSinceStartup < _next) return;
+            if (!AutoRefresh || Time.realtimeSinceStartup < _next) return;
             _next = Time.realtimeSinceStartup + 0.1f;
             Refresh();
         }

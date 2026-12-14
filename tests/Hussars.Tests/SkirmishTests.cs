@@ -42,13 +42,28 @@ namespace Hussars.Tests
             Assert.Equal(SkirmishState.Playing, game.State);
         }
 
+        /// <summary>The first valid placement for a type in rings around a point (houses and centres need free footprint cells).</summary>
+        private static (float X, float Z) FindValidSpot(SkirmishSession game, UnitType type, float aroundX, float aroundZ, float from = 4)
+        {
+            for (var k = 0; k < 600; k++)
+            {
+                var angle = k * 2.4;
+                var r = from + 0.8 * System.Math.Sqrt(k);
+                float x = aroundX + (float)(r * System.Math.Cos(angle)), z = aroundZ + (float)(r * System.Math.Sin(angle));
+                var check = game.CheckPlacement(type, x, z);
+                if (check.Valid) return (check.X, check.Z);
+            }
+            throw new Xunit.Sdk.XunitException("no valid placement spot found near " + aroundX + "," + aroundZ);
+        }
+
         [SkirmishFact]
         public void TheHumanBuildsATownCentreAndTrainsFromIt()
         {
             var game = New();
             var mine = game.World.Units.Where(u => u.Player == game.Human).ToList();
             var (sx, sz) = game.Map.Starts[game.Human];
-            var site = game.Build(game.Centre.Sid, sx, sz, mine);
+            var (px, pz) = FindValidSpot(game, game.Centre, sx, sz, 6);
+            var site = game.Build(game.Centre.Sid, px, pz, mine);
             Assert.NotNull(site);
             game.Advance(120);
             Assert.True(site!.Built);
@@ -144,6 +159,50 @@ namespace Hussars.Tests
                 for (var j = i + 1; j < standing.Count; j++)
                     Assert.True(System.Math.Abs(standing[i].X - standing[j].X) + System.Math.Abs(standing[i].Z - standing[j].Z) > 0.3);
             Assert.True(site!.BuildProgress > 0);
+        }
+
+        [SkirmishFact]
+        public void UnitVisionIsImportedAndGivesTheMeasuredSightRadius()
+        {
+            var game = New();
+            Assert.Equal(6, game.Types.Get("drummer").Vision);
+            Assert.Equal(44f, game.Types.Get("drummer").VisionRadius, 3);
+            Assert.Equal(1, game.Types.Get("pikeman").Vision);
+            Assert.Equal(24f, game.Types.Get("pikeman").VisionRadius, 3);
+            Assert.Equal(3, game.Types.Get("hussar").Vision);
+            Assert.Equal(32f, game.Types.Get("hussar").VisionRadius, 3);
+        }
+
+        [SkirmishFact]
+        public void PlacementSnapsToHalfTilesUsesTheMaskAndRejectsUnitsAndOutsideMap()
+        {
+            var game = New();
+            var house = game.Types.Get("enghou");
+            Assert.NotEmpty(house.Mask);
+            Assert.NotEmpty(house.MaskCells(0, 0));
+            var (sx, sz) = game.Map.Starts[game.Human];
+            var (px, pz) = FindValidSpot(game, house, sx, sz, 5);
+            var raw = game.CheckPlacement(house, px + 0.13f, pz - 0.11f);
+            Assert.True(raw.Valid, raw.Reason);
+            Assert.Equal(0.5f * (float)System.Math.Floor((px + 0.13f) * 2) + 0.25f, raw.X, 3);
+            var site = game.Build(house.Sid, px, pz, System.Array.Empty<Unit>());
+            Assert.NotNull(site);
+            Assert.Equal(raw.X, site!.X, 3);
+
+            // a placed building blocks a second one on the same footprint
+            Assert.False(game.CheckPlacement(house, site.X, site.Z).Valid);
+
+            // a unit standing on the candidate spot blocks it
+            var (qx, qz) = FindValidSpot(game, house, sx, sz, 20);
+            Assert.True(game.CheckPlacement(house, qx, qz).Valid);
+            var blocker = game.World.Spawn(game.Peasant, game.Human, qx, qz);
+            Assert.False(game.CheckPlacement(house, qx, qz).Valid);
+            game.World.Kill(blocker);
+            Assert.True(game.CheckPlacement(house, qx, qz).Valid);
+
+            var terrain = game.Map.Terrain;
+            Assert.False(game.CheckPlacement(house, terrain.Width, 0).Valid);
+            Assert.Contains("outside", game.CheckPlacement(house, terrain.Width, 0).Reason);
         }
     }
 }

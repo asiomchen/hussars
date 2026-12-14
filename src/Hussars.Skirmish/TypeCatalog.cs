@@ -122,7 +122,11 @@ namespace Hussars.Skirmish
             if (!_types.TryGetValue(sid, out var t))
             {
                 _types[sid] = t = Build(_data, Nation, sid);
-                if (t.IsBuilding && _objectsDir != null) t.BuilderPoints = BuilderPointsOf(_objectsDir, sid);
+                if (t.IsBuilding && _objectsDir != null)
+                {
+                    t.Mask = MaskOf(_objectsDir, sid);
+                    t.BuilderPoints = BuilderOutline.FromMask(t.Mask);
+                }
             }
             return t;
         }
@@ -133,10 +137,13 @@ namespace Hussars.Skirmish
         public static int UsageOf(ObjectData o) => o.Prop.TryGetValue("usage", out var u) && u != null ? Convert.ToInt32(u) : 0;
 
         /// <summary>The builder points of a building from the <c>Mask</c> of its .prop (collisionmaskproperty).</summary>
-        public static (float X, float Z)[] BuilderPointsOf(string objectsDir, string sid)
+        public static (float X, float Z)[] BuilderPointsOf(string objectsDir, string sid) => BuilderOutline.FromMask(MaskOf(objectsDir, sid));
+
+        /// <summary>The rows of '0'/'1' of <c>collisionmaskproperty.Mask</c> in a building's .prop; empty when not found.</summary>
+        public static string[] MaskOf(string objectsDir, string sid)
         {
             var path = Directory.Exists(objectsDir) ? Directory.EnumerateFiles(objectsDir, sid + ".prop", SearchOption.AllDirectories).FirstOrDefault() : null;
-            if (path == null) return Array.Empty<(float, float)>();
+            if (path == null) return Array.Empty<string>();
             var rows = new List<string>();
             var inMask = false;
             foreach (var line in File.ReadLines(path))
@@ -148,7 +155,7 @@ namespace Hussars.Skirmish
                 var eq = t.IndexOf('=');
                 if (t.StartsWith("[*]", StringComparison.Ordinal) && eq > 0) rows.Add(t.Substring(eq + 1).Trim());
             }
-            return BuilderOutline.FromMask(rows);
+            return rows.ToArray();
         }
 
         public static UnitType Build(GameData data, string nation, string sid)

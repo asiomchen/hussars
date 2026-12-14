@@ -11,8 +11,12 @@ namespace Hussars.Game.Rendering
     [RequireComponent(typeof(RtsCameraController))]
     public sealed class Minimap : MonoBehaviour
     {
-        private const float Margin = 10, Size = 220; // pixels
+        private const float Margin = 8, Size = 240; // pixels (docs/ui/minimap.md: 240x240, 8 px from the edges)
         public readonly System.Collections.Generic.List<Vector3> Units = new System.Collections.Generic.List<Vector3>();
+        /// <summary>Optional colour per entry of <see cref="Units"/>; green when missing.</summary>
+        public readonly System.Collections.Generic.List<Color> UnitColours = new System.Collections.Generic.List<Color>();
+        /// <summary>2 px frame colour, the current player's colour (docs/ui/minimap.md).</summary>
+        public Color FrameColor = Color.white;
         private RtsCameraController _rig = null!;
         private Camera _camera = null!;
         private RenderTexture _texture = null!;
@@ -62,7 +66,9 @@ namespace Hussars.Game.Rendering
             if (Time.realtimeSinceStartup >= _next)
             {
                 _next = Time.realtimeSinceStartup + 0.25f;
-                _camera.Render();
+                Shader.SetGlobalFloat("_HussarsMinimapView", 1f);
+                try { _camera.Render(); }
+                finally { Shader.SetGlobalFloat("_HussarsMinimapView", 0f); }
             }
             var mouse = (Vector2)Input.mousePosition;
             if (Input.GetMouseButtonDown(0) && Contains(mouse)) _dragging = true;
@@ -86,12 +92,13 @@ namespace Hussars.Game.Rendering
             var height = Screen.height;
             GUI.DrawTexture(new Rect(r.x, height - r.yMax, r.width, r.height), _texture, ScaleMode.StretchToFill, false);
             var color = GUI.color;
-            GUI.color = new Color(0.3f, 1, 0.3f);
-            foreach (var unit in Units)
+            for (var i = 0; i < Units.Count; i++)
             {
-                var p = ToPixel(unit);
-                GUI.DrawTexture(new Rect(p.x - 1, height - p.y - 1, 2, 2), Texture2D.whiteTexture);
+                var p = ToPixel(Units[i]);
+                GUI.color = i < UnitColours.Count ? UnitColours[i] : new Color(0.3f, 1, 0.3f);
+                GUI.DrawTexture(new Rect(p.x - 1.5f, height - p.y - 1.5f, 3, 3), Texture2D.whiteTexture);
             }
+            GUI.color = color;
             // The ground the camera sees: its four screen corners cast onto the sea-level plane, a trapezoid like the original's.
             var view = Camera.main;
             GUI.color = Color.white;
@@ -109,7 +116,8 @@ namespace Hussars.Game.Rendering
                 }
                 for (var i = 0; i < 4; i++) DrawLine(corners[i], corners[(i + 1) % 4]);
             }
-            DrawFrame(new Rect(r.x - 1, height - r.yMax - 1, r.width + 2, r.height + 2));
+            GUI.color = FrameColor;
+            DrawFrame(new Rect(r.x - 2, height - r.yMax - 2, r.width + 4, r.height + 4), 2);
             GUI.color = color;
         }
 
@@ -121,13 +129,13 @@ namespace Hussars.Game.Rendering
             GUI.matrix = saved;
         }
 
-        private static void DrawFrame(Rect b)
+        private static void DrawFrame(Rect b, float thickness)
         {
             var white = Texture2D.whiteTexture;
-            GUI.DrawTexture(new Rect(b.xMin, b.yMin, b.width, 1), white);
-            GUI.DrawTexture(new Rect(b.xMin, b.yMax - 1, b.width, 1), white);
-            GUI.DrawTexture(new Rect(b.xMin, b.yMin, 1, b.height), white);
-            GUI.DrawTexture(new Rect(b.xMax - 1, b.yMin, 1, b.height), white);
+            GUI.DrawTexture(new Rect(b.xMin, b.yMin, b.width, thickness), white);
+            GUI.DrawTexture(new Rect(b.xMin, b.yMax - thickness, b.width, thickness), white);
+            GUI.DrawTexture(new Rect(b.xMin, b.yMin, thickness, b.height), white);
+            GUI.DrawTexture(new Rect(b.xMax - thickness, b.yMin, thickness, b.height), white);
         }
 
         private void OnDestroy()

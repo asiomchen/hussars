@@ -28,6 +28,9 @@ namespace Hussars.Sim
                 if (Cells[i] == Visible) Cells[i] = Explored;
         }
 
+        /// <summary>True when the tile (tx, tz) is in current sight (not only remembered).</summary>
+        public bool IsVisible(int tx, int tz) => tx >= 0 && tz >= 0 && tx < Width && tz < Height && Cells[tz * Width + tx] == Visible;
+
         /// <summary>Makes every tile whose centre lies within <paramref name="radius"/> of (x, z) visible.</summary>
         public void Reveal(float x, float z, float radius)
         {

@@ -65,6 +65,9 @@ namespace Hussars.Game
         private RtsCameraController _rig = null!;
         private Hud _hud = null!;
         private SkirmishInput _input = null!;
+        private FogOfWar _fog = null!;
+        private Minimap _minimap = null!;
+        private float _fogNext;
         private string? _out;
         private float[] _shotsAtMinutes = { 1, 3, 6 };
         private int _shot;
@@ -98,6 +101,13 @@ namespace Hussars.Game
             _builder = new ModelBuilder(ActorCatalog.Load(_install, new List<string>()));
             _em = Unity.Entities.World.DefaultGameObjectInjectionWorld.EntityManager;
             SetupCamera(map);
+            _fog = gameObject.AddComponent<FogOfWar>();
+            _fog.Init(map.Width, map.Height);
+            _fog.AutoRefresh = false;   // the skirmish fills Sources from the human player's units each 0.1 s
+            _minimap = _rig.gameObject.AddComponent<Minimap>();
+            _minimap.Init(map.Width, map.Height);
+            var pc = PlayerColours[_game.Human % PlayerColours.Length];
+            _minimap.FrameColor = new Color(pc.x, pc.y, pc.z, 1);
             DrawScenery();
             Debug.Log($"[Hussars] skirmish drawn: {_scenery.Sum(s => s.Value.Count)} scenery entities");
             _ready = true;
@@ -222,11 +232,44 @@ namespace Hussars.Game
         {
             if (!_ready) return;
             _game.Advance(Time.deltaTime);
+            UpdateFog();
             SyncVisuals();
             HideGoneResources();
             UpdateGhost();
             UpdateHud();
+            UpdateMinimapData();
             Capture();
+        }
+
+        /// <summary>Human player's fog sources: living, built objects within sight radius floor(20 + 4 * vision).</summary>
+        private void UpdateFog()
+        {
+            if (_fog == null || Time.realtimeSinceStartup < _fogNext) return;
+            _fog.Sources.Clear();
+            var terrain = _game.Map.Terrain;
+            foreach (var u in _game.World.Units)
+            {
+                if (u.Dead || u.Player != _game.Human || (u.Type.IsBuilding && !u.Built)) continue;
+                _fog.Sources.Add((new Vector3(u.X, terrain.HeightAt(u.X, u.Z), u.Z), u.Type.VisionRadius));
+            }
+            _fog.Refresh();
+            _fogNext = Time.realtimeSinceStartup + 0.1f;
+        }
+
+        /// <summary>Minimap dots: the player's own units plus enemies currently in sight, in player colours.</summary>
+        private void UpdateMinimapData()
+        {
+            if (_minimap == null) return;
+            _minimap.Units.Clear();
+            _minimap.UnitColours.Clear();
+            foreach (var u in _game.World.Units)
+            {
+                if (u.Dead) continue;
+                if (u.Player != _game.Human && _fog != null && !_fog.IsVisibleAt(u.X, u.Z)) continue;
+                _minimap.Units.Add(new Vector3(u.X, 0, u.Z));
+                var pc = PlayerColours[u.Player % PlayerColours.Length];
+                _minimap.UnitColours.Add(new Color(pc.x, pc.y, pc.z, 1));
+            }
         }
 
         private void SyncVisuals()
@@ -234,6 +277,16 @@ namespace Hussars.Game
             var map = _game.Map.Terrain;
             foreach (var u in _game.World.Units)
             {
+                // enemies under fog are not drawn (and come back when sight reaches them again)
+                if (u.Player != _game.Human && _fog != null && !_fog.IsVisibleAt(u.X, u.Z))
+                {
+                    if (_visuals.TryGetValue(u, out var hiddenVisual))
+                    {
+                        foreach (var e in hiddenVisual.Entities) _em.DestroyEntity(e);
+                        _visuals.Remove(u);
+                    }
+                    continue;
+                }
                 var stage = u.Type.IsBuilding && !u.Built ? 1 + Math.Min(3, (int)(u.BuildProgress * 4)) : 0;   // docs/formats/buildings.md: mesh n = 1 + floor(progress * 4)
                 if (_visuals.TryGetValue(u, out var old) && old.Entities.Length > 0 && old.Stage != stage && !u.Dead)
                 {
@@ -295,10 +348,11 @@ namespace Hussars.Game
         private string? _ghostSid;
         private Entity[] _ghost = Array.Empty<Entity>();
 
-        /// <summary>The building about to be placed follows the cursor (opaque: the instancing shader has no transparency).</summary>
+        /// <summary>The building about to be placed follows the snapped cursor; the footprint under it is green/red in SkirmishInput.
+        /// shortcut: the ghost mesh is opaque (the instancing shader has no transparency yet); red footprint marks an invalid spot.</summary>
         private void UpdateGhost()
         {
-            var sid = _input.Placing != null && _input.GhostValid ? _input.Placing.Sid : null;
+            var sid = _input.Placing != null && _input.GhostOnMap ? _input.Placing.Sid : null;
             if (sid != _ghostSid)
             {
                 foreach (var e in _ghost) _em.DestroyEntity(e);

@@ -41,7 +41,11 @@ namespace Hussars.Game
         /// <summary>The building being placed and where the cursor is on the ground (the game draws the ghost).</summary>
         public UnitType? Placing => _placing;
         public bool GhostValid { get; private set; }
+        /// <summary>True while the cursor is over the map (the snapped ghost is at <see cref="GhostAt"/>, valid or not).</summary>
+        public bool GhostOnMap { get; private set; }
+        public string GhostReason { get; private set; } = "";
         public Vector2 GhostAt { get; private set; }
+        private PlacementCheck _ghostCheck;
 
         private UiIcons _icons = null!;
 
@@ -106,7 +110,15 @@ namespace Hussars.Game
             var ctrl = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
 
             if (Input.GetKeyDown(KeyCode.Escape)) _placing = null;
-            GhostValid = _placing != null && !overPanel && Ground(mouse, out var gx0, out var gz0) && (GhostAt = new Vector2(gx0, gz0)) == GhostAt;
+            if (_placing != null && !overPanel && Ground(mouse, out var gx0, out var gz0))
+            {
+                _ghostCheck = _game.CheckPlacement(_placing, gx0, gz0);
+                GhostAt = new Vector2(_ghostCheck.X, _ghostCheck.Z);
+                GhostOnMap = true;
+                GhostValid = _ghostCheck.Valid;
+                GhostReason = _ghostCheck.Reason;
+            }
+            else { GhostOnMap = false; GhostValid = false; GhostReason = ""; }
             if (Input.GetKeyDown(KeyCode.Space)) _game.Paused = !_game.Paused;
             if (Input.GetKeyDown(KeyCode.Equals) || Input.GetKeyDown(KeyCode.KeypadPlus)) _game.Speed = Mathf.Min(16, _game.Speed * 2);
             if (Input.GetKeyDown(KeyCode.Minus) || Input.GetKeyDown(KeyCode.KeypadMinus)) _game.Speed = Mathf.Max(0.25f, _game.Speed / 2);
@@ -185,8 +197,10 @@ namespace Hussars.Game
         private void PlaceAt(Vector2 pixel, bool keep)
         {
             if (_placing == null || !Ground(pixel, out var x, out var z)) return;
+            var check = _game.CheckPlacement(_placing, x, z);
+            if (!check.Valid) return;
             var peasants = _selected.Where(u => u.Type.Usage == UnitType.UsagePeasant).ToList();
-            var site = _game.Build(_placing.Sid, x, z, peasants);
+            var site = _game.Build(_placing.Sid, check.X, check.Z, peasants);
             if (site != null && !keep) _placing = null;
         }
 
@@ -215,6 +229,43 @@ namespace Hussars.Game
         // SelectionOption stoCircle, SelectionSize 0.5 for units and 1 for buildings with SelectionAutoScale, SelectionTerrainCollide, SelectionWidth 0.1,
         // colour white), nothing else. shortcut: units get a ring of radius 0.5; buildings one just outside their builder points (the footprint outline).
         private Material? _lineMaterial;
+
+        /// <summary>
+        /// The building's footprint mask cells projected on the terrain: translucent green when the placement is valid,
+        /// red when invalid, with a brighter cell outline (docs/behavior/buildings.md "Collision footprint and mask").
+        /// </summary>
+        private void DrawFootprint(UnitType type, Vector2 at, bool valid)
+        {
+            _lineMaterial ??= Shader.Find("Hidden/Internal-Colored") is Shader lineShader ? new Material(lineShader) { hideFlags = HideFlags.HideAndDontSave } : null;
+            if (_lineMaterial == null) return;
+            var cells = type.MaskCells(at.x, at.y);
+            if (cells.Length == 0) cells = new[] { (at.x, at.y) };
+            var fill = valid ? new Color(0.25f, 1f, 0.3f, 0.32f) : new Color(1f, 0.2f, 0.15f, 0.38f);
+            var edge = valid ? new Color(0.45f, 1f, 0.4f, 0.9f) : new Color(1f, 0.35f, 0.25f, 0.95f);
+            _lineMaterial.SetPass(0);
+            GL.PushMatrix();
+            GL.LoadPixelMatrix();
+            const float half = 0.25f;
+            foreach (var (cx, cz) in cells)
+            {
+                var p00 = ScreenPoint(cx - half, cz - half); var p10 = ScreenPoint(cx + half, cz - half);
+                var p11 = ScreenPoint(cx + half, cz + half); var p01 = ScreenPoint(cx - half, cz + half);
+                if (p00.z <= 0 || p10.z <= 0 || p11.z <= 0 || p01.z <= 0) continue;
+                GL.Begin(GL.QUADS);
+                GL.Color(fill);
+                GL.Vertex3(p00.x, p00.y, 0); GL.Vertex3(p10.x, p10.y, 0); GL.Vertex3(p11.x, p11.y, 0); GL.Vertex3(p01.x, p01.y, 0);
+                GL.End();
+                GL.Begin(GL.LINES);
+                GL.Color(edge);
+                GL.Vertex3(p00.x, p00.y, 0); GL.Vertex3(p10.x, p10.y, 0);
+                GL.Vertex3(p10.x, p10.y, 0); GL.Vertex3(p11.x, p11.y, 0);
+                GL.Vertex3(p11.x, p11.y, 0); GL.Vertex3(p01.x, p01.y, 0);
+                GL.Vertex3(p01.x, p01.y, 0); GL.Vertex3(p00.x, p00.y, 0);
+                GL.End();
+            }
+            GL.PopMatrix();
+            Vector3 ScreenPoint(float x, float z) => _camera.WorldToScreenPoint(new Vector3(x, _map.HeightAt(x, z) + 0.08f, z));
+        }
 
         private void DrawRings()
         {
@@ -260,6 +311,7 @@ namespace Hussars.Game
             if (Event.current.type == EventType.Repaint)
             {
                 DrawRings();
+                if (_placing != null && GhostOnMap) DrawFootprint(_placing, GhostAt, GhostValid);
                 if (_dragging)
                 {
                     var m = (Vector2)Input.mousePosition;
@@ -269,13 +321,10 @@ namespace Hussars.Game
                 if (_placing != null)
                 {
                     var m = Input.mousePosition;
-                    GUI.Label(new Rect(m.x + 16, h - m.y - 8, 400, 24), $"{_placing.Sid}: click to place, Esc cancels (Shift keeps placing)", _label);
-                    if (Ground(m, out var gx, out var gz))
-                    {
-                        var s = _camera.WorldToScreenPoint(new Vector3(gx, _map.HeightAt(gx, gz), gz));
-                        var blocked = _game.World.Grid != null && _game.World.Grid.Blocked(gx, gz);
-                        Rectangle(new Rect(s.x - 30, h - s.y - 20, 60, 40), blocked ? Color.red : Color.green, 2);
-                    }
+                    var hint = GhostOnMap && !GhostValid
+                        ? $"{GhostReason} - Esc cancels"
+                        : "click to place, Esc cancels (Shift keeps placing)";
+                    GUI.Label(new Rect(m.x + 16, h - m.y - 8, 460, 24), $"{_game.Types.DisplayName(_placing.Sid)}: {hint}", _label);
                 }
             }
             DrawPanel();

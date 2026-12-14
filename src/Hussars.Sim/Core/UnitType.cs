@@ -65,6 +65,9 @@ namespace Hussars.Sim
         public float SearchRadius { get; set; }
         /// <summary>Enemies nearer than this are not searched for (TObjProp.minattackradius).</summary>
         public float MinAttackRadius { get; set; }
+        /// <summary>Raw <c>objprop.vision</c> (0..8): sight radius in tiles is <c>floor(20 + 4 * vision)</c> (<c>_unit_GetVision</c>, measured with run-sight.ps1).</summary>
+        public int Vision { get; set; }
+        public float VisionRadius => 20f + 4f * Vision;
         /// <summary>Tiles per second (acl walk step; acl.md).</summary>
         public float Speed { get; set; }
         /// <summary>TObjBase.speed: the factor speed upgrades put on the move and turn step intervals (1 = none). <c>1 / (factor * (1 + v / 100))</c> per upgrade, so a second one undoes the first.</summary>
@@ -117,6 +120,33 @@ namespace Hussars.Sim
         public float ConstructTime { get; set; }
         /// <summary>Where builders stand round a building (<see cref="BuilderOutline"/>); empty when the footprint is unknown, then they go to its centre.</summary>
         public (float X, float Z)[] BuilderPoints { get; set; } = Array.Empty<(float, float)>();
+        /// <summary>
+        /// The building's collision mask from <c>collisionmaskproperty.Mask</c> in its .prop: rows of '0'/'1' cells of 0.5 tiles,
+        /// rows north-to-south (docs/behavior/buildings.md). Empty for units and unknown masks.
+        /// </summary>
+        public string[] Mask { get; set; } = Array.Empty<string>();
+
+        /// <summary>
+        /// Cell centres of <see cref="Mask"/> around a building placed at (x, z), using the script's mapping:
+        /// odd width (j - (w-1)/2)/2, even width (j - w/2)/2 (docs/behavior/buildings.md "Placement constraints").
+        /// </summary>
+        public (float X, float Z)[] MaskCells(float x, float z)
+        {
+            var h = Mask.Length;
+            if (h == 0) return Array.Empty<(float, float)>();
+            var w = 0;
+            foreach (var row in Mask) if (row.Length > w) w = row.Length;
+            var cells = new List<(float X, float Z)>();
+            for (var i = 0; i < h; i++)
+                for (var j = 0; j < Mask[i].Length; j++)
+                {
+                    if (Mask[i][j] != '1') continue;
+                    var cx = w % 2 == 1 ? x + (j - (w - 1) / 2f) * 0.5f : x + (j - w / 2f) * 0.5f;
+                    var cz = h % 2 == 1 ? z + (i - (h - 1) / 2f) * 0.5f : z + (i - h / 2f) * 0.5f;
+                    cells.Add((cx, cz));
+                }
+            return cells.ToArray();
+        }
 
         public bool Kills(int material) => material >= 0 && material < CanKill.Length && CanKill[material];
 
@@ -205,6 +235,7 @@ namespace Hussars.Sim
                 MinAttackRadius = (float)Num(objProp, "minattackradius"),
                 Speed = (float)(speed * Num(objBase, "speed", 1)),
                 Usage = (int)Num(objProp, "usage"),
+                Vision = (int)Num(objProp, "vision"),
                 Material = (int)Num(objProp, "material"),
                 ExplRadius = (float)Num(objProp, "explradius"),
                 ExplMedia = (int)Num(objProp, "explmedia"),

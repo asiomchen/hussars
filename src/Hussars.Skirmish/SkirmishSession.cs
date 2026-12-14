@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Hussars.AI;
 using Hussars.Importer;
 using Hussars.Sim;
 using Hussars.Sim.MapGen;
@@ -21,6 +22,16 @@ namespace Hussars.Skirmish
 
     public enum SkirmishState { Playing, Won, Lost }
 
+    /// <summary>Result of a building placement check: snapped position, validity and the reason when invalid (docs/behavior/buildings.md).</summary>
+    public readonly struct PlacementCheck
+    {
+        public PlacementCheck(bool valid, float x, float z, string reason) { Valid = valid; X = x; Z = z; Reason = reason; }
+        public bool Valid { get; }
+        public float X { get; }
+        public float Z { get; }
+        public string Reason { get; }
+    }
+
     /// <summary>
     /// One game: a generated map, a <see cref="World"/>, bots for every player but the human (player 0), and the human's commands as
     /// plain calls. The Unity app steps it with real time and draws <see cref="World.Units"/>; tests and the headless runner step it directly.
@@ -33,6 +44,7 @@ namespace Hussars.Skirmish
         private readonly List<Hussars.AI.ProgressAi> _bots = new List<Hussars.AI.ProgressAi>();
         private float _carry;
         private readonly bool[] _out;
+        private List<OreSpot> _ores = new List<OreSpot>();
 
         private SkirmishSession(World world, GeneratedMap map, TypeCatalog types, SkirmishOptions options)
         {
@@ -79,6 +91,7 @@ namespace Hussars.Skirmish
                 Mill = types.First(o => o.IsBuilding && TypeCatalog.UsageOf(o) == 1),
             };
             var ores = Hussars.AI.OreSpots.From(map.Objects.Select(o => (o.Type, o.X, o.Z)));
+            session._ores = ores;
             var aiNation = Hussars.AI.AiNation.FromScript(types.NationData.Country, sid => types.Has(sid) ? types.Get(sid) : null);
             var upgrades = UpgradeTable.FromScript(types.NationData.Country);
             for (var p = 0; p < options.Players; p++) world.SetUpgrades(p, upgrades, sid => types.Has(sid) ? types.Get(sid) : null);
@@ -161,13 +174,89 @@ namespace Hussars.Skirmish
             foreach (var u in Mine(units).Where(u => u.Type.Usage == UnitType.UsagePeasant)) World.Gather(u, node);
         }
 
-        /// <summary>Marks a foundation where the click is and sends the selected peasants to build it; null when the player cannot pay or the place is blocked.</summary>
+        // ---- building placement (docs/behavior/buildings.md "Placement constraints")
+
+        /// <summary>The ore resource a mine building collects, from its sid tail (gol/iro/coa), or 0.</summary>
+        private static int MineResource(UnitType type) =>
+            type.Sid.EndsWith("gol", StringComparison.Ordinal) ? PlayerState.Gold
+            : type.Sid.EndsWith("iro", StringComparison.Ordinal) ? PlayerState.Iron
+            : type.Sid.EndsWith("coa", StringComparison.Ordinal) ? PlayerState.Coal : 0;
+
+        /// <summary>Half-tile grid snap (+0.25), or the nearest matching ore deposit within 1.5 tiles for a mine.</summary>
+        public (float X, float Z) SnapPlacement(UnitType type, float x, float z)
+        {
+            var ore = MineResource(type);
+            if (ore != 0)
+            {
+                OreSpot? best = null;
+                var bestD = 1.5f * 1.5f;
+                foreach (var o in _ores)
+                {
+                    if (o.Type != ore) continue;
+                    float dx = o.X - x, dz = o.Z - z, d = dx * dx + dz * dz;
+                    if (d <= bestD) { bestD = d; best = o; }
+                }
+                if (best != null) return (best.X, best.Z);
+            }
+            return ((float)Math.Floor(x * 2) * 0.5f + 0.25f, (float)Math.Floor(z * 2) * 0.5f + 0.25f);
+        }
+
+        /// <summary>
+        /// Checks a building placement against the original rules we can evaluate in the sim: snapped footprint mask cells, map
+        /// bounds, water/slope (PathGrid), slope delta 0.275 over the occupied cells, stone/food resource distances, body objects
+        /// within 0.26 of a cell centre, and an ore deposit within 1.5 tiles for mines. Wood inside the footprint is allowed and
+        /// cleared on Build. Engine-only details (radius collision tags, exact cell offset for even widths) stay shortcuts.
+        /// </summary>
+        public PlacementCheck CheckPlacement(UnitType type, float x, float z)
+        {
+            if (!type.IsBuilding) return new PlacementCheck(false, x, z, "not a building");
+            var (sx, sz) = SnapPlacement(type, x, z);
+            var cells = type.MaskCells(sx, sz);
+            if (cells.Length == 0) cells = new[] { (sx, sz) };
+            var terrain = Map.Terrain;
+            var grid = World.Grid;
+            float halfW = terrain.Width * 0.5f, halfH = terrain.Height * 0.5f;
+            float minH = float.MaxValue, maxH = float.MinValue;
+            foreach (var (cx, cz) in cells)
+            {
+                if (Math.Abs(cx) > halfW || Math.Abs(cz) > halfH) return new PlacementCheck(false, sx, sz, "outside the map");
+                if (grid != null && grid.Blocked(cx, cz)) return new PlacementCheck(false, sx, sz, "water or steep ground");
+                var h = terrain.HeightAt(cx, cz);
+                if (h < minH) minH = h;
+                if (h > maxH) maxH = h;
+                foreach (var r in World.Resources)
+                {
+                    if (r.Gone || r.Type == PlayerState.Wood) continue;
+                    var dist = r.IsField ? 1.0f : r.Type == PlayerState.Stone ? 0.95f : 0f;
+                    if (dist > 0 && Math.Abs(r.X - cx) < dist && Math.Abs(r.Z - cz) < dist)
+                        return new PlacementCheck(false, sx, sz, r.IsField ? "too close to a field" : "too close to stone");
+                }
+                foreach (var u in World.Units)
+                    if (!u.Dead && Math.Abs(u.X - cx) < 0.26f && Math.Abs(u.Z - cz) < 0.26f)
+                        return new PlacementCheck(false, sx, sz, "occupied by a unit or building");
+            }
+            if (maxH - minH > 0.275f) return new PlacementCheck(false, sx, sz, "ground is too steep");
+            var ore = MineResource(type);
+            if (ore != 0)
+            {
+                var onOre = false;
+                foreach (var o in _ores)
+                    if (o.Type == ore && (o.X - sx) * (o.X - sx) + (o.Z - sz) * (o.Z - sz) <= 1.5f * 1.5f) { onOre = true; break; }
+                if (!onOre) return new PlacementCheck(false, sx, sz, "needs a mine deposit");
+            }
+            return new PlacementCheck(true, sx, sz, "");
+        }
+
+        /// <summary>Marks a foundation where the click is (snapped and validated) and sends the selected peasants to build it; null when invalid or unaffordable.</summary>
         public Unit? Build(string sid, float x, float z, IEnumerable<Unit> builders)
         {
             var type = Types.Get(sid);
-            if (!type.IsBuilding || World.Grid != null && World.Grid.Blocked(x, z)) return null;
-            var site = World.Found(type, Human, x, z);
+            if (!type.IsBuilding) return null;
+            var check = CheckPlacement(type, x, z);
+            if (!check.Valid) return null;
+            var site = World.Found(type, Human, check.X, check.Z);
             if (site == null) return null;
+            World.ClearWood(type, check.X, check.Z);
             foreach (var u in Mine(builders).Where(u => u.Type.Usage == UnitType.UsagePeasant)) World.Build(u, site);
             return site;
         }

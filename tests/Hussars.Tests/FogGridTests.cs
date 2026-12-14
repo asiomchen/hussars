@@ -26,6 +26,10 @@ namespace Hussars.Tests
             fog.Reveal(15, 15, 2);
             Assert.Equal(FogGrid.Explored, fog.Cells[5 * 20 + 5]);
             Assert.Equal(FogGrid.Visible, fog.Cells[15 * 20 + 15]);
+            Assert.False(fog.IsVisible(5, 5));   // remembered is not current sight
+            Assert.True(fog.IsVisible(15, 15));
+            Assert.False(fog.IsVisible(-1, 0));
+            Assert.False(fog.IsVisible(20, 0));
         }
 
         [Fact]

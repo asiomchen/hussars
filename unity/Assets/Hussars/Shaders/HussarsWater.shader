@@ -89,7 +89,7 @@ Shader "Hussars/Water"
                 color = lerp(color, half3(0.9h, 0.95h, 1), foam * 0.8h);
 
                 half alpha = saturate(smoothstep(0, 1.2, depth) * 0.75 + deep * 0.25 + foam * 0.3);
-                return half4(color * HussarsFog(i.positionWS), alpha);
+                return HussarsFogApply(half4(color, alpha), i.positionWS);
             }
             ENDHLSL
         }

@@ -162,7 +162,8 @@ One person, part-time, with AI coding help. Each phase has an exit check.
 | P4 Map generator | Ported, desert included; comparison with the original waits for P6 |
 | P5 Simulation core | Combat (with projectiles), squads, land and water movement, paths, economy, headless game; ready for P6 |
 | P6 Parity on Windows | Core numbers measured and passing (units, fights, economy, upgrades); the long tail (other mechanics, maps, visual references) moves into the iteration loops below |
-| Rough skirmish (R1) | Next: Unity bridge, input, minimal HUD, victory, ported original AI; see "Plan change" below |
+| Rough skirmish (R1) | In progress (bridge, input, panel, bot; Unity batch run validated 2026-12-14); see "Plan change" below |
+| World feel (R3) | Started: terrain/lighting, cloud fog, placement UX, HUD parity; see "Phase R3" below |
 | P7 rest, P8–P10 | Not started; R2 and the iteration loops come after R1 |
 
 The core of P4–P5 is now checked against the original, measured on Windows (P6); the rest is still our reading of the scripts and is measured when play needs it.
@@ -186,6 +187,37 @@ P6 has measured the core numbers (single units, land and sea fights, gathering, 
    - Visual parity passes when a screen looks wrong, not as a block.
 
 P6's exit changes to match: it needs the rows marked done below and the parity test passing; everything unticked in P6 moves into the iteration loops above, to be measured when play needs it. P7 is split: R1 and R2 above are its first two steps. Release (P10) does not move.
+
+### Phase R3 — World Feel: visuals, fog and building placement (starts after R1/R2; ~6 weeks)
+
+Benchmark: C3 Unofficial gameplay video (Cossacks 3 remake, Islands 2x, Autumn, New Terrain mod, 2026-12-14 review). What makes it read as Cossacks 3: a grounded, shadowed, lush world (dense mixed forests, textured grass with patches, detailed shores and dark-to-turquoise water, building/unit shadows, warm lighting); soft white cloud fog around the revealed area with a black minimap; original HUD art, fonts and income deltas; visible construction stages and world feedback. Building placement ghost frames were not in the sampled video; its target is the documented original placement rules plus remake-level readability. Reuse `docs/ui/hud.md`, `docs/ui/unitpanel.md`, `docs/ui/minimap.md`, `docs/behavior/buildings.md`, `docs/behavior/vision.md`. Scope excludes AI, naval/siege/fire gameplay, saves and lobby.
+
+**Exit:** fixed-camera reference frames close at the normal RTS camera; fog works in skirmish with per-player visibility and cloud rendering; every England building places with ghost, footprint and validation matching the original rules; 10k-unit + city benchmark keeps its frame budget.
+
+1. **M1 — Grounded world (~2 weeks).**
+   - [ ] Terrain material (`HussarsTerrainBlend.shader` / `MapLandscape.cs`): keep 4-corner tile blend, add large-scale noise/macro variation against tiling, slope darkening/rock tint, detail normal/specular if the install's normal maps can be wired, filtering fixes.
+   - [ ] Lighting and post (`GameLook.cs`): warm sun + sky ambient, terrain/unit/building/tree shadows, contact/AO, filmic contrast and saturation tuned against reference frames.
+   - [ ] Scenery load and variety: forest/rock/field densities from the map, scale/tint variation, subtle wind sway, coast/rock blending, no chunk popping.
+   - [ ] Water and shore (`HussarsWater.shader`): deep-to-shallow colour gradient, underwater terrain visibility, animated foam line, wave normal, ship wake/foam particles.
+   - [ ] Buildings and units: verify construction scaffold stages, rubble/death stages, dust/smoke, unit shadows, scale and facing; selection/health-bar visibility per original.
+   - [ ] Season presets: Summer and Autumn/Winter palettes selectable from map settings.
+   - [ ] Reference frames in `build/references/` at low/mid/high camera and a side-by-side compare script; measure fog+shadow frame cost.
+2. **M2 — Fog and minimap quality (~1–1.5 weeks).**
+   - [~] Expose `Prop["vision"]` in `UnitType` (`Vision = raw vision`, `VisionRadius = 20 + 4 * vision`, measured with `run-sight.ps1`); `SkirmishGame` now attaches `FogOfWar` with the human player's living built units/buildings as sources and hides unseen enemies (and their minimap dots). Still to do: team sharing in skirmish, health bars/effects under fog, balloon disables fog, geology mines dimmed, unit tests for radius/sources.
+   - [~] Cloud fog in `HussarsFog.hlsl` + `FogOfWar.cs`: visibility/explored map with a 5-tap soft edge, domain-warped rotated fbm cloud bank (no lattice squares), opaque cloud over unexplored/out-of-sight, dimmer remembered ground; actors/scenery deep under cloud are clipped so no silhouettes show through. Screenshot `build/skirmish17/skirmish_0.png` shows the cloud-ringed visible island with the flora hidden under the cloud. Still to do: wispier scalloped edge, drift speed/contrast tuning, overlay effects/sprites consistency, reference-frame comparison.
+   - [~] `Minimap.cs`: 240x240 at 8 px margin, 2 px player-colour border, camera frustum, black unexplored / dim explored / clear visible via `_HussarsMinimapView`, per-unit player-colour dots only in current sight; still to do: building dot size, selected dots, alarm pings, explored look check.
+   - [~] Fog tests: `FogGrid.IsVisible` covered in `FogGridTests`; vision radii covered in `SkirmishTests` (`drummer` 44, `pikeman` 24, `hussar` 32).
+3. **M3 — Building placement experience (~1–1.5 weeks).**
+   - [ ] Build menu from nation `fixedproduce` (record order, x/y grid cells, icons, hotkeys, requirement/affordability dimming, active frame); Esc/right-click cancels, Shift keeps placing.
+   - [~] Building placement preview: footprint mask cells are drawn on the terrain in green (valid) or red (invalid) with an invalid-reason label, the ghost model follows the snapped cursor and half-tile/mine snapping is in `SkirmishSession`. Still to do: translucent ghost mesh tinted green/red (the instancing ghost is opaque today).
+   - [~] Shared placement validator in `SkirmishSession.CheckPlacement`: mask cells (`UnitType.Mask` imported from the `.prop`), bounds, water/steep blocks via `PathGrid`, slope delta 0.275, stone 0.95 / field 1.0 distances, units/buildings within 0.26 of a cell centre, ore within 1.5 for mines, wood clearing on placement, used by ghost and `Build`; still to do: coast collision tags, exact even-width offset measurement, original `Found` path for AI.
+   - [ ] Import `.prop` masks (not only outline builder points); show builder points with the outward 0.5 shift; builders stay outside the footprint; foundation dust/sound; cost/time tooltip.
+   - [ ] Scripted tests placing every England building on valid and invalid spots; editor recording/check.
+4. **M4 — HUD parity and polish (~1 week).**
+   - [ ] Resource bar with original background/baked medallions, wood/food/stone/gold/iron/coal order, values with income deltas and colours, population/houses, idle counters.
+   - [ ] Original font atlases (`hud/font*.lib`) instead of default IMGUI font; sizes/colours per `docs/ui/text.md`.
+   - [ ] Panel: shrink-to-content width, exact cell origins, mixed list, queue/progress/infinity/cancel, upgrade badge/progress, rich-text tooltips, kills/protection.
+   - [ ] Selection rings, order/rally markers, damaged-building health bars, event log, Game Menu button; final screenshots, perf check, docs update.
 
 ### P0 — Foundations (2 weeks)
 - [x] Unity 6 LTS + DOTS project on the Mac (Unity 6.7); plain C# solution in `src/`; `tools/build_mac.sh` builds and signs the arm64 app. CI builds and tests the .NET solution on macOS and Linux; the Unity app is built locally, because CI has no Unity licence.

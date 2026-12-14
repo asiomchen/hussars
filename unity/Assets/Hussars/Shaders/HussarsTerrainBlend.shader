@@ -66,7 +66,7 @@ Shader "Hussars/TerrainBlend"
                 half3 albedo = lerp(lerp(a, c, i.uv.x), lerp(b, d, i.uv.x), i.uv.y);
                 Light light = GetMainLight(TransformWorldToShadowCoord(i.positionWS));
                 half diffuse = saturate(dot(normalize(i.normalWS), light.direction)) * light.shadowAttenuation;
-                return half4(albedo * (unity_AmbientSky.rgb + light.color * diffuse) * HussarsFog(i.positionWS), 1);
+                return HussarsFogApply(half4(albedo * (unity_AmbientSky.rgb + light.color * diffuse), 1), i.positionWS);
             }
             ENDHLSL
         }
