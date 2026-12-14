@@ -266,6 +266,43 @@ namespace Hussars.Tests
         }
 
         [SkirmishFact]
+        public void SquadsStandGroundFillDisbandAndBreakUpBelowAQuarter()
+        {
+            var game = New();
+            var (sx, sz) = game.Map.Starts[game.Human];
+            var officer = game.World.Spawn(game.Types.Get("officer"), game.Human, sx, sz);
+            game.World.Spawn(game.Types.Get("drummer"), game.Human, sx + 1, sz);
+            var pike = game.Types.Get("pikeman");
+            for (var i = 0; i < 15; i++) game.World.Spawn(pike, game.Human, sx + 2 + i % 5, sz + 2 + i / 5);
+            var sq = game.FormSquad(officer, "pikeman", 0, 0)!;
+
+            game.StandGround(sq.Members, true);
+            Assert.True(sq.StandGround);
+            game.StandGround(sq.Members, false);
+            Assert.False(sq.StandGround);
+
+            // two fall, two new pikemen come within 24 tiles, F fills the gaps
+            var lost = sq.Members.Where(u => u.Type == pike).Take(2).ToList();
+            foreach (var u in lost) game.World.Kill(u);
+            Assert.Equal(15, sq.Members.Count);
+            for (var i = 0; i < 3; i++) game.World.Spawn(pike, game.Human, sx - 3 - i, sz);
+            game.Fill(sq.Members);
+            Assert.Equal(17, sq.Members.Count);
+            Assert.Equal(1, game.World.Units.Count(u => u.Type == pike && !u.Dead && u.Squad == null));
+
+            game.Disband(sq.Members.Take(1));
+            Assert.All(sq.Members.Concat(new[] { officer }), u => Assert.Null(u.Squad));
+
+            // below 25 % of the soldiers it was formed with, a squad breaks up by itself
+            var sq2 = game.FormSquad(officer, "pikeman", 0, 0)!;
+            var soldiers = sq2.Members.Where(u => u != sq2.Officer && u != sq2.Drummer).ToList();
+            foreach (var u in soldiers.Take(soldiers.Count - 4)) game.World.Kill(u);   // 4 of 15 left: still a squad
+            Assert.NotNull(officer.Squad);
+            game.World.Kill(soldiers[^1]);   // 3 of 15: below a quarter
+            Assert.Null(officer.Squad);
+        }
+
+        [SkirmishFact]
         public void PeasantsSentIntoAMineStayInsideAfterALoad()
         {
             var game = New();

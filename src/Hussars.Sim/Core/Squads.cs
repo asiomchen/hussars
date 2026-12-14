@@ -197,8 +197,26 @@ namespace Hussars.Sim
             for (var i = 0; i < sq.Formation.Height; i++)
                 for (var j = 0; j < sq.Formation.Width; j++)
                     if (sq.Grid[i, j] == u) sq.Grid[i, j] = null;
-            // shortcut: no CheckSquadsDisband and no regrouping (_squad_RebuildGrid closes gaps); a squad lives while it has members
-            if (sq.Members.Count == 0) _squads.Remove(sq);
+            // CheckSquadsDisband (progress.inc 5-35): below gc_player_SquadDismissPercent = 25 % of the soldiers it was formed with, the squad breaks up.
+            // shortcut: no regrouping (_squad_RebuildGrid closes gaps); checked when a member leaves rather than on the script's timer
+            if (sq.Members.Count == 0 || sq.Members.Count(m => m != sq.Officer && m != sq.Drummer) < sq.BaseCount * 0.25f) DisbandSquad(sq);
+        }
+
+        /// <summary><c>_misc_DisbandSquad</c>: the members stay where they are as single units.</summary>
+        public void DisbandSquad(Squad sq)
+        {
+            foreach (var m in sq.Members) m.Squad = null;
+            sq.Members.Clear();
+            sq.Grid = new Unit?[sq.Formation.Height, sq.Formation.Width];
+            _squads.Remove(sq);
+        }
+
+        /// <summary><c>_player_FillSquad</c>: these units join the squad and every soldier takes a slot of its formation again.</summary>
+        public void FillSquad(Squad sq, IEnumerable<Unit> soldiers)
+        {
+            foreach (var u in soldiers)
+                if (u.Squad == null && !u.Dead) { u.Squad = sq; sq.Members.Add(u); }
+            SetSquadFormation(sq, sq.Formation);
         }
     }
 }

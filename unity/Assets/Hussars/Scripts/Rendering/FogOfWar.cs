@@ -72,7 +72,7 @@ namespace Hussars.Game.Rendering
 
         private void Update()
         {
-            if (Input.GetKeyDown(KeyCode.F)) Enabled = !Enabled;
+            if (Input.GetKeyDown(KeyCode.F) && (Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt))) Enabled = !Enabled;   // debug toggle; plain F fills squads
             if (!AutoRefresh || Time.realtimeSinceStartup < _next) return;
             _next = Time.realtimeSinceStartup + 0.1f;
             Refresh();

@@ -445,6 +445,38 @@ namespace Hussars.Skirmish
             }
         }
 
+        private List<Squad> SquadsOf(IEnumerable<Unit> units, char op, string args)
+        {
+            var list = Mine(units).Where(u => u.Squad != null).ToList();
+            Record(op, list, args);
+            return list.Select(u => u.Squad!).Distinct().ToList();
+        }
+
+        /// <summary>Stand ground (S) and cancel it (C): a standing squad drops targets it would have to step back from and, after 37.5 s, takes the hold bonuses.</summary>
+        public void StandGround(IEnumerable<Unit> units, bool stand)
+        {
+            foreach (var sq in SquadsOf(units, 'D', stand ? "1" : "0")) sq.StandGround = stand;
+        }
+
+        /// <summary><c>_misc_DisbandSquad</c>: the members become single units where they stand.</summary>
+        public void Disband(IEnumerable<Unit> units)
+        {
+            foreach (var sq in SquadsOf(units, 'K', "")) World.DisbandSquad(sq);
+        }
+
+        /// <summary>F, <c>_player_FillSquad</c>: free soldiers of the squad's type within 24 tiles of its officer refill its empty slots.</summary>
+        public void Fill(IEnumerable<Unit> units)
+        {
+            foreach (var sq in SquadsOf(units, 'F', ""))
+            {
+                var soldiers = sq.Members.Where(u => u != sq.Officer && u != sq.Drummer).ToList();
+                var lead = sq.Officer is { Dead: false } o ? o : sq.Members.FirstOrDefault();
+                if (lead == null || soldiers.Count == 0) continue;
+                var missing = SoldierSlots(sq.Formation) - soldiers.Count;
+                if (missing > 0) World.FillSquad(sq, SquadCandidates(lead, soldiers[0].Type.Sid).Take(missing));
+            }
+        }
+
         /// <summary>Sends peasants into a built mine of yours (gotomine; gc_obj_usage_mine = 7).</summary>
         public void Enter(IEnumerable<Unit> peasants, Unit mine)
         {
@@ -514,6 +546,9 @@ namespace Hussars.Skirmish
                 case 'E': Enter(units, World.Units[int.Parse(f[3])]); break;
                 case 'Q': FormSquad(units[0], f[3], int.Parse(f[4]), int.Parse(f[5])); break;
                 case 'J': SetFormation(units, int.Parse(f[3])); break;
+                case 'D': StandGround(units, f[3] == "1"); break;
+                case 'K': Disband(units); break;
+                case 'F': Fill(units); break;
                 case 'T': Train(units[0], f[3]); break;
                 case 'R': Research(units[0], f[3]); break;
                 case 'S': Stop(units); break;

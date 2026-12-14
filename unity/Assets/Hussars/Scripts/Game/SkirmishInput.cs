@@ -124,7 +124,15 @@ namespace Hussars.Game
             if (Input.GetKeyDown(KeyCode.Space)) _game.Paused = !_game.Paused;
             if (Input.GetKeyDown(KeyCode.Equals) || Input.GetKeyDown(KeyCode.KeypadPlus)) _game.Speed = Mathf.Min(16, _game.Speed * 2);
             if (Input.GetKeyDown(KeyCode.Minus) || Input.GetKeyDown(KeyCode.KeypadMinus)) _game.Speed = Mathf.Max(0.25f, _game.Speed / 2);
-            if (Input.GetKeyDown(KeyCode.S) && !alt) _game.Stop(_selected);
+            // the original: S stand ground, C cancel it, Ctrl+S stop, F fill squad (docs/ui/input.md)
+            // shortcut: units have no stand-ground flag of their own, so S stops loose units; add it with per-unit hold position
+            if (Input.GetKeyDown(KeyCode.S) && !alt)
+            {
+                if (ctrl) _game.Stop(_selected);
+                else { _game.StandGround(_selected, true); _game.Stop(_selected.Where(u => u.Squad == null)); }
+            }
+            if (!ctrl && !alt && Input.GetKeyDown(KeyCode.C)) _game.StandGround(_selected, false);
+            if (!ctrl && !alt && Input.GetKeyDown(KeyCode.F)) _game.Fill(_selected);
             ControlGroups(ctrl, shift);
             if (!ctrl && Input.GetKeyDown(KeyCode.J)) ChooseFormation(0);
             if (!ctrl && Input.GetKeyDown(KeyCode.K)) ChooseFormation(1);
@@ -542,9 +550,26 @@ namespace Hussars.Game
                     buttons.Add((hint, t == current ? 1 : 0.5f, false, () => ChooseFormation(type), ControlIcon(names[t].Item1), "", 0, "<color=#FFFFFF>" + hint + "</color>"));
                 }
             }
+            if (squads.Count > 0)
+            {
+                // fill, disband, hold position, free (unitpanel.md "Squad and formation buttons"); the hold buttons are lit when on
+                var standing = squads.All(q => q.StandGround);
+                (string icon, string key, string fallback, float alpha, System.Action click)[] cmds =
+                {
+                    ("fillformation", "fillform", "Fill formation (F)", 1, () => _game.Fill(_selected)),
+                    ("dismissformation", "squaddisband", "Disband Formation", 1, () => { _game.Disband(_selected); }),
+                    ("holdposition", "holdposition", "Hold Position (S)", standing ? 1 : 0.5f, () => _game.StandGround(_selected, true)),
+                    ("freeposition", "cancelholdposition", "Cancel Hold Position (C)", standing ? 0.5f : 1, () => _game.StandGround(_selected, false)),
+                };
+                foreach (var c in cmds)
+                {
+                    var hint = _game.Types.Text(c.key == "fillform" ? "misc" : "gui", "control.btn." + c.key, c.fallback);   // fill is only in the misc table
+                    buttons.Add((hint, c.alpha, false, c.click, ControlIcon(c.icon), "", 0, "<color=#FFFFFF>" + hint + "</color>"));
+                }
+            }
             if (officer != null)
             {
-                var size = SkirmishSession.FormationSizes[_formSize];
+                var size =SkirmishSession.FormationSizes[_formSize];
                 buttons.Add(("-", _formSize > 0 ? 1 : 0.3f, false, () => _formSize = Mathf.Max(0, _formSize - 1), ControlIcon("decreaseformationsize"), "", 0,
                     "<color=#FFFFFF>" + _game.Types.Text("gui", "control.btn.officerdecreasesize", "Decrease formation size") + $"</color> ({size})"));
                 buttons.Add(("+", _formSize < SkirmishSession.FormationSizes.Length - 1 ? 1 : 0.3f, false, () => _formSize = Mathf.Min(SkirmishSession.FormationSizes.Length - 1, _formSize + 1), ControlIcon("increaseformationsize"), "", 0,
