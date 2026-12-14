@@ -23,6 +23,7 @@ namespace Hussars.AI
         private readonly int _player;
         private readonly (float X, float Z) _start;
         private readonly AiNation _nation;
+        private readonly IReadOnlyList<OreSpot> _ores;
         private readonly UnitType _peasant;
         private readonly Dictionary<string, int> _roleOfSid = new Dictionary<string, int>();
         private readonly List<(int Role, int Count)> _ideas = new List<(int, int)>();
@@ -34,9 +35,9 @@ namespace Hussars.AI
 
         public int Player => _player;
 
-        public EconomyAi(World world, int player, (float X, float Z) start, AiNation nation)
+        public EconomyAi(World world, int player, (float X, float Z) start, AiNation nation, IReadOnlyList<OreSpot> ores)
         {
-            _world = world; _player = player; _start = start; _nation = nation;
+            _world = world; _player = player; _start = start; _nation = nation; _ores = ores;
             _peasant = nation.Role(AiRole.Peasant) ?? throw new ArgumentException("the nation has no peasant role");
             for (var role = 1; role <= 54; role++)
             {
@@ -45,8 +46,8 @@ namespace Hussars.AI
             }
         }
 
-        /// <summary>The wood-era share of food (percent of all peasants), from the peasant count; the original's table for the nations other than Russia and Poland.</summary>
-        public static int FoodShare(int peasants) => peasants < 30 ? 12 : peasants < 45 ? 21 : peasants < 85 ? 27 : peasants < 120 ? 36 : 45;
+        /// <summary>The number of peasants wanted on food (resbalance[food][0], an absolute count) from the peasant count: the wood-era table for the nations other than Russia and Poland, times 1.3 while the pikemen are not fully upgraded (upgrades are not ported, so always).</summary>
+        public static int FoodShare(int peasants) => (int)Math.Round((peasants < 30 ? 12 : peasants < 45 ? 21 : peasants < 85 ? 27 : peasants < 120 ? 36 : 45) * 1.3, MidpointRounding.AwayFromZero);
 
         public void Think()
         {
@@ -56,9 +57,11 @@ namespace Hussars.AI
             BuildHouses(pl);
             ProcessIdeas();
             CrewSites();
-            foreach (var centre in _world.Units.Where(u => u.Player == _player && !u.Dead && u.Built && u.Type.Sid == _nation.Role(AiRole.Center)?.Sid))
-                if (!centre.Training && pl.FarmUsed < Math.Min(pl.Farm, 400)) _world.Train(centre, _peasant);
+            MakeUpgrades();
+            if (UpgradeDone("mil.1")) RequestUnitsProduction(pl);
+            else if (Peasants().Count < 25 && TimeFromStart < 4) Produce(AiRole.Peasant, 1);   // the special boost for the start
             GainResources(pl);
+            FillMines();
         }
 
         // ---- _ai_EnumUnits: units per role, foundations included ----
@@ -112,6 +115,16 @@ namespace Hussars.AI
             Try(AiRole.Market, 1);
             Try(AiRole.Mill, 1);
             Try(AiRole.Smith, 1);
+            var peas = Peasants();
+            int onFood = peas.Count(u => u.GatheringType == PlayerState.Food), onWood = peas.Count(u => u.GatheringType == PlayerState.Wood), onStone = peas.Count(u => u.GatheringType == PlayerState.Stone);
+            var canMine = BuildMines(onFood, onWood, onStone);
+            if (onFood > 20 && centres >= 2 && canMine) { TryMine(AiRole.MineGold, 2); TryMine(AiRole.MineIron, 1); }
+            if (Count(AiRole.Barracks17) >= 1 && canMine)
+            {
+                TryMine(AiRole.MineGold, 2);                       // the original's gold, iron and coal tests are always true
+                TryMine(AiRole.MineIron, 1);
+                if (Count(AiRole.MineIron) >= 1) TryMine(AiRole.MineCoal, 1); else TryMine(AiRole.MineIron, 1);
+            }
             if (centres >= 3) Try(AiRole.Barracks17, 3);
             else if (centres >= 2) Try(AiRole.Barracks17, 2);
             else if (!pl.CanPay(_world.Cost(_nation.Role(AiRole.Center)!, _player))) Try(AiRole.Barracks17, 2);
@@ -137,6 +150,12 @@ namespace Hussars.AI
             if (wantStores > 0) { if (Count(AiRole.Store) < wantStores && _inProgress.GetValueOrDefault(AiRole.Store) == 0) Try(AiRole.Store, Count(AiRole.Store) + 1); }
             else Try(AiRole.Store, 1);
             if (TimeFromStart > 3 && centres > 0 && pl.Farm - pl.FarmUsed < 20) Try(AiRole.House, 400);
+            if (centres >= 3 && canMine)
+            {
+                var stables = Count(AiRole.Stable) > 1;
+                TryMine(AiRole.MineGold, stables ? 7 : 5); TryMine(AiRole.MineIron, stables ? 6 : 4); TryMine(AiRole.MineCoal, stables ? 6 : 4);
+            }
+            else if (Count(AiRole.Academy) > 0 && onWood + onStone > 25 && canMine) { TryMine(AiRole.MineGold, 3); TryMine(AiRole.MineIron, 3); TryMine(AiRole.MineCoal, 3); }
             if (Count(AiRole.ArtDepot) > 0) Try(AiRole.Mill, 2);
             if (pl.Famine) { Try(AiRole.Market, 1); Try(AiRole.Store, 1); }
             var iron = pl.Res[PlayerState.Iron];
@@ -147,6 +166,137 @@ namespace Hussars.AI
             else if (iron < 50000 && depots >= 4) Try(AiRole.ArtDepot, 5);
             else if (iron < 20000) Try(AiRole.ArtDepot, 4);
             else if (iron < 9000) Try(AiRole.ArtDepot, 3);
+        }
+
+
+        // ---- _ai_TryUnit for units and _ai_ProduceUnits ----
+
+        /// <summary>Orders <paramref name="count"/> of a unit role at the buildings that train it, minus what is queued already; nothing unless the whole batch is affordable.</summary>
+        private void Produce(int role, int count)
+        {
+            var type = _nation.Role(role);
+            if (type == null || type.IsBuilding || count <= 0) return;
+            var producerSid = _nation.ProducerOf(type.Sid);
+            if (producerSid == null) return;
+            foreach (var req in _nation.Requires(type.Sid))
+                if (_world.BuiltCount(_player, req) <= 0) return;
+            var pl = _world.Player(_player);
+            var price = _world.Cost(type, _player);
+            var batch = new int[price.Length];
+            for (var i = 0; i < price.Length; i++) batch[i] = price[i] * count;
+            if (!pl.CanPay(batch)) return;
+            var producers = _world.Units.Where(u => u.Player == _player && !u.Dead && u.Built && u.Type.Sid == producerSid).ToList();
+            if (producers.Count == 0) return;
+            var inProduce = producers.Sum(p => p.Queued(type.Sid));
+            count -= inProduce;
+            if (count <= 0 || inProduce >= producers.Count) return;
+            for (var k = 0; k < count; k++)
+                if (!_world.Train(producers[k % producers.Count], type)) break;
+        }
+
+        /// <summary>_ai_RequestUnitsProduction for the 17th-century European nations: peasants, a priest, the infantry mix, reiters and artillery. No officers or drummers yet (they need squads), no upgrades, no mercenaries (the original's gold tests never hold).</summary>
+        private void RequestUnitsProduction(PlayerState pl)
+        {
+            var centres = Count(AiRole.Center);
+            if (Peasants().Count < 400) Produce(AiRole.Peasant, Math.Max(1, 1));
+            if (Count(AiRole.Temple) > 0) Produce(AiRole.Priest, Count(AiRole.Priest) < 1 ? 1 : 0);
+            var pikemen = Count(AiRole.Infantry17);
+            var barCount = Count(AiRole.Barracks17) * 2;
+            if (pikemen >= 36 * 4)
+            {
+                if (pikemen <= 36 * 7 + 120) { Produce(AiRole.Musketeer17, 1); Produce(AiRole.Infantry17, barCount); }
+                else Produce(AiRole.Musketeer17, barCount);
+            }
+            else Produce(AiRole.Infantry17, barCount);
+            Produce(AiRole.Reitar, Count(AiRole.Stable) * 2);
+
+            var depots = Count(AiRole.ArtDepot);
+            if (depots > 1)
+            {
+                var cannonWanted = Math.Clamp(depots * 6, 6, 30);
+                var howitzerWanted = Math.Clamp(depots * 2, 2, 8);
+                var mortarWanted = Math.Clamp(depots * 8, 8, 40);
+                if (Count(AiRole.Mortar) < mortarWanted) Produce(AiRole.Mortar, Math.Max(Math.Min(depots, mortarWanted - Count(AiRole.Mortar)), 0));
+                if (Count(AiRole.Cannon) < cannonWanted) Produce(AiRole.Cannon, Math.Max(Math.Min(depots * 2, cannonWanted - Count(AiRole.Cannon)), 0));
+                if (Count(AiRole.Howitzer) < howitzerWanted) Produce(AiRole.Howitzer, Math.Max(Math.Min(2, howitzerWanted - Count(AiRole.Howitzer)), 0));
+            }
+        }
+
+
+        // ---- _ai_TryUpgrade / _ai_MakeUpgrades (the ungated economy upgrades) ----
+
+        private string UpgradeId(string baseSid) => (baseSid.StartsWith("mil.", StringComparison.Ordinal) ? "eur" : _peasant.Sid.Substring(3, 3)) + baseSid;   // "@%com%mil.1" → eurmil.1; the rest take the nation's prefix (peaeng → eng)
+
+        private bool UpgradeDone(string baseSid) => _world.Player(_player).UpgradesDone.Contains(UpgradeId(baseSid));
+
+        private void TryUpgrade(string baseSid)
+        {
+            var id = UpgradeId(baseSid);
+            var pl = _world.Player(_player);
+            if (pl.Upgrades?.Get(id) == null || pl.UpgradesDone.Contains(id) || pl.UpgradesBusy.Contains(id)) return;
+            var place = pl.Upgrades.Get(id)!.Place;
+            foreach (var b in _world.Units)
+                if (b.Player == _player && !b.Dead && b.Built && b.Type.Sid == place && _world.CanResearch(b, id)) { _world.Research(b, id); return; }
+        }
+
+        private void MakeUpgrades()
+        {
+            TryUpgrade("mil.1");
+            var done140 = UpgradeDone("mil.1");
+            if (Count(AiRole.Barracks17) >= 1 && done140) TryUpgrade("bla.1");
+            if (Count(AiRole.Academy) > 0)
+            {
+                TryUpgrade("aca.1");
+                TryUpgrade(UpgradeDone("aca.2") ? "aca.3" : "aca.2");
+                TryUpgrade("aca.9");    // bricks1 (difficulty above normal)
+                TryUpgrade("bla.2");    // bricks2
+                TryUpgrade("aca.11");   // fort
+                // not yet: the ones gated by unit upgrade levels (fields, wood, horse, stone, armour, artillery)
+            }
+        }
+
+        // ---- _ai_TryMine / _ai_FillMines ----
+
+        private bool BuildMines(int onFood, int onWood, int onStone) => UpgradeDone("mil.1") && onFood > 11 && onWood + onStone > 0 && onWood > 0 && onStone > 0;
+
+        private void TryMine(int role, int count)
+        {
+            var type = _nation.Role(role);
+            if (type == null || !type.IsBuilding) return;
+            var resType = role == AiRole.MineGold ? PlayerState.Gold : role == AiRole.MineIron ? PlayerState.Iron : PlayerState.Coal;
+            if (Count(role) + _inProgress.GetValueOrDefault(role) >= count) return;
+            if (!_world.Player(_player).CanPay(_world.Cost(type, _player))) return;
+            foreach (var req in _nation.Requires(type.Sid))
+                if (_world.BuiltCount(_player, req) <= 0) return;
+            OreSpot? best = null;
+            var bestD = float.MaxValue;
+            foreach (var o in _ores)
+            {
+                if (o.Type != resType) continue;
+                if (_world.Units.Any(b => b.Type.IsBuilding && !b.Dead && Math.Abs(b.X - o.X) < 3 && Math.Abs(b.Z - o.Z) < 3)) continue;   // taken
+                var d = Dist(o.X, o.Z, _start.X, _start.Z);
+                if (d < bestD) { bestD = d; best = o; }
+            }
+            if (best == null) return;
+            var site = _world.Found(type, _player, best.X, best.Z);
+            if (site != null) { _sites.Add(site); _inProgress[role] = _inProgress.GetValueOrDefault(role) + 1; }
+        }
+
+        private void FillMines()
+        {
+            var peasants = Peasants();
+            var free = peasants.Where(u => u.Idle).ToList();
+            foreach (var mine in _world.Units.Where(u => u.Player == _player && !u.Dead && u.Built && u.Type.Usage == 7 /* gc_obj_usage_mine */))
+            {
+                var missing = mine.Type.PeasantAbsorber + mine.AddAbsorber - peasants.Count(p => p.MineSite == mine) - mine.InsideCount;
+                if (missing <= 0) continue;
+                // shortcut: the original also takes wood and stone gatherers near the centre; here at least half of the peasants not on food stay on wood and stone, or the wood runs out and nothing more gets built
+                var gatherers = peasants.Where(p => (p.GatheringType == PlayerState.Wood || p.GatheringType == PlayerState.Stone) && Dist(p.X, p.Z, _start.X, _start.Z) < 25).ToList();
+                var keep = (peasants.Count(p => p.GatheringType == PlayerState.Wood || p.GatheringType == PlayerState.Stone) + peasants.Count(p => p.MineSite != null)) / 2;
+                var spare = Math.Max(0, gatherers.Count - keep);
+                var pool = free.Concat(gatherers.Take(spare)).Take(missing).ToList();
+                foreach (var u in pool) { _world.Enter(u, mine); free.Remove(u); }
+            }
         }
 
         // ---- _ai_ProcessIdeas: from the last idea to the first, one new foundation per idea while a construction site is free ----
@@ -212,7 +362,7 @@ namespace Hussars.AI
                 else if (u.GatheringType == PlayerState.Stone) onStone++;
             }
             var free = peasants.Where(u => u.Idle).ToList();
-            var requiredFood = FoodShare(peasants.Count) * peasants.Count / 100 + pl.FarmUsed / 350 * 5;
+            var requiredFood = FoodShare(peasants.Count) + pl.FarmUsed / 350 * 5;
             var mill = _world.Units.FirstOrDefault(u => u.Player == _player && !u.Dead && u.Built && u.Type.Usage == 1);
             if (mill != null && (onFood < requiredFood || pl.Famine))
             {

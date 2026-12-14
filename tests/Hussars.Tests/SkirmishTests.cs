@@ -110,5 +110,16 @@ namespace Hussars.Tests
                 Assert.Contains(mine, u => u.Type.Sid == sid && u.Built);
             Assert.False(game.World.Player(1).Famine);
         }
+
+        [SkirmishFact]
+        public void TheOriginalAiMinesAndTrainsSoldiers()
+        {
+            var game = New();
+            game.Advance(12 * 60);
+            var mine = game.World.Units.Where(u => u.Player == 1 && !u.Dead).ToList();
+            Assert.Contains(mine, u => u.Type.Sid == "eurgol" && u.Built);
+            Assert.True(mine.Count(u => !u.Type.IsBuilding && u.Type.Usage != UnitType.UsagePeasant) >= 20);
+            Assert.True(game.World.Player(1).Gathered[PlayerState.Gold] > 0);
+        }
     }
 }

@@ -68,8 +68,11 @@ namespace Hussars.Headless
             var resources = world.AddMapResources(map.Objects);
             foreach (var o in map.Objects.Where(o => o.Category == "units" && o.Owner.StartsWith("player", StringComparison.Ordinal)))
                 world.Spawn(peasant, int.Parse(o.Owner.Substring(6)), o.X, o.Z);
+            var ores = Hussars.AI.OreSpots.From(map.Objects.Select(o => (o.Type, o.X, o.Z)));
             var aiNation = Hussars.AI.AiNation.FromScript(n.Country, sid => n.Objects.Any(o => o.Sid == sid) ? T(sid) : null);
-            var bots = Enumerable.Range(0, players).Select(p => new Hussars.AI.EconomyAi(world, p, map.Starts[p], aiNation)).ToList();
+            var upgrades = UpgradeTable.FromScript(n.Country);
+            for (var p = 0; p < players; p++) world.SetUpgrades(p, upgrades, sid => n.Objects.Any(o => o.Sid == sid) ? T(sid) : null);
+            var bots = Enumerable.Range(0, players).Select(p => new Hussars.AI.ProgressAi(world, p, map.Starts[p], aiNation, ores)).ToList();
             for (var p = 0; p < players; p++) Array.Fill(world.Player(p).Res, 1000);   // gMap.settings.gen.resourcestart 0
             var setup = sw.Elapsed.TotalSeconds;
 
@@ -92,9 +95,9 @@ namespace Hussars.Headless
             {
                 var pl = world.Player(p);
                 var mine = world.Units.Where(u => u.Player == p && !u.Dead).ToList();
-                var units = mine.Count(u => !u.Type.IsBuilding);
+                var units = mine.Count(u => !u.Type.IsBuilding); var soldiers = mine.Count(u => !u.Type.IsBuilding && u.Type.Usage != UnitType.UsagePeasant);
                 var built = mine.Count(u => u.Type.IsBuilding && u.Built);
-                Console.WriteLine($"    player {p}: {units} units, {built} buildings, farm {pl.FarmUsed}/{pl.Farm}, res {string.Join(" ", pl.Res.Skip(1))}, gathered {string.Join(" ", pl.Gathered.Skip(1))}{(pl.Famine ? ", famine" : "")}");
+                Console.WriteLine($"    player {p}: {units} units ({soldiers} soldiers), {built} buildings, farm {pl.FarmUsed}/{pl.Farm}, res {string.Join(" ", pl.Res.Skip(1))}, gathered {string.Join(" ", pl.Gathered.Skip(1))}{(pl.Famine ? ", famine" : "")}");
             }
         }
     }

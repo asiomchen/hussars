@@ -30,7 +30,7 @@ namespace Hussars.Skirmish
         /// <summary>Every player starts with this much of every resource (gMap.settings.gen.resourcestart 0).</summary>
         public const int StartResources = 1000;
 
-        private readonly List<Hussars.AI.EconomyAi> _bots = new List<Hussars.AI.EconomyAi>();
+        private readonly List<Hussars.AI.ProgressAi> _bots = new List<Hussars.AI.ProgressAi>();
         private float _carry;
         private readonly bool[] _out;
 
@@ -78,14 +78,17 @@ namespace Hussars.Skirmish
                 House = types.First(o => o.IsBuilding && TypeCatalog.UsageOf(o) == 2),
                 Mill = types.First(o => o.IsBuilding && TypeCatalog.UsageOf(o) == 1),
             };
+            var ores = Hussars.AI.OreSpots.From(map.Objects.Select(o => (o.Type, o.X, o.Z)));
             var aiNation = Hussars.AI.AiNation.FromScript(types.NationData.Country, sid => types.Has(sid) ? types.Get(sid) : null);
+            var upgrades = UpgradeTable.FromScript(types.NationData.Country);
+            for (var p = 0; p < options.Players; p++) world.SetUpgrades(p, upgrades, sid => types.Has(sid) ? types.Get(sid) : null);
             world.AddMapResources(map.Objects);
             foreach (var o in map.Objects.Where(o => o.Category == "units" && o.Owner.StartsWith("player", StringComparison.Ordinal)))
                 world.Spawn(peasant, int.Parse(o.Owner.Substring(6)), o.X, o.Z);
             for (var p = 0; p < options.Players; p++)
             {
                 Array.Fill(world.Player(p).Res, StartResources);
-                if (p != session.Human) session._bots.Add(new Hussars.AI.EconomyAi(world, p, map.Starts[p], aiNation));
+                if (p != session.Human) session._bots.Add(new Hussars.AI.ProgressAi(world, p, map.Starts[p], aiNation, ores));
             }
             return session;
         }
