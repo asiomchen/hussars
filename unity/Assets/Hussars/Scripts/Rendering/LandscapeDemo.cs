@@ -141,7 +141,7 @@ namespace Hussars.Game.Rendering
         }
 
         /// <param name="waterTiles">Generated maps: tiles under the game's water fields. Elsewhere the water is clipped away, so dry hollows stay dry.</param>
-        private static void BuildWater(MapTerrain map, bool[]? waterTiles = null)
+        internal static void BuildWater(MapTerrain map, bool[]? waterTiles = null)
         {
             const float seaLevel = -0.25f;
             // Terrain height per map corner, so the water shader can tell how deep it is at every pixel.
