@@ -42,7 +42,7 @@ namespace Hussars.Sim
     /// <summary>The rules the simulation needs from a unit's script records (<c>_unit_InitBase</c>), typed.</summary>
     public sealed class UnitType
     {
-        public const int KindPike = 1, KindSword = 2, KindBullet = 3, KindArrow = 5, KindFireArrow = 6;
+        public const int KindPike = 1, KindSword = 2, KindBullet = 3, KindArrow = 5, KindFireArrow = 6, KindHeal = 9;
         public const int UsageFastHorse = 8, UsageHardHorse = 22, UsageHorseShooter = 24, UsagePeasant = 23;   // gc_obj_usage_fasthorse, _hardhorse, _horseshooter
         /// <summary>Attack clips play at the .aaf rate (aaf.md); only walk clips use walkintervalfactor.</summary>
         public const float ClipFps = 32;
@@ -96,6 +96,8 @@ namespace Hussars.Sim
         public bool IsGun => (Mmask & 32) != 0;
         /// <summary>Shoots arrows (and carries a fire arrow for buildings).</summary>
         public bool IsArcher => Weapons.Any(w => w.Kind == KindArrow);
+        /// <summary>Heals wounded friends instead of attacking (priest, pope, mullah, padre).</summary>
+        public bool IsHealer => Weapons.Any(w => w.Kind == KindHeal);
         /// <summary>Soldiers can capture (TObjProp.bcancapture) and protect against capture (bprotector): not buildings, ships, guns or peasants.</summary>
         public bool CanCapture => !IsBuilding && !Water && !IsGun && Usage != UsagePeasant;
         /// <summary>Guns on the flanks (bshotdirection with bshotleftflank / bshotrightflank): it turns broadside to fire.</summary>

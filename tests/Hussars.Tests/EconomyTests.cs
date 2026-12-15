@@ -170,6 +170,80 @@ namespace Hussars.Tests
         }
 
         [Fact]
+        public void PeasantRepairsADamagedFinishedBuildingAt20HpPerHit()
+        {
+            var world = new World(1);
+            var house = world.Spawn(new UnitType { Sid = "enghou", MaxHp = 5000, IsBuilding = true, Material = 2, NoHungry = true }, 0, 0, 0);
+            // a single hammer-like hit from an enemy leaves it damaged
+            var attacker = world.Spawn(new UnitType
+            {
+                Sid = "burglar", MaxHp = 100, Material = 1, CanKill = new[] { false, true, true }, SearchRadius = 3,
+                Weapons = new[] { new WeaponType { Slot = 0, Kind = UnitType.KindPike, Damage = 100, RangeMax = 3, Pause = 100, CycleTime = 100 } },
+            }, 1, 1, 0);
+            world.Attack(attacker, house);
+            world.Run(2 * World.TicksPerSecond);
+            world.Kill(attacker);
+            Assert.True(house.Hp < house.Type.MaxHp);
+            var before = house.Hp;
+            var peasantType = Peasant();
+            peasantType.Usage = UnitType.UsagePeasant;
+            var peasant = world.Spawn(peasantType, 0, 4, 0);
+            world.Repair(peasant, house);
+            for (var t = 0; t < 20 * World.TicksPerSecond && house.Hp == before; t++) world.Step();
+            Assert.Equal(before + 20, house.Hp);
+            world.Run(20 * World.TicksPerSecond);
+            Assert.Equal(house.Type.MaxHp, house.Hp);
+            Assert.True(peasant.Idle);   // the order ends when the building is full
+            Assert.All(new[] { PlayerState.Wood, PlayerState.Stone, PlayerState.Gold }, r => Assert.Equal(0, world.Player(0).Res[r]));
+        }
+
+        [Fact]
+        public void ATowerShootsAnEnemyInRangeAndPaysItsShotCost()
+        {
+            var world = new World(1);
+            world.Player(0).Res[PlayerState.Iron] = 100;
+            world.Player(0).Res[PlayerState.Coal] = 100;
+            var tower = world.Spawn(new UnitType
+            {
+                Sid = "eurtow", MaxHp = 20000, IsBuilding = true, Material = 2, NoHungry = true, Kmask = 2, SearchRadius = 26.25f, MinAttackRadius = 10.3125f,
+                Weapons = new[] { new WeaponType { Slot = 0, Kind = UnitType.KindBullet, Damage = 1000, RangeMin = 10.3125f, RangeMax = 28.125f, Pause = 12.5f, Cost = new[] { 0, 0, 0, 0, 0, 10, 30 } } },
+            }, 0, 0, 0);
+            var target = world.Spawn(new UnitType { Sid = "pikeman", MaxHp = 100000 }, 1, 15, 0);
+            world.Run(2 * World.TicksPerSecond);
+            Assert.Equal(1, tower.Hits);
+            Assert.True(target.Hp < target.Type.MaxHp);
+            Assert.Equal(90, world.Player(0).Res[PlayerState.Iron]);
+            Assert.Equal(70, world.Player(0).Res[PlayerState.Coal]);
+        }
+
+        [Fact]
+        public void APriestHealsAWoundedFriendAndIgnoresEnemies()
+        {
+            var world = new World(1);
+            var priest = world.Spawn(new UnitType
+            {
+                Sid = "priest", MaxHp = 100, Material = 1, SearchRadius = 7.5f, CanKill = new[] { false, true },
+                Weapons = new[] { new WeaponType { Slot = 0, Kind = UnitType.KindHeal, Damage = 20, RangeMax = 7.5f, CycleTime = 0.5f } },
+            }, 0, 0, 0);
+            var friend = world.Spawn(new UnitType { Sid = "pikeman", MaxHp = 100, Material = 1 }, 0, 5, 0);
+            var attacker = world.Spawn(new UnitType
+            {
+                Sid = "burglar", MaxHp = 100, Material = 1, CanKill = new[] { false, true }, SearchRadius = 3,
+                Weapons = new[] { new WeaponType { Slot = 0, Kind = UnitType.KindPike, Damage = 30, RangeMax = 3, Pause = 100, CycleTime = 100 } },
+            }, 1, 6, 0);
+            world.Attack(attacker, friend);
+            for (var t = 0; t < World.TicksPerSecond && friend.Hp == friend.Type.MaxHp; t++) world.Step();
+            world.Kill(attacker);
+            Assert.True(friend.Hp < friend.Type.MaxHp);
+            world.Run(10 * World.TicksPerSecond);
+            Assert.Equal(friend.Type.MaxHp, friend.Hp);
+            var enemy = world.Spawn(new UnitType { Sid = "dummy", MaxHp = 1000, Material = 1 }, 1, 4, 0);
+            world.Run(3 * World.TicksPerSecond);
+            Assert.Equal(enemy.Type.MaxHp, enemy.Hp);
+            Assert.Null(priest.Target);
+        }
+
+        [Fact]
         public void MusketNeedsIronAndCoalForEachShot()
         {
             var world = new World(1);

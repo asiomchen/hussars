@@ -441,6 +441,21 @@ namespace Hussars.Tests
         }
 
         [SkirmishFact]
+        public void TheTowerShootsWithItsImportedCannon()
+        {
+            var game = New();
+            var (sx, sz) = game.Map.Starts[game.Human];
+            var tower = game.World.Spawn(game.Types.Get("eurtow"), game.Human, sx, sz);
+            game.World.Player(game.Human).Res[PlayerState.Iron] = 1000;
+            game.World.Player(game.Human).Res[PlayerState.Coal] = 1000;
+            var enemy = game.World.Spawn(game.Types.Get("pikeman"), 1, sx + 15, sz);
+            for (var i = 0; i < 3 * World.TicksPerSecond; i++) game.World.Step();
+            Assert.True(tower.Hits > 0, "the imported tower weapon did not fire");
+            Assert.True(enemy.Dead || enemy.Hp < enemy.Type.MaxHp);
+            Assert.True(game.World.Player(game.Human).Res[PlayerState.Iron] < 1000);
+        }
+
+        [SkirmishFact]
         public void APlayerWithNoUnitsIsOutEvenWithBuildingsAndOneWithAPeasantOrCentreStaysWhileUnderAHundred()
         {
             var (game, centre) = EnemyBuilding();

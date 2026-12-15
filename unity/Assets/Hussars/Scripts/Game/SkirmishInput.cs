@@ -12,7 +12,7 @@ namespace Hussars.Game
 {
     /// <summary>
     /// The player's hands in a skirmish (PLAN R1): click or drag a box to select your units and buildings; right-click to order: the ground is a move
-    /// (Ctrl: attack-move), an enemy is an attack, a tree, stone or field is gathering, an unfinished building of yours is help with building, a mine of
+    /// (Ctrl: attack-move), an enemy is an attack, a tree, stone or field is gathering, an unfinished or damaged building of yours is help with building or repair, a mine of
     /// yours is going in; with only buildings selected it sets their rally point. With peasants selected the panel lists the buildings to place; with a building selected it lists what it trains and researches.
     /// S stops, Space pauses, + and - change the speed, Esc cancels placing, 0-9 are control groups (Ctrl sets, Shift adds), Ctrl+P or ` (or the button under the population) selects the idle peasants. A lone officer's panel forms a squad of nearby soldiers (with a drummer); J, K and L set line, column and square; clicking a squad member selects the squad and squads move as a block. Everything goes through <see cref="SkirmishSession"/>'s commands.
     /// </summary>
@@ -286,7 +286,7 @@ namespace Hussars.Game
             var own = Pick(pixel, u => u.Player == Human && u.Type.IsBuilding);
             if (own != null && peasants.Count > 0)
             {
-                if (!own.Built) { _game.Help(peasants, own); return; }
+                if (!own.Built || own.Hp < own.Type.MaxHp) { _game.Help(peasants, own); return; }
                 if (own.Type.Usage == 7) { _game.Enter(peasants, own); return; }   // gc_obj_usage_mine
             }
             if (!Ground(pixel, out var x, out var z)) return;

@@ -374,13 +374,17 @@ namespace Hussars.Skirmish
             return site;
         }
 
-        /// <summary>Sends peasants to help finish a foundation.</summary>
+        /// <summary>Sends peasants to help finish a foundation or repair a finished, damaged building (right-click with peasants selected).</summary>
         public void Help(IEnumerable<Unit> builders, Unit site)
         {
-            if (site.Player != Human || site.Built) return;
+            if (site.Player != Human || site.Dead || (site.Built && site.Hp >= site.Type.MaxHp)) return;
             var crew = Mine(builders).Where(u => u.Type.Usage == UnitType.UsagePeasant).ToList();
             Record('H', crew, site.Id.ToString());
-            foreach (var u in crew) World.Build(u, site);
+            foreach (var u in crew)
+            {
+                if (site.Built) World.Repair(u, site);
+                else World.Build(u, site);
+            }
         }
 
         // ---- squads (docs/behavior/combat.md "Creating a named squad", docs/ui/input.md "Formations") ----

@@ -69,7 +69,7 @@ namespace Hussars.Sim
         public bool Gone => IsField ? !Ripe : Hp <= 0;
     }
 
-    internal enum Job { None, Gather, Build, Mine }
+    internal enum Job { None, Gather, Build, Mine, Repair }
 
     /// <summary>
     /// The economy, from the unit and player scripts: <c>OnAclAnimationReachedWork</c> and <c>_unit_TryExtractResource</c>
@@ -81,6 +81,7 @@ namespace Hussars.Sim
     public sealed partial class World
     {
         private const float ProgressPerHit = 10 * Dt * 1.15f;   // gc_buildtime_progressperhit
+        private const int RepairPerHit = 20;                    // gc_gameplay_repairhp
         private const float DropRadius2 = 0.5f;                 // gc_gameplay_resourceDropRadiusSqr
         private const float ResSearchRadius = 6;                // gc_obj_res_searchradius
         private const int FoodPerUnit = 30;                     // gc_obj_foodperunit
@@ -186,6 +187,12 @@ namespace Hussars.Sim
         public void Gather(Unit u, ResourceNode node) { ClearJob(u); u.Job = Job.Gather; u.Node = node; u.JobX = node.X; u.JobZ = node.Z; }
         public void Build(Unit u, Unit site) { ClearJob(u); u.Job = Job.Build; u.Site = site; }
         public void Enter(Unit u, Unit mine) { ClearJob(u); u.Job = Job.Mine; u.Site = mine; }
+        /// <summary>_unit_OrderBuild with bRepair: a peasant at a builder point of a finished, damaged building adds 20 hp per hammer hit until full; no script cost.</summary>
+        public void Repair(Unit u, Unit building)
+        {
+            if (building.Dead || !building.Built || building.Hp >= building.Type.MaxHp || u.Type.Usage != UnitType.UsagePeasant) return;
+            ClearJob(u); u.Job = Job.Repair; u.Site = building;
+        }
 
         /// <summary>Orders one unit from a built building and charges it now; false when the player can't pay.</summary>
         public bool Train(Unit building, UnitType type)
@@ -294,10 +301,34 @@ namespace Hussars.Sim
             }
         }
 
-        /// <summary>Building Nothing → DoProgressOrders: one queued unit at a time, while a living place is free.</summary>
+        /// <summary>
+        /// _unit_BuildingTryAttack: a built armed building (the tower) searches for an enemy every 0.3 to 0.45 s and fires its weapon when the
+        /// target is inside its range and it can pay the shot. It turns at once and skips the facing/ray/friendly-blast checks (shortcut).
+        /// </summary>
+        private void StepDefend(Unit b)
+        {
+            if (b.Type.Weapons.Count == 0) return;
+            if (b.AttackDelay > 0) b.AttackDelay = Math.Max(0, b.AttackDelay - Dt);
+            if (Time >= b.NextSearch)
+            {
+                b.NextSearch = Time + 0.3f + b.UniqRnd * 0.15f;
+                b.Target = FindEnemy(b);
+            }
+            var t = b.Target;
+            if (t == null) return;
+            if (t.Dead || t.Player == b.Player) { b.Target = null; return; }
+            float dx = t.X - b.X, dz = t.Z - b.Z, dist = (float)Math.Sqrt(dx * dx + dz * dz);
+            var w = PickWeapon(b.Type, dist, t.Type.Mmask);
+            if (w == null || dist < w.RangeMin || dist >= w.RangeMax || b.AttackDelay > 0 || !Player(b.Player).CanPay(w.Cost)) return;
+            b.Weapon = w;
+            Hit(b, t, dist);
+        }
+
+        /// <summary>Building Nothing → DoProgressOrders: one queued unit at a time, while a living place is free; towers shoot on their own.</summary>
         private void StepBuilding(Unit b)
         {
             if (!b.Built) return;
+            StepDefend(b);
             StepResearch(b);
             if (b.Queue == null || b.Queue.Count == 0) return;
             var pl = Player(b.Player);
@@ -342,7 +373,8 @@ namespace Hussars.Sim
             switch (u.Job)
             {
                 case Job.Gather: GatherStep(u); break;
-                case Job.Build: BuildStep(u); break;
+                case Job.Build:
+                case Job.Repair: BuildStep(u); break;
                 case Job.Mine: MineStep(u); break;
             }
         }
@@ -397,7 +429,8 @@ namespace Hussars.Sim
         private void BuildStep(Unit u)
         {
             var b = u.Site;
-            if (b == null || b.Dead || b.Built) { ClearJob(u); return; }
+            var repair = u.Job == Job.Repair;
+            if (b == null || b.Dead || (repair ? !b.Built || b.Hp >= b.Type.MaxHp : b.Built)) { ClearJob(u); return; }
             var points = b.Type.BuilderPoints;
             if (points.Length == 0)
             {
@@ -409,7 +442,7 @@ namespace Hussars.Sim
                 if (u.BuildSlot < 0 || u.BuildSlot >= points.Length)
                 {
                     var taken = new bool[points.Length];
-                    foreach (var v in _units) if (v != u && v.Job == Job.Build && v.Site == b && !v.Dead && v.BuildSlot >= 0 && v.BuildSlot < points.Length) taken[v.BuildSlot] = true;
+                    foreach (var v in _units) if (v != u && (v.Job == Job.Build || v.Job == Job.Repair) && v.Site == b && !v.Dead && v.BuildSlot >= 0 && v.BuildSlot < points.Length) taken[v.BuildSlot] = true;
                     var best = -1;
                     var bestD = float.MaxValue;
                     for (var i = 0; i < points.Length; i++)
@@ -430,12 +463,18 @@ namespace Hussars.Sim
             if (u.WorkLeft <= 0)
             {
                 var others = 0;
-                foreach (var v in _units) if (v != u && v.Job == Job.Build && v.Site == b && !v.Dead && AtSite(v, b)) others++;
+                foreach (var v in _units) if (v != u && (v.Job == Job.Build || v.Job == Job.Repair) && v.Site == b && !v.Dead && AtSite(v, b)) others++;
                 u.WorkLeft = u.Type.ConstructTime + Dt + CrowdSwing * others;
                 if (u.SwungAt != b) { u.SwungAt = b; u.WorkLeft += CrowdArrival * others; }
             }
             if ((u.WorkLeft -= Dt) > 0) return;
             // OnAclAnimationReachedConstruct
+            if (repair)
+            {
+                b.Hp = Math.Min(b.Type.MaxHp, b.Hp + RepairPerHit);
+                if (b.Hp >= b.Type.MaxHp) ClearJob(u);
+                return;
+            }
             var delta = b.Type.BuildTime > 0 ? ProgressPerHit / b.Type.BuildTime : 1;
             b.Progress += delta;
             b.Hp = Math.Min(b.Type.MaxHp, b.Hp + (int)Math.Round(b.Type.MaxHp * delta, MidpointRounding.AwayFromZero));

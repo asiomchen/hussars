@@ -241,7 +241,6 @@ namespace Hussars.Sim
                 u.NextHunger = Time + FamineCheckInterval;
                 if (_rng.Next() * 32768 < FamineChance) { u.Hp = 0; u.Target = null; Died(u); return; }
             }
-            // shortcut: buildings don't shoot (towers, forts and ships' guns come later); they only train
             if (u.Type.IsBuilding) { StepBuilding(u); return; }
             if (u.Job != Job.None) { Work(u); u.StandTime = 0; return; }
             if (u.AttackDelay > 0) u.AttackDelay = Math.Max(0, u.AttackDelay - Dt);
@@ -251,19 +250,20 @@ namespace Hussars.Sim
                 if (u.CorpseUntil == 0) u.CorpseUntil = Time + CorpseAim;
                 if (Time >= u.CorpseUntil) { u.CorpseUntil = 0; u.Target = null; u.Phase = Phase.None; }
             }
-            else if (u.Target != null && (u.Target.Dead || u.Target.Player == u.Player)) { u.Target = null; u.Phase = Phase.None; }   // a captured gun is no one's enemy any more   // a captured gun is no one's enemy any more
+            else if (u.Target != null && (u.Target.Dead || (u.Type.IsHealer ? u.Target.Player != u.Player || u.Target.Hp >= u.Target.Type.MaxHp : u.Target.Player == u.Player)))
+            { u.Target = null; u.Phase = Phase.None; }
             if (u.Type.IsGun && CheckCapture(u)) return;
 
             if (u.HasGoal && !u.AttackMove) { WalkToGoal(u); u.StandTime = 0; return; }
             if (u.Running) { RunAway(u); u.StandTime = u.Walking ? 0 : u.StandTime + Dt; return; }   // the run-away order is first in line: no search, no shot; standing starts counting on arrival
 
-            // unit.inc Nothing: idle units look for an enemy every 0.3 to 0.45 s
+            // unit.inc Nothing: idle units look for an enemy every 0.3 to 0.45 s (priests look for a wounded friend, _unit_SearchEnemyInCell scanmode 1)
             if (u.Target == null && Time >= u.NextSearch)
             {
                 u.NextSearch = Time + 0.3f + u.UniqRnd * 0.15f;
-                u.Target = FindEnemy(u);
+                u.Target = u.Type.IsHealer ? FindWoundedAlly(u) : FindEnemy(u);
                 // _unit_DoSearchVictim: nothing to shoot at past the minimum range, but someone inside it
-                if (u.Target == null && u.Type.MinAttackRadius > 0 && CanRunAway(u))
+                if (u.Target == null && !u.Type.IsHealer && u.Type.MinAttackRadius > 0 && CanRunAway(u))
                 {
                     var close = NearestEnemyWithin(u, u.Type.MinAttackRadius);
                     if (close != null) StartRunAway(u, close);
@@ -453,6 +453,12 @@ namespace Hussars.Sim
             // shortcut: a ship's pause runs 0.05 s longer (the original's median intervals: galley 4.740 s for 4.688 s, frigate 2.397 s for 2.344 s, battleship 0.66 s for 0.625 s, yacht 10.98 s for 10.94 s)
             u.AttackDelay = w.Pause + (u.Type.Water ? 0.05f : 0);   // _unit_ApplyAttackPause
             u.Hits++;
+            if (w.Kind == UnitType.KindHeal)   // _misc_DoDamage for a priest: hp += damage, no shield or protection; a full target ends the order
+            {
+                t.Hp = Math.Min(t.Type.MaxHp, t.Hp + w.Damage);
+                if (t.Hp >= t.Type.MaxHp) { u.Target = null; u.Phase = Phase.None; u.Stance = -1; }
+                return;
+            }
             ProjectileType? p = null;
             if (w.ProjectileId != 0 && Projectiles != null) Projectiles.TryGetValue(w.ProjectileId, out p);
             if (p == null || p.Propagation == ProjectileType.Immediate) Apply(u, t, w.Damage, w.Kind);   // melee and the musket's immediate shot
@@ -536,7 +542,7 @@ namespace Hussars.Sim
             }
             var melee = min < MeleeRadius;
             var ship = u.Type.Water;   // _unit_SearchEnemyScanCellsShips: no max window, 0.1 per attacker, no early stop
-            var max = Math.Max(0, melee || ship || u.StandTime > 0.25f ? search : search - 3 * u.UniqRnd);
+            var max = Math.Max(0, melee || ship || u.StandTime > 0.25f || u.Type.IsBuilding ? search : search - 3 * u.UniqRnd);
             float min2 = min * min, max2 = max * max, bestDist = float.MaxValue, bestRel = float.MaxValue;
             Unit? best = null;
             int rx = (int)Math.Floor(search / ScanCell) + 1, cx = (int)Math.Floor(u.X / ScanCell), cz = (int)Math.Floor(u.Z / ScanCell);
@@ -557,6 +563,20 @@ namespace Hussars.Sim
             if (best == null) return null;
             float bx = best.X - u.X, bz = best.Z - u.Z;
             return bx * bx + bz * bz < search * search ? best : null;
+        }
+
+        /// <summary>_unit_SearchEnemyInCell scanmode 1: the nearest own body-material unit below full hit points within the search radius.</summary>
+        private Unit? FindWoundedAlly(Unit u)
+        {
+            Unit? best = null;
+            var bestD = u.Type.SearchRadius * u.Type.SearchRadius;
+            ForNear(u.X, u.Z, u.Type.SearchRadius, t =>
+            {
+                if (t == u || t.Dead || t.Player != u.Player || t.Type.IsBuilding || t.Type.Material != 1 || t.Hp >= t.Type.MaxHp) return;
+                float dx = t.X - u.X, dz = t.Z - u.Z, d2 = dx * dx + dz * dz;
+                if (d2 < bestD) { bestD = d2; best = t; }
+            });
+            return best;
         }
 
         private readonly List<Unit> _cell = new List<Unit>();
