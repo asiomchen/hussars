@@ -22,10 +22,13 @@ namespace Hussars.Game
     public sealed class SkirmishInput : MonoBehaviour
     {
         private const float UnitRadius = 20, BuildingRadius = 48, DragThreshold = 6;
-        private static readonly int[] BuildRoles =
+        // The peasant's 6x3 build grid, row by row, 0 = empty. shortcut: the original's slot order is not in the data files; row 1 and the centre's slot are as seen
+        // in play, the rest is a guess. Mine, wall and gate have no role here (mines go on ore, walls need a line tool), so their slots stay empty.
+        private static readonly int[] BuildSlots =
         {
-            AiRole.House, AiRole.Mill, AiRole.Center, AiRole.Store, AiRole.Barracks17, AiRole.Smith, AiRole.Market, AiRole.Academy,
-            AiRole.Stable, AiRole.ArtDepot, AiRole.DipCenter, AiRole.Temple, AiRole.Tower,
+            AiRole.House, AiRole.Mill, AiRole.Store, 0, AiRole.Temple, AiRole.Port,
+            AiRole.Smith, AiRole.Barracks17, AiRole.Stable, AiRole.Market, AiRole.Academy, AiRole.ArtDepot,
+            AiRole.DipCenter, AiRole.Tower, 0, AiRole.Center, 0, 0,
         };
         private static readonly string[] ResourceLetters = { "", "F", "W", "S", "G", "I", "C" };
 
@@ -787,15 +790,19 @@ namespace Hussars.Game
             }
             else if (peasants.Count > 0)
             {
-                foreach (var role in BuildRoles)
+                // fixed 6x3 grid like the original (docs/reference-play-2026-12-15.md): slots go row by row, buttons column by column (i / 3 = column)
+                var slots = new (string Text, float Alpha, bool Dark, System.Action Click, UiIcons.Icon? Icon, string Corner, float Progress, string Tip)[18];
+                for (var s = 0; s < BuildSlots.Length; s++)
                 {
-                    var type = _nation.Role(role);
-                    if (type == null || !type.IsBuilding) continue;
+                    var type = BuildSlots[s] == 0 ? null : _nation.Role(BuildSlots[s]);
+                    var index = (s % 6) * 3 + s / 6;
+                    if (type == null || !type.IsBuilding) { slots[index] = ("", 0, false, () => { }, null, "", 0, ""); continue; }
                     var reqs = _nation.Requires(type.Sid).All(r => _game.World.BuiltCount(Human, r) > 0);
                     var pay = pl.CanPay(_game.World.Cost(type, Human));
                     var t = type;
-                    buttons.Add(($"{_game.Types.DisplayName(type.Sid)}   {Price(type)}", pay ? 1 : 0.4f, !reqs, () => _placing = t, _icons.Building(type.Sid, out var ic) ? ic : (UiIcons.Icon?)null, "", 0, ProduceTip(type, pl, reqs)));
+                    slots[index] = ($"{_game.Types.DisplayName(type.Sid)}   {Price(type)}", pay ? 1 : 0.4f, !reqs, () => _placing = t, _icons.Building(type.Sid, out var ic) ? ic : (UiIcons.Icon?)null, "", 0, ProduceTip(type, pl, reqs));
                 }
+                buttons.AddRange(slots);
             }
 
             var maxColumns = Mathf.Min(Mathf.FloorToInt((Screen.width - 270 - 220 - 2) / 46f), 35);
@@ -803,6 +810,7 @@ namespace Hussars.Game
             for (var i = 0; i < buttons.Count && i / 3 < maxColumns; i++)
             {
                 var (text, alpha, dark, click, icon, corner, progress, _) = buttons[i];
+                if (text.Length == 0) continue;   // an empty build slot
                 var r = new Rect(controlLeft + 12 + (i / 3) * 46, top + 2 + (i % 3) * 47, 46, 46);
                 if (icon.HasValue) UiIcons.Draw(r, icon.Value, alpha);
                 else Rectangle(r, Brown, 1);
