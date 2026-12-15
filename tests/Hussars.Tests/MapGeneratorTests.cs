@@ -79,6 +79,40 @@ namespace Hussars.Tests
         }
 
         [Fact]
+        public void FixedSeedGivesAStableGoldenMap()
+        {
+            WriteInstall();
+            var data = GeneratorData.Load(_root);
+            var settings = new MapGenSettings { TerrainType = 0, Players = 2, Seed = 5, Relief = 0, Mines = 0, PeasantTypes = new[] { "pea0", "pea1" } };
+            var map = MapGenerator.Generate(data, settings);
+            Assert.Equal(58, map.PatternCount);
+            Assert.Equal(94, map.Objects.Count);
+            Assert.Equal(8317137369606791661UL, MapHash(map));
+            Assert.Equal(new[] { (-100f, -60f), (90f, 40f) }, map.Starts.OrderBy(s => s.X).ToArray());
+        }
+
+        private static ulong MapHash(GeneratedMap map)
+        {
+            var h = 14695981039346656037UL;
+            void Byte(byte b) { h ^= b; h = unchecked(h * 1099511628211UL); }
+            void U32(uint v) { for (var i = 0; i < 4; i++) Byte((byte)(v >> (8 * i))); }
+            void F32(float f) => U32(BitConverter.ToUInt32(BitConverter.GetBytes(f), 0));
+            void Str(string? s) { U32((uint)(s?.Length ?? -1)); if (s != null) foreach (var ch in s) U32(ch); }
+            foreach (var height in map.Terrain.Heights) F32(height);
+            foreach (var c in map.Collision) Byte(c);
+            foreach (var w in map.WaterTiles) Byte((byte)(w ? 1 : 0));
+            foreach (var o in map.Objects)
+            {
+                Str(o.Category); Str(o.Type); Str(o.Owner);
+                F32(o.X); F32(o.Z); F32(o.ScaleX); F32(o.ScaleY); F32(o.ScaleZ); F32(o.RotationY); F32(o.RotationW);
+            }
+            foreach (var s in map.Starts) { F32(s.X); F32(s.Z); }
+            U32((uint)map.Objects.Count);
+            U32((uint)map.PatternCount);
+            return h;
+        }
+
+        [Fact]
         public void DesertSwapsTilesAndFillsItsLakes()
         {
             WriteInstall();

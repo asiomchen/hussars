@@ -1,30 +1,57 @@
 namespace Hussars.Sim
 {
-    /// <summary>Deterministic random numbers in [0,1). The game's own generator (RandomExt) is engine code, so we use SplitMix64.</summary>
+    /// <summary>
+    /// Engine <c>RandomExt</c> (gameplay and map generation): a signed 64-bit state, <c>state = state * 64525 + 1013904223</c> mod 2^64,
+    /// reduced by signed 64-bit remainder mod 2^32 and returned as float32 in [0,1] (or (-1,0] for a negative signed state).
+    /// </summary>
     public sealed class SimRandom
     {
-        private readonly ulong _key;
-        private ulong _state;
+        private const int GameInitialState = 0xab2a51;
+        private long _initialState;
+        private long _state;
 
-        public SimRandom(int key)
+        /// <summary>The engine's default game RNG state (0xab2a51, high dword 0).</summary>
+        public SimRandom()
         {
-            // hash the key: with plain key * gamma, seed s+1 would play the same numbers as seed s, one draw later
-            var z = (ulong)(uint)key * 0x9E3779B97F4A7C15UL;
-            z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL;
-            z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL;
-            _key = z ^ (z >> 31);
-            Reset();
+            SetRandomKey(GameInitialState);
         }
 
-        /// <summary>Back to the first number of this key (the map generator's SetRandomKey(randkey1)).</summary>
-        public void Reset() => _state = _key;
+        /// <summary>Equivalent to <see cref="SetRandomKey"/>: the engine sign-extends the 32-bit key to 64 bits.</summary>
+        public SimRandom(int key)
+        {
+            SetRandomKey(key);
+        }
 
+        /// <summary>Engine <c>SetRandomKey(int)</c>: sign-extends the key and makes it the reset state.</summary>
+        public void SetRandomKey(int key)
+        {
+            _initialState = key;
+            _state = _initialState;
+        }
+
+        /// <summary>Engine <c>SetRandomExtKey64(key0, key1)</c>: key0 is the high dword, key1 the low dword.</summary>
+        public void SetRandomExtKey64(int key0, int key1)
+        {
+            _initialState = unchecked((long)(((ulong)(uint)key0 << 32) | (uint)key1));
+            _state = _initialState;
+        }
+
+        /// <summary>Engine <c>GetRandomExtKey64</c>: returns (high dword, low dword) of the current state.</summary>
+        public (int Key0, int Key1) GetRandomExtKey64() =>
+            (unchecked((int)(_state >> 32)), unchecked((int)_state));
+
+        /// <summary>Engine <c>GetRandomKey</c>: the low 32 bits of the current state.</summary>
+        public int GetRandomKey() => unchecked((int)_state);
+
+        /// <summary>Back to the initial seed (the map generator's <c>SetRandomKey(randkey1)</c> / <c>SetRandomExtKey64</c> reset).</summary>
+        public void Reset() => _state = _initialState;
+
+        /// <summary>One <c>RandomExt</c> draw: the exact float32 result promoted to double.</summary>
         public double Next()
         {
-            var z = _state += 0x9E3779B97F4A7C15UL;
-            z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL;
-            z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL;
-            return ((z ^ (z >> 31)) >> 11) * (1.0 / (1UL << 53));
+            var p = unchecked((ulong)_state * 64525UL + 1013904223UL);
+            _state = unchecked((long)p) % 4294967296L;
+            return (float)((double)_state / 4294967296.0);
         }
     }
 }

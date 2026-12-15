@@ -69,6 +69,9 @@ namespace Hussars.Sim.MapGen
         private readonly GeneratorData _data;
         private readonly MapGenSettings _s;
         private readonly SimRandom _rng;
+        // The script's builtin `random` uses global Delphi RandSeed, seeded at runtime by Randomize (QPC) and not
+        // recoverable from randkey1. Mapgen is deterministic by pinning it from settings.Seed instead.
+        private readonly DelphiRandom _delphiRng;
         private readonly int _w, _h, _hw, _hh;
         private readonly double[] _height;   // corners, (z + hh) * (w + 1) + (x + hw)
         private readonly byte[] _tile;       // corner tile IDs, same index
@@ -90,7 +93,9 @@ namespace Hussars.Sim.MapGen
             if (settings.Players < 1 || settings.Players > 8) throw new ArgumentOutOfRangeException(nameof(settings), "1 to 8 players");
             _data = data;
             _s = settings;
-            _rng = new SimRandom(settings.Seed);
+            _rng = new SimRandom();
+            _rng.SetRandomExtKey64(0, settings.Seed); // randkey0 = 0, randkey1 = seed
+            _delphiRng = new DelphiRandom(unchecked((uint)settings.Seed));
             _w = _h = MapGenSettings.MapWidth(settings.MapSize);
             _hw = _w / 2; _hh = _h / 2;
             _height = new double[(_w + 1) * (_h + 1)];
@@ -293,7 +298,7 @@ namespace Hussars.Sim.MapGen
                 candidates = files.Where(f => Path.GetFileName(f).StartsWith(n + "pl", StringComparison.OrdinalIgnoreCase)).ToList();
             if (candidates.Count == 0) throw new FileNotFoundException($"no terrain mask for {_s.Players} players in {_data.TerrainTypes[terrainType]}");
             var pick = (int)Math.Floor(_rng.Next() * candidates.Count);
-            _rng.Reset(); // SetRandomExtKey64(randkey0, randkey1)
+            _rng.Reset(); // SetRandomExtKey64(randkey0, randkey1) = (0, seed)
             // Two shipped 8pl masks mark only 7 start points; the original would leave a player without one. Take the next mask instead.
             string path;
             RgbaImage bitmap;
