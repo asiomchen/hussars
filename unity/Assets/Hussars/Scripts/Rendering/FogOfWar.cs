@@ -6,8 +6,9 @@ using UnityEngine;
 namespace Hussars.Game.Rendering
 {
     /// <summary>
-    /// Player fog of war: reveals tiles around <see cref="Sources"/> and publishes them to the terrain, water and actor
-    /// shaders (HussarsFog.hlsl) as a map-sized texture. F toggles it.
+    /// One player's fog of war (the viewed/skirmish player): builds a <see cref="FogGrid"/> from <see cref="Sources"/>
+    /// and publishes its fade to the terrain, water, actor and sprite shaders (HussarsFog.hlsl) through a map-sized texture.
+    /// Alt+F toggles it.
     /// </summary>
     public sealed class FogOfWar : MonoBehaviour
     {
@@ -19,19 +20,23 @@ namespace Hussars.Game.Rendering
         private byte[] _pixels = null!;
         private Vector4 _rect;
         private float _next;
+        private bool _built;
 
         private bool _enabled;
 
-        /// <summary>When false the owner calls <see cref="Refresh"/> itself (the skirmish does, after filling Sources); F still toggles.</summary>
+        /// <summary>Engine LerpFactor default: fog fades at 1 time unit from start to target.</summary>
+        public float LerpFactor = 1f;
+
+        /// <summary>When false the owner calls <see cref="Refresh"/> itself (the skirmish does, after filling Sources); Alt+F still toggles.</summary>
         public bool AutoRefresh { get; set; } = true;
 
         public int VisibleTiles { get; private set; }
 
-        /// <summary>True when the tile under a world position is in current sight (or fog is off/not initialised).</summary>
+        /// <summary>True when the tile under a world position has committed visibility strength &gt; 0 (or fog is off/not initialised).</summary>
         public bool IsVisibleAt(float worldX, float worldZ)
         {
             if (!_enabled || _grid == null) return true;
-            return _grid.IsVisible((int)Mathf.Floor(worldX - _rect.x), (int)Mathf.Floor(worldZ - _rect.y));
+            return _grid.IsVisibleAt(worldX, worldZ);
         }
 
         public bool Enabled
@@ -51,21 +56,50 @@ namespace Hussars.Game.Rendering
             _rect = new Vector4(-width * 0.5f, -height * 0.5f, 1f / width, 1f / height);
             Shader.SetGlobalTexture(FogTex, _texture);
             Enabled = true;
-            Refresh();
+            // Publish an all-fogged texture until the first Refresh builds the grid.
+            for (var i = 0; i < _pixels.Length; i++) _pixels[i] = 0;
+            _texture.SetPixelData(_pixels, 0);
+            _texture.Apply(false);
+            _built = false;
         }
 
-        /// <summary>Recomputes what is visible now and uploads it. Explored tiles stay remembered.</summary>
+        /// <summary>
+        /// First call (engine FOWBuildFull): builds and commits immediately, snapping fade to clear/fogged.
+        /// Later calls: one engine-style cycle with committed values lagging one refresh.
+        /// shortcut: cycles run on the 0.1 s refresh timer with one-refresh commit lag instead of the engine's 3-phase
+        /// (seed/X/Y) per-update sweep (~3 frames) and FillMaxNum 1000 object budget; upgrade for timing parity.
+        /// </summary>
         public void Refresh()
         {
-            _grid.BeginFrame();
-            foreach (var (position, radius) in Sources)
-                _grid.Reveal(position.x - _rect.x, position.z - _rect.y, radius);
-            VisibleTiles = 0;
+            if (_grid == null) return;
+            var sources = new FogSource[Sources.Count];
+            for (var i = 0; i < Sources.Count; i++)
+            {
+                var source = Sources[i];
+                sources[i] = new FogSource(source.Position.x, source.Position.z, source.Radius);
+            }
+            if (!_built)
+            {
+                _grid.BuildFull(sources);
+                _built = true;
+            }
+            else
+            {
+                _grid.Advance(sources);
+            }
+            _grid.UpdateFade(Time.time, LerpFactor);
+            Publish();
+        }
+
+        private void Publish()
+        {
+            var visible = 0;
             for (var i = 0; i < _pixels.Length; i++)
             {
-                _pixels[i] = (byte)(_grid.Cells[i] * 127.5f); // 0, 127, 255
-                if (_grid.Cells[i] == FogGrid.Visible) VisibleTiles++;
+                if (_grid.Committed[i] > 0) visible++;
+                _pixels[i] = (byte)Mathf.Clamp(Mathf.RoundToInt((1f - _grid.Fog[i]) * 255f), 0, 255);
             }
+            VisibleTiles = visible;
             _texture.SetPixelData(_pixels, 0);
             _texture.Apply(false);
         }
@@ -73,6 +107,7 @@ namespace Hussars.Game.Rendering
         private void Update()
         {
             if (Input.GetKeyDown(KeyCode.F) && (Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt))) Enabled = !Enabled;   // debug toggle; plain F fills squads
+            if (_enabled && _built && _grid != null && _grid.UpdateFade(Time.time, LerpFactor)) Publish();
             if (!AutoRefresh || Time.realtimeSinceStartup < _next) return;
             _next = Time.realtimeSinceStartup + 0.1f;
             Refresh();

@@ -264,7 +264,11 @@ namespace Hussars.Game
             Capture();
         }
 
-        /// <summary>Human player's fog sources: living, built objects within sight radius floor(20 + 4 * vision).</summary>
+        /// <summary>
+        /// Human player's fog sources: living, built objects within sight radius floor(20 + 4 * vision) (engine _unit_GetVision).
+        /// shortcut: sources are refreshed every 0.1 s and FogOfWar commits one refresh behind; the engine scans up to
+        /// 1000 objects per update and runs a 3-phase (seed/X/Y) sweep (~3 frames) with one-cycle commit lag.
+        /// </summary>
         private void UpdateFog()
         {
             if (_fog == null || Time.realtimeSinceStartup < _fogNext) return;
@@ -279,7 +283,11 @@ namespace Hussars.Game
             _fogNext = Time.realtimeSinceStartup + 0.1f;
         }
 
-        /// <summary>Minimap dots: the player's own units plus enemies currently in sight, in player colours.</summary>
+        /// <summary>
+        /// Minimap dots: the player's own units plus enemies whose tile has committed fog visibility strength &gt; 0,
+        /// in player colours. Script minimap primitives only gate on GetGameObjectVisibleByHandle; the engine FOW link
+        /// to minimap dots is not traced, so this visible-only rule is the port's choice.
+        /// </summary>
         private void UpdateMinimapData()
         {
             if (_minimap == null) return;
