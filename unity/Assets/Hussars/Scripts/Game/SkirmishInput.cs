@@ -693,7 +693,7 @@ namespace Hussars.Game
                     buttons.Add((hint, c.alpha, false, c.click, ControlIcon(c.icon), "", 0, "<color=#FFFFFF>" + hint + "</color>"));
                 }
             }
-            if (mobile.Any(u => u.Type.Weapons.Count > 0))
+            if (mobile.Any(u => u.Type.Weapons.Count > 0 && u.Type.Usage != UnitType.UsagePeasant))   // peasants carry a weapon but the original gives them only the build grid
             {
                 var standing = mobile.All(u => u.Squad != null ? u.Squad.StandGround : u.StandGround);
                 buttons.Add(("Hold Position (S)", standing ? 1 : 0.5f, false, () => _game.StandGround(_selected, true), ControlIcon("holdposition"), "", 0, "Hold Position (S)"));
@@ -722,7 +722,7 @@ namespace Hussars.Game
                         $"{have}/{need}", 0, $"<color=#FFFFFF>{_game.Types.DisplayName(sid)}</color>" + (why.Length > 0 ? $"\n<color=#FF0000>{why}</color>" : "")));
                 }
             }
-            if (!single)
+            if (!single && types.Count() > 1)   // one type: the portrait count says it all (original)
             {
                 foreach (var g in types)
                 {
