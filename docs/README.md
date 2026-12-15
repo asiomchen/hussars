@@ -1,9 +1,9 @@
 # Documentation index
 
-Conventions used across `docs/ui/`, `docs/behavior/` and the generated references:
+Conventions used across `docs/ui/`, `docs/behavior/`, `docs/engine/` and the generated references:
 
 - Every topic doc has the headings **Status**, **Source**, **Rules**, **Measured checks**, **Open questions**, **Implementation impact**.
-- Confidence tags are inline: `[script]` (read from the shipped Cossacks 3 scripts/configs), `[measured]` (a row in `tests/parity/*.csv` or a recorded check), `[fitted]` (a guess that matches a measurement), `[open]` (engine-side or not yet checked). Script paths are relative to the game's `data` folder.
+- Confidence tags are inline: `[script]` (read from the shipped Cossacks 3 scripts/configs), `[exe]` (read from `cossacks.exe` via static/binary Ghidra analysis; derived behaviour/constants only, no game code copied), `[measured]` (a row in `tests/parity/*.csv` or a recorded check), `[fitted]` (a guess that matches a measurement), `[open]` (engine-side or not yet checked). Script paths are relative to the game's `data` folder.
 - Nothing from the game's files is copied into the repo: docs quote keys, constants, coordinates and derived numbers only.
 - `docs/balance.md` is generated: `hussars-headless reference --out docs/balance.md`.
 
@@ -36,6 +36,10 @@ Conventions used across `docs/ui/`, `docs/behavior/` and the generated reference
 - [behavior/combat.md](behavior/combat.md) — fire, siege vs buildings, garrisons/towers/walls/gates, cavalry, squad effects, healing/death/drops, stances and capture.
 - [behavior/economy.md](behavior/economy.md) — market/trade, population, mercenaries and rebellion, difficulty levels, all upgrade kinds, fields/mines, upkeep and warnings.
 - [ai.md](ai.md) — original AI scheduling, difficulty levels, economy and war AI, nation roles, port status and ordered backlog.
+
+## Engine (`engine/`)
+
+- [engine/engine-notes.md](engine/engine-notes.md) — derived `cossacks.exe` engine facts: timers/game speed, profile paths and defaults, native API surface notes, topic-doc pointers.
 
 ## Formats (`formats/`)
 

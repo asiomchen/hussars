@@ -14,6 +14,7 @@
 - `gui/menu.inc/showendgame.inc`, `eventendgame.inc`, `showendgamestatistics.inc`, `eventendgamestatistics.inc`, `doprogress.inc` — end-game flow (detail in [endgame.md](endgame.md)).
 - `scripts/lib/profile.script` (`_profile_SetDefault`, `_profile_ClampProfileValues`), `scripts/dmscript.global` (constants), `scripts/lib/map.script` (`_map_ResetMapSettings`, `_map_ResetMapPlayer`).
 - Locale: `locale/en/*.txt`, `locale/en/table.lib` (points `misc` and `new` at `locale/needloc/`), `locale/needloc/misc.txt`, `locale/needloc/new.txt`. `[script]`
+- `cossacks.exe` static binary strings `[exe]`: profile storage path `.\data\profiles\`, files `profile.cfg` and `profile.dat`, replay folder `replays\`. Formats are not decoded.
 
 ## Rules
 
@@ -142,7 +143,7 @@ Defaults from `_profile_SetDefault` (`scripts/lib/profile.script` 7-62): `[scrip
 
 ### Profile (`ShowProfile`)
 
-`ShowProfile` lists saved profile names, has a 256 px name input, and `Select` / `Delete` / `Create` buttons (event tags `cTagSelectCreate`, `cTagDelete`). Selecting an existing name loads and applies that profile; a new non-empty name creates it with `_profile_SetDefault` defaults and saves it. Default player name is `profile.name=''`, replaced with locale `gui|name.def` = "Cossack" by `_profile_ClampProfileValues` (line 519); empty profile name is invalid. The lobby uses the active profile name for slot 0 (`gMap.players[0].name := UserGetProfileName`, later `gmap.players[i].name<>''` fallback `UserGetProfileName`); saved games are per profile. Profile selection itself is not in the single-player v1 flow. `[script]`
+`ShowProfile` lists saved profile names, has a 256 px name input, and `Select` / `Delete` / `Create` buttons (event tags `cTagSelectCreate`, `cTagDelete`). Selecting an existing name loads and applies that profile; a new non-empty name creates it with `_profile_SetDefault` defaults and saves it. Default player name is `profile.name=''`, replaced with locale `gui|name.def` = "Cossack" by `_profile_ClampProfileValues` (line 519); empty profile name is invalid. The lobby uses the active profile name for slot 0 (`gMap.players[0].name := UserGetProfileName`, later `gmap.players[i].name<>''` fallback `UserGetProfileName`); saved games are per profile. Engine binary strings give the profile storage `.\data\profiles\` (`profile.cfg`, `profile.dat`) and replay folder `replays\` [exe]. Profile selection itself is not in the single-player v1 flow. `[script]`
 
 ## Measured checks
 
@@ -152,7 +153,7 @@ Defaults from `_profile_SetDefault` (`scripts/lib/profile.script` 7-62): `[scrip
 ## Open questions
 
 - No "Single Player" menu exists in these scripts; confirm against a running install whether a launcher/store build adds one outside `menu.inc`. `[open]`
-- `UserProfileSaveMap` / load / delete, save-file format, snapshot format and profile storage location are engine-side and not in `scripts/`. `[open]`
+- `UserProfileSaveMap` / load / delete, save-file format, snapshot format and the contents of `profile.cfg`/`profile.dat`/replay files are engine-side and not decoded. Binary strings locate profile storage at `.\data\profiles\` (`profile.cfg`, `profile.dat`) and replays at `replays\` [exe]. `[open]`
 - Exact settings dialog layout (columns, slider ranges, resolution values) was only skimmed; only gameplay/sound defaults are recorded. `[open]`
 - Whether `_gui_CreateInputBox` filters characters in save names/length and whether `ShowProfile` is reachable from a single-player menu button are not traced. `[open]`
 - `bShowPause` and `bShowMiniMap` have no visible controls in `showsettings.inc`; where they are edited (if anywhere) is unknown. `[open]`
@@ -167,5 +168,5 @@ First playable shell (rough, `MainMenu.cs`, `GameShell.cs`, `SkirmishGame.cs`, `
 | Main menu | `MainMenu`: the original's `mainmenu_art` and `logo_small` pictures, buttons New Game (last lobby settings, new random map), Load Game, Skirmish Editor (the Custom Game lobby), Quit. Asks for the Cossacks 3 folder when it finds none | Campaign, Multiplayer, Tutorial, Encyclopedia, Settings, Profile, version/news strip, original button art (plain IMGUI buttons in the original's text colour) |
 | Custom Game lobby ("Skirmish Editor") | Player rows (you + up to 7 AI, None/Normal/Hard/Very Hard/Impossible), Season, Map Shape, Terrain Type, Starting Resources, Minerals, Map Size, seed and "new random map every game"; choices remembered in PlayerPrefs like the profile's `custommap` | Per-slot nation, team and colour (one nation, no teams in the sim), AI difficulty (stored, not used), Additional Options (start options, peace time, population limit ...), game speed list |
 | In-game Game Menu | Esc (when not placing) or F10: Continue, Save Game, Load Game, Exit to Main Menu (confirm), Quit to Desktop; pauses the game | Settings, Surrender, Send resources, Statistics; pause overlay text; Space-pause still works without a label |
-| Load/Save dialog | Saves in `<persistentDataPath>/saves/*.hsav`: lobby options + tick + every human order (`SkirmishSave`); loading regenerates the map and replays the orders (a checksum tells when the sim rules changed) | Autosave every 450 s, replays list, save screenshots/thumbnails, saves surviving a sim change |
+| Load/Save dialog | Saves in `<persistentDataPath>/saves/*.hsav`: lobby options + tick + every human order (`SkirmishSave`); loading regenerates the map and replays the orders (a checksum tells when the sim rules changed) | Autosave every 450 s, replays list, save screenshots/thumbnails, saves surviving a sim change; original profile/save storage strings are `.\data\profiles\` (`profile.cfg`, `profile.dat`) and `replays\` [exe] (formats open) |
 | End-game dialog | "Victory!"/"Defeat" box with a Main Menu button | Statistics pages |
