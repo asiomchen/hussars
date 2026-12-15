@@ -90,6 +90,7 @@ namespace Hussars.Game
         private readonly HashSet<string> _missing = new HashSet<string>();
 
         private string _loading = "Starting...";
+        private float _progress = 0.02f;   // 0..1, drawn as the loading bar; the import and map generation are one blocking step, so the bar jumps after them
 
         private System.Collections.IEnumerator Start()
         {
@@ -110,6 +111,7 @@ namespace Hussars.Game
             var watch = System.Diagnostics.Stopwatch.StartNew();
             var resume = GameShell.Load;
             _loading = resume != null ? "Reading the game data and rebuilding the saved game..." : "Reading the game data and generating the map...";
+            _progress = 0.1f;
             yield return null;
             var data = GameImporter.Import(_install);
             var same = true;
@@ -127,6 +129,7 @@ namespace Hussars.Game
             var map = _game.Map.Terrain;
             Debug.Log($"[Hussars] skirmish {options.Terrain} {map.Width}x{map.Height}, {_game.Players} players, seed {options.Seed}: set up in {watch.Elapsed.TotalSeconds:0.0}s");
 
+            _progress = 0.45f;
             _loading = "Building the terrain...";
             yield return null;
             MapLandscape.Build(map, _install, _game.Options.Winter ? "Winter" : "Summer");
@@ -139,14 +142,18 @@ namespace Hussars.Game
             _fog.AutoRefresh = false;   // the skirmish fills Sources from the human player's units each 0.1 s
             _minimap = _rig.gameObject.AddComponent<Minimap>();
             _minimap.Init(map.Width, map.Height);
+            _minimap.enabled = false;   // on again when ready
             var pc = ColourOf(_game.Human);
             _minimap.FrameColor = new Color(pc.x, pc.y, pc.z, 1);
+            _progress = 0.8f;
             _loading = "Placing trees and buildings...";
             yield return null;
             DrawScenery();
             SyncFields();
+            _progress = 1f;
             _loading = "";
             Debug.Log($"[Hussars] skirmish drawn: {_scenery.Sum(s => s.Value.Count)} scenery entities");
+            _hud.enabled = _input.enabled = _minimap.enabled = true;
             _ready = true;
             if (_loadWarning.Length > 0) _loadWarningUntil = Time.realtimeSinceStartup + 8;
         }
@@ -176,6 +183,7 @@ namespace Hussars.Game
             var icons = UiIcons.Load(_install);
             _input.Init(_game, cam, icons, _install);
             _hud.ResourceIcon = t => icons.Resource(t, out var ic) ? ic : (UiIcons.Icon?)null;
+            _hud.enabled = _input.enabled = false;   // off while loading, so the loading screen is not drawn over the HUD
         }
 
         // ---- what to draw ----
@@ -215,7 +223,9 @@ namespace Hussars.Game
             var scale = Read(@"DefaultScale\s*\.X\s*=\s*(-?[\d.]+)", float.NaN);
             if (float.IsNaN(scale))
                 scale = Read(@"DefaultScale\s*:\s*struct\.begin\s*\{?[^}]*?\bX\s*=\s*(-?[\d.]+)", building ? 0.5f : 1f);
-            return (scale, Read(@"DefaultRollAngle\s*=\s*(-?[\d.]+)", 0));
+            // The roll is counter-clockwise in the engine's Z-up frame; the (x, y, z) -> (x, z, y) mirror into Unity reverses rotations, so the yaw is its negative
+            // (checked on the exit points: with +roll the Poland hall's tower lands beside the exit, with -roll behind it, as in the original).
+            return (scale, building ? 90 - Read(@"DefaultRollAngle\s*=\s*(-?[\d.]+)", 0) : 0);
         }
 
         private Entity[] Spawn(Prototype p, float3 position, float yawDegrees, float scale, float4 colour, float phase)
@@ -780,6 +790,11 @@ namespace Hussars.Game
             {
                 var style = new GUIStyle(GUI.skin.label) { fontSize = 28, alignment = TextAnchor.MiddleCenter, normal = { textColor = new Color(1f, 0.86f, 0.67f) } };
                 GUI.Label(new Rect(0, 0, Screen.width, Screen.height), _loading, style);
+                var bar = new Rect(Screen.width * 0.25f, Screen.height * 0.5f + 40, Screen.width * 0.5f, 14);
+                var old = GUI.color;
+                GUI.color = new Color(0.25f, 0.2f, 0.15f); GUI.DrawTexture(bar, Texture2D.whiteTexture);
+                GUI.color = new Color(1f, 0.86f, 0.67f); GUI.DrawTexture(new Rect(bar.x + 2, bar.y + 2, (bar.width - 4) * Mathf.Clamp01(_progress), bar.height - 4), Texture2D.whiteTexture);
+                GUI.color = old;
                 return;
             }
             if (_loadWarning.Length > 0 && Time.realtimeSinceStartup < _loadWarningUntil)

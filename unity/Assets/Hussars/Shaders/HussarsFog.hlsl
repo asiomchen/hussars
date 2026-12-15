@@ -8,12 +8,15 @@ TEXTURE2D(_FogTex); SAMPLER(sampler_FogTex);
 float4 _FogRect;
 float _HussarsMinimapView;
 
-// Engine defaults: no PCF/AA smoothing; the texture's bilinear sample is the per-cell fade value.
+// The engine fog edge is soft and ragged (seen in play); one texel per tile bilinear alone shows tile-sized steps, so the edge is a 4-tap blur plus smoothstep. shortcut: not the engine's own filter (unknown), tune by eye against the original.
 half HussarsFogVisibility(float3 positionWS)
 {
     if (_FogRect.z == 0) return 1;
     float2 uv = (positionWS.xz - _FogRect.xy) * _FogRect.zw;
-    return SAMPLE_TEXTURE2D_LOD(_FogTex, sampler_FogTex, uv, 0).r;
+    float2 t = abs(_FogRect.zw) * 0.6;   // 0.6 texel
+    half v = SAMPLE_TEXTURE2D_LOD(_FogTex, sampler_FogTex, uv + float2(t.x, t.y), 0).r + SAMPLE_TEXTURE2D_LOD(_FogTex, sampler_FogTex, uv + float2(-t.x, t.y), 0).r
+           + SAMPLE_TEXTURE2D_LOD(_FogTex, sampler_FogTex, uv + float2(t.x, -t.y), 0).r + SAMPLE_TEXTURE2D_LOD(_FogTex, sampler_FogTex, uv + float2(-t.x, -t.y), 0).r;
+    return smoothstep(0.0h, 1.0h, v * 0.25h);
 }
 
 // Scalar visibility for flat sprites (selection rings, effect quads): they fade under fog.

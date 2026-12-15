@@ -476,13 +476,14 @@ namespace Hussars.Game
             if (_lineMaterial == null || _selected.Count == 0) return;
             _lineMaterial.SetPass(0);   // Internal-Colored blends by default
             GL.PushMatrix();
-            GL.LoadPixelMatrix();
+            GL.LoadPixelMatrix(0, Screen.width, Screen.height, 0);   // GUI space: origin top-left, so screen points need y flipped (h - y)
+            var flip = Screen.height;
             GL.Begin(GL.LINES);
             const int segments = 28;
             foreach (var u in _selected)
             {
                 var radius = 0.5f;
-                GL.Color(new Color(1, 1, 1, u.Type.IsBuilding ? 0.7f : 0.4f));   // soft: the original ring is thin against the ground
+                GL.Color(u.Type.IsBuilding ? new Color(1, 0.85f, 0.1f, 0.8f) : new Color(1, 0.85f, 0.1f, 0.9f));   // yellow in play (seen 2026-12-15), although refunit.prop says white
                 if (u.Type.IsBuilding)
                 {
                     radius = 1.5f;
@@ -498,7 +499,7 @@ namespace Hussars.Game
                     var s = _camera.WorldToScreenPoint(new Vector3(x, _map.HeightAt(x, z) + 0.05f, z));
                     if (i > 0 && s.z > 0 && previous.z > 0)
                     {
-                        GL.Vertex3(previous.x, previous.y, 0); GL.Vertex3(s.x, s.y, 0);
+                        GL.Vertex3(previous.x, flip - previous.y, 0); GL.Vertex3(s.x, flip - s.y, 0);
                     }
                     previous = s;
                 }
@@ -514,7 +515,7 @@ namespace Hussars.Game
                     var a = _camera.WorldToScreenPoint(new Vector3(b.RallyX - dx, _map.HeightAt(b.RallyX - dx, b.RallyZ - dz) + 0.05f, b.RallyZ - dz));
                     var c = _camera.WorldToScreenPoint(new Vector3(b.RallyX + dx, _map.HeightAt(b.RallyX + dx, b.RallyZ + dz) + 0.05f, b.RallyZ + dz));
                     if (a.z <= 0 || c.z <= 0) continue;
-                    for (var w = -1; w <= 1; w++) { GL.Vertex3(a.x + w, a.y, 0); GL.Vertex3(c.x + w, c.y, 0); }   // three px thick
+                    for (var w = -1; w <= 1; w++) { GL.Vertex3(a.x + w, flip - a.y, 0); GL.Vertex3(c.x + w, flip - c.y, 0); }   // three px thick
                 }
             }
             GL.End();

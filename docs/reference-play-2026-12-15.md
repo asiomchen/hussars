@@ -46,3 +46,10 @@ Next: play it by hand, or run the editor batch (`SkirmishRun.Batch`) with a scri
 ## Screenshots (local only, the game's art, not committed)
 
 `build/references/c3-poland-2026-12-15/`: 01 start, 02-03 peasant selection and panel, 04-08 Poland town hall (ghost, built, zoom, selected, centre panel), 09-12 move order at 0 s, 2 s, 5 s and arrival block. Put the same shots from our build in `build/references/hussars-poland-<date>/` with the same numbers to compare side by side.
+
+## Town hall rotation: cause and change (unverified on screen)
+
+- Exit points in `objcustom.cfg` are unrotated offsets (docs/behavior/buildings.md), so the building's front faces its last exit point: Poland (+1.68, +1.68), the diagonal most nations use. In the original the Poland tower stands behind the front, so the tower direction after the roll should be opposite the exit.
+- Mesh (Z-up) tower offset of `polcen.osm` is +1.05 on mesh y; with roll 135 and Unity's `RotateY(+roll)` the tower ends 91 degrees off the exit (beside it); with `RotateY(-roll)` it ends 179 degrees off (behind). Pol, Pie, Spa and Pru (all roll 135, exit (k, k)) agree. Other nations' towers are not a reliable front marker, so this is one clear case plus theory, not a full proof.
+- Theory: the importer maps game (x, y, z) to Unity (x, z, y), a mirror; a mirror reverses rotation direction, so the engine's roll must be applied negated. Units already negate their facing (`270 - facing`); buildings did not.
+- Change: `SkirmishGame.ScaleAndYaw` now returns `-DefaultRollAngle` (ghost and placed buildings share it). Map-placed buildings use the map's own quaternion and are untouched. Check in play: Poland hall tower at the back, arcade towards the camera; other nations' buildings also turn by 90 degrees (45 vs 135 pairs swap), look at barracks and houses too.
