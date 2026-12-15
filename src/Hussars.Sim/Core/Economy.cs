@@ -42,6 +42,8 @@ namespace Hussars.Sim
         public float ProductionFactor { get; set; } = 1;
         /// <summary>True for a computer player (TPlayer.bai); the capture die rolls and new-owner peasant rule use it.</summary>
         public bool IsAi { get; set; }
+        /// <summary>Population cap from the lobby's Limit of population; 0 = unlimited.</summary>
+        public int UnitLimit { get; set; }
         /// <summary>Internal difficulty 0..4 (gc_player_difficulty_*); capture treats below 3 (VeryHard) as easy.</summary>
         public int Difficulty { get; set; } = 4;
         internal readonly int[] IncomeRem = new int[Count], ConsumeRem = new int[Count];
@@ -71,6 +73,8 @@ namespace Hussars.Sim
         public bool IsField { get; internal set; }
         /// <summary>For a field: false while it grows or rests (peasants skip it).</summary>
         public bool Ripe { get; internal set; } = true;
+        /// <summary>Field visual stage: 1..4 growing, 0 ripe, 5/6 damaged, 7 stubble/resting (env/ontagstates.inc).</summary>
+        public int Stage { get; internal set; }
         internal bool Blocks;        // this node currently holds a dynamic block on its half-tile cell
         internal bool Resting;       // hit points ran out: it comes back as a seedling after the rest time
         internal float ChangedAt;    // timetransormlast: game time of its last stage change
@@ -204,11 +208,11 @@ namespace Hussars.Sim
                 var hp = 10000000;   // stone never runs out
                 if (type == PlayerState.Wood)
                 {
-                    var rnd = _rng.Next();
-                    hp = rnd > 0.8 ? (int)Math.Floor(8000 * (1 + _rng.Next()))
-                        : rnd > 0.65 ? (int)Math.Floor(125 * (1 + _rng.Next() * 4))
+                    var rnd = _random.NextFloat();
+                    hp = rnd > 0.8 ? (int)Math.Floor(8000 * (1 + _random.NextFloat()))
+                        : rnd > 0.65 ? (int)Math.Floor(125 * (1 + _random.NextFloat() * 4))
                         : rnd < 0.2 ? 10
-                        : (int)Math.Floor(10 + rnd * (0.5 + _rng.Next() * 0.5) * 100);
+                        : (int)Math.Floor(10 + rnd * (0.5 + _random.NextFloat() * 0.5) * 100);
                 }
                 AddResource(type, o.X, o.Z, hp);
                 n++;
@@ -220,6 +224,7 @@ namespace Hussars.Sim
         public Unit? Found(UnitType type, int player, float x, float z)
         {
             var pl = Player(player);
+            if (!RuleAllows(type)) return null;
             var cost = Cost(type, player);
             if (!pl.CanPay(cost)) return null;
             pl.Pay(cost);
@@ -244,7 +249,9 @@ namespace Hussars.Sim
         {
             if (!building.Built || building.Dead) return false;
             var pl = Player(building.Player);
+            if (!RuleAllows(type)) return false;
             if (pl.EnabledUnits != null && !pl.EnabledUnits.Contains(type.Sid)) return false;   // not yet unlocked by an enableunit upgrade
+            if (pl.UnitLimit > 0 && pl.FarmUsed >= Math.Min(pl.Farm, pl.UnitLimit)) return false;
             var cost = Cost(type, building.Player);
             if (!pl.CanPay(cost)) return false;
             pl.Pay(cost);
@@ -263,10 +270,20 @@ namespace Hussars.Sim
                 foreach (var v in _units) if (v.Player == player && SameType(v.Type, type) && !v.Dead) count++;
                 mult = Math.Min(20000, Math.Pow(type.CostPercent / 100, count));
             }
+            var cannon = CannonMode == 2 && IsArtillery(type);
             var cost = new int[PlayerState.Count];
-            for (var i = 0; i < Math.Min(type.Price.Length, cost.Length); i++) cost[i] = (int)Math.Floor(type.Price[i] * mult);
+            for (var i = 0; i < Math.Min(type.Price.Length, cost.Length); i++) cost[i] = (int)Math.Floor(type.Price[i] * mult * (cannon ? 10 : 1));
             return cost;
         }
+
+        /// <summary>Lobby Cannons and Market/Dip restrictions (docs/ui/lobby.md).</summary>
+        private bool RuleAllows(UnitType type) =>
+            !(CannonMode == 1 && IsCannonOrTower(type))
+            && !((MarketMode == 1 || MarketMode == 3) && type.Usage == 32)   // gc_obj_usage_dipcenter
+            && !((MarketMode == 2 || MarketMode == 3) && type.BMarket);
+
+        private static bool IsArtillery(UnitType type) => type.BArtillery || type.Usage == 9 || type.Usage == 10 || type.Usage == 18;
+        private static bool IsCannonOrTower(UnitType type) => IsArtillery(type) || (type.IsBuilding && type.Weapons.Count > 0);
 
         private void ClearJob(Unit u)
         {
@@ -362,7 +379,7 @@ namespace Hussars.Sim
             }
             var t = b.Target;
             if (t == null) return;
-            if (t.Dead || t.Player == b.Player) { b.Target = null; return; }
+            if (t.Dead || AreAllies(b.Player, t.Player) || IsPeace) { b.Target = null; return; }
             float dx = t.X - b.X, dz = t.Z - b.Z, dist = (float)Math.Sqrt(dx * dx + dz * dz);
             var w = PickWeapon(b.Type, dist, t.Type.Mmask);
             if (w == null || dist < w.RangeMin || dist >= w.RangeMax || b.AttackDelay > 0 || !Player(b.Player).CanPay(w.Cost)) return;
@@ -379,7 +396,9 @@ namespace Hussars.Sim
             StepResearch(b);
             if (b.Queue == null || b.Queue.Count == 0) return;
             var pl = Player(b.Player);
-            if (pl.FarmUsed >= pl.Farm) return;   // bFarmOk
+            var cap = pl.Farm;
+            if (pl.UnitLimit > 0) cap = Math.Min(cap, pl.UnitLimit);
+            if (pl.FarmUsed >= cap) return;   // bFarmOk (with the lobby's population limit)
             var type = TypeFor(b.Queue.Peek(), b.Player);   // train times and prices follow the player's upgrades
             b.TrainProgress += type.BuildTime > 0 ? Dt / type.BuildTime * pl.ProductionFactor : 1;
             if (b.TrainProgress < 1 - 1e-5f) return;   // float steps of Dt / buildtime fall just short of 1
@@ -562,7 +581,7 @@ namespace Hussars.Sim
                 float wx = px + x * c + z * s, wz = pz - x * s + z * c;
                 if ((wx - mill.X) * (wx - mill.X) + (wz - mill.Z) * (wz - mill.Z) < inner * inner) continue;
                 var f = AddResource(PlayerState.Food, wx, wz, 0);
-                f.IsField = true; f.Ripe = false; f.ChangedAt = Time;
+                f.IsField = true; f.Ripe = false; f.Stage = 1; f.ChangedAt = Time;
                 _fields.Add(f);
                 n++;
             }
@@ -577,17 +596,23 @@ namespace Hussars.Sim
             {
                 if (f.Resting)
                 {
-                    if (now - f.ChangedAt > FieldRestTime) { f.Resting = false; f.Ripe = false; f.ChangedAt = now; }
+                    f.Stage = 7;
+                    if (now - f.ChangedAt > FieldRestTime) { f.Resting = false; f.Ripe = false; f.Stage = 1; f.ChangedAt = now; }
                 }
                 else if (!f.Ripe)
                 {
-                    if (now - f.ChangedAt > FieldGrowTime) { f.Ripe = true; f.Hp = FieldMaxHp; f.ChangedAt = now; }
+                    if (now - f.ChangedAt > FieldGrowTime) { f.Ripe = true; f.Hp = FieldMaxHp; f.Stage = 0; f.ChangedAt = now; }
+                    else f.Stage = 1 + Math.Min(3, (int)((now - f.ChangedAt) / FieldGrowTime * 4));
                 }
-                else if (f.Hp < 0) { f.Ripe = false; f.Resting = true; f.ChangedAt = now; }
-                else if (f.Hp < FieldMaxHp && f.Hp >= 13000 && now - f.ChangedAt > FieldRestartTime)
+                else if (f.Hp < 0) { f.Ripe = false; f.Resting = true; f.Stage = 7; f.ChangedAt = now; }
+                else
                 {
-                    f.Hp = Math.Min(f.Hp + (int)Math.Floor(FieldMaxHp * _rng.Next() * 0.1), FieldMaxHp);
-                    f.ChangedAt = now;
+                    f.Stage = f.Hp < 5000 ? 6 : f.Hp < 13000 ? 5 : 0;
+                    if (f.Hp < FieldMaxHp && f.Hp >= 13000 && now - f.ChangedAt > FieldRestartTime)
+                    {
+                        f.Hp = Math.Min(f.Hp + (int)Math.Floor(FieldMaxHp * _random.NextFloat() * 0.1), FieldMaxHp);
+                        f.ChangedAt = now;
+                    }
                 }
             }
         }

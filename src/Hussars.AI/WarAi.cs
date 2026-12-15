@@ -72,12 +72,13 @@ namespace Hussars.AI
         /// <summary>_ai_ArmyMakeBattle, reduced: march to the nearest enemy building and attack what is there.</summary>
         private void MakeBattle(Army army)
         {
+            if (_world.IsPeace) return;
             float cx = army.Units.Average(u => u.X), cz = army.Units.Average(u => u.Z);
             Unit? target = null;
             var best = float.MaxValue;
             foreach (var e in _world.Units)
             {
-                if (e.Player == _player || e.Dead || e.Player < 0) continue;
+                if (_world.AreAllies(e.Player, _player) || e.Dead || e.Player < 0) continue;
                 if (e.Type.IsBuilding && !e.Built) continue;
                 float dx = e.X - cx, dz = e.Z - cz, d = dx * dx + dz * dz - (e.Type.IsBuilding ? 0 : -400f);   // buildings first, near units second
                 if (!e.Type.IsBuilding) d += 4000f;

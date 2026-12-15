@@ -24,6 +24,10 @@ namespace Hussars.Sim.MapGen
         public bool Desert { get; set; }
         /// <summary>Peasant unit type per player (index = player). Null or a missing entry places no peasants for that player.</summary>
         public IReadOnlyList<string?>? PeasantTypes { get; set; }
+        /// <summary>Lobby Allies: same-team players start at adjacent points when true.</summary>
+        public bool AlliesNearby { get; set; }
+        /// <summary>Resolved friendly team id per player (index = player), for <see cref="AlliesNearby"/>.</summary>
+        public IReadOnlyList<int>? Teams { get; set; }
 
         public static int MapWidth(int mapSize) => mapSize switch { 1 => 480, 2 => 640, 3 => 256, _ => 320 };
     }
@@ -549,16 +553,59 @@ namespace Hussars.Sim.MapGen
                 }
         }
 
-        /// <summary>The script's version 61+ branch without allied-nearby teams: every player draws a free point at random.</summary>
+        /// <summary>
+        /// The script's version 61+ start point branch: every player draws a free point at random, except with
+        /// <see cref="MapGenSettings.AlliesNearby"/> and teams where a player joins an already placed teammate at the nearest free point.
+        /// </summary>
         private void RandomStartingPoints(int plCount, int mines)
         {
             var remaining = Enumerable.Range(0, plCount).ToList();
+            var teams = _s.AlliesNearby ? _s.Teams : null;
             for (var i = 0; i < _s.Players; i++)
             {
                 if (remaining.Count == 0) throw new InvalidDataException($"terrain mask has {plCount} start points for {_s.Players} players");
                 _rng.Reset();
                 for (var j = 0; j <= i + 8; j++) _rng.Next();
-                var index = (int)Math.Floor(_rng.Next() * remaining.Count);
+                var roll = _rng.Next();
+                var index = (int)Math.Floor(roll * remaining.Count);
+                // Only the lobby's shared teams 1..4 cluster; unique pseudo-teams (1000+) and 0 are FFA and keep the old draw.
+                var team = teams != null && i < teams.Count && teams[i] >= 1 && teams[i] <= 4 ? teams[i] : 0;
+                if (team > 0)
+                {
+                    var best = double.MaxValue;
+                    var joined = false;
+                    for (var p = 0; p < i && p < teams!.Count; p++)
+                    {
+                        if (teams[p] != team) continue;
+                        joined = true;
+                        for (var k = 0; k < remaining.Count; k++)
+                        {
+                            var q = _startPos[remaining[k]];
+                            double dx = q.X - _playerStart[p].X, dy = q.Y - _playerStart[p].Z;
+                            var d = dx * dx + dy * dy;
+                            if (d < best) { best = d; index = k; }
+                        }
+                    }
+                    if (!joined)
+                    {
+                        // first player of a new team: pick among the free points farthest from already placed teams
+                        var separate = double.MinValue;
+                        var pick = index;
+                        for (var k = 0; k < remaining.Count; k++)
+                        {
+                            var q = _startPos[remaining[k]];
+                            var nearest = double.MaxValue;
+                            for (var p = 0; p < i && p < teams!.Count; p++)
+                            {
+                                if (teams[p] == team) continue;
+                                double dx = q.X - _playerStart[p].X, dy = q.Y - _playerStart[p].Z;
+                                nearest = Math.Min(nearest, dx * dx + dy * dy);
+                            }
+                            if (nearest > separate + 1e-9 || (Math.Abs(nearest - separate) <= 1e-9 && k == index)) { separate = nearest; pick = k; }
+                        }
+                        if (i > 0) index = pick;   // with no other team yet, keep the normal random pick
+                    }
+                }
                 var point = remaining[index];
                 remaining.RemoveAt(index);
                 var (px, py) = _startPos[point];

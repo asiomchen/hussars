@@ -12,9 +12,8 @@ using UnityEngine;
 namespace Hussars.Game
 {
     /// <summary>
-    /// The start screen (docs/ui/screens.md "Main menu", docs/ui/lobby.md): New Game starts with the last lobby choices, Skirmish Editor is the
-    /// original's Custom Game lobby, Load Game lists the saves. Drawn with IMGUI over the original's main-menu picture.
-    /// shortcut: no per-slot nation/team/colour (the sim plays one nation and has no teams).
+    /// The start screen (docs/ui/screens.md "Main menu", docs/ui/lobby.md): New Game opens the Custom Game lobby with the last choices,
+    /// Load Game lists the saves. Drawn with IMGUI over the original's main-menu picture.
     /// </summary>
     public sealed class MainMenu : MonoBehaviour
     {
@@ -27,10 +26,32 @@ namespace Hussars.Game
         private static readonly int[] SizeTags = { 3, 0, 1, 2 };   // MapSize: lobby tag of each size (docs/ui/lobby.md)
         private static readonly string[] Seasons = { "Summer", "Winter", "Desert", "Random" };
         private static readonly string[] Ais = { "None", "Normal", "Hard", "Very Hard", "Impossible" };
+
+        private static readonly string[] Speeds = { "Normal", "Fast", "Very Fast" };
+        private static readonly int[] PopLimits = { 0, 500, 750, 1000, 1500, 2200, 3000, 5000, 8000 };
+        private static readonly string[] PopLabels = { "Without limitation", "500", "750", "1000", "1500", "2200", "3000", "5000", "8000" };
+        private static readonly int[] PeaceMinutesList = { 0, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240 };
+        private static readonly string[] PeaceLabels = { "No Peace", "10 min", "15 min", "20 min", "30 min", "45 min", "60 min", "90 min", "120 min", "180 min", "240 min" };
+        private static readonly string[] Captures = { "Default", "No Capturing Peasants", "No Capturing Peasants or Centres", "Artillery Only" };
+        private static readonly string[] CannonsList = { "Default", "No Cannons, Towers and Walls", "Expensive Cannons" };
+        private static readonly string[] AlliesList = { "Default", "Nearby" };
+
+        // Fallback names for the load list and if the import cannot be read; EnsureNations replaces them with the install's playable nations.
+        private static readonly string[] NationSidsFallback =
+        {
+            "aus", "fra", "eng", "spa", "rus", "ukr", "pol", "swe", "pru", "ven", "tur", "alg", "net", "den", "por", "pie", "sax", "bav", "hun", "swi", "sco",
+        };
+        private static readonly string[] NationNamesFallback =
+        {
+            "Austria", "France", "England", "Spain", "Russia", "Ukraine", "Poland", "Sweden", "Prussia", "Venice", "Turkey", "Algeria",
+            "Netherlands", "Denmark", "Portugal", "Piedmont", "Saxony", "Bavaria", "Hungary", "Switzerland", "Scotland",
+        };
+
         private static readonly Color[] Slot =
         {
             new Color(0.2f, 0.4f, 0.95f), new Color(0.95f, 0.2f, 0.15f), new Color(0.2f, 0.8f, 0.3f), new Color(0.95f, 0.85f, 0.2f),
             new Color(0.7f, 0.3f, 0.9f), new Color(0.2f, 0.85f, 0.85f), new Color(0.95f, 0.55f, 0.15f), new Color(0.85f, 0.85f, 0.85f),
+            new Color(0.95f, 0.45f, 0.65f), new Color(0.55f, 0.75f, 0.2f), new Color(0.6f, 0.4f, 0.25f), new Color(0.15f, 0.55f, 0.5f),
         };
 
         private Page _page;
@@ -38,15 +59,20 @@ namespace Hussars.Game
         private Texture2D? _art, _logo, _panel;
         private GUIStyle? _button, _label, _title, _small;
         private SkirmishOptions _options = new SkirmishOptions();
-        private int[] _ai = new int[7];
+        private PlayerSlot[] _slots = new PlayerSlot[8];
         private string[] _terrains = Array.Empty<string>();
         private int _terrain, _season, _size = 1;
         private string _seed = "1";
         private bool _freshSeed = true;
+        private int _gameSpeed = 1, _popLimitIndex, _peaceIndex, _capture, _cannons, _allies;
         private string _installText = "";
         private string _message = "";
-        private Vector2 _scroll;
+        private Vector2 _scroll, _rulesScroll;
         private string? _deleteAsk;
+
+        private bool _nationsLoaded;
+        private string[] _nationSids = new[] { SkirmishOptions.RandomNation }.Concat(NationSidsFallback).ToArray();
+        private string[] _nationNames = new[] { "Random" }.Concat(NationNamesFallback).ToArray();
 
         private void Start()
         {
@@ -57,13 +83,41 @@ namespace Hussars.Game
             cam.backgroundColor = new Color(0.08f, 0.06f, 0.05f);
             _install = GameShell.Install();
             _terrains = GeneratorData.TerrainTypeNames.Concat(new[] { "Random" }).ToArray();
-            var (options, ai) = GameShell.LoadLobby();
-            _options = options; _ai = ai;
+
+            var options = GameShell.LoadLobby();
+            var fresh = (options.Slots == null || options.Slots.Length == 0) && (options.Difficulty == null || options.Difficulty.Length == 0);
+            if (fresh)
+            {
+                // docs/ui/lobby.md fresh profile: you + one Normal AI, Plain, Poor, Land, Normal size, Summer, Fast.
+                options.Relief = 0; options.Mines = 0; options.Resources = 0; options.Terrain = "Land"; options.MapSize = 0;
+                options.Nation = "eng"; options.Winter = false; options.Desert = false;
+                options.Rules = new SkirmishRules();
+                _slots = DefaultSlots();
+                if (options.Seed <= 0) options.Seed = new System.Random().Next(1, 1000000);
+            }
+            else
+            {
+                _slots = LoadSlots(options);
+            }
+            if (options.Rules == null) options.Rules = new SkirmishRules();
+            options.Slots = _slots;
+            _options = options;
+
             _seed = options.Seed.ToString();
             _terrain = Mathf.Max(0, Array.FindIndex(_terrains, t => t.Equals(options.Terrain, StringComparison.OrdinalIgnoreCase)));
             if (int.TryParse(options.Terrain, out var number)) _terrain = Mathf.Clamp(number, 0, _terrains.Length - 1);
             _season = options.Desert ? 2 : options.Winter ? 1 : 0;
-            _size = Mathf.Max(0, Array.IndexOf(SizeTags, options.MapSize));
+            var size = Array.IndexOf(SizeTags, options.MapSize);
+            _size = size >= 0 ? size : 1;
+
+            var rules = options.Rules;
+            _gameSpeed = Mathf.Clamp(rules.GameSpeed, 0, Speeds.Length - 1);
+            _popLimitIndex = Mathf.Max(0, Array.IndexOf(PopLimits, rules.PopulationLimit));
+            _peaceIndex = Mathf.Max(0, Array.IndexOf(PeaceMinutesList, rules.PeaceMinutes));
+            _capture = Mathf.Clamp(rules.Capture, 0, Captures.Length - 1);
+            _cannons = Mathf.Clamp(rules.Cannons, 0, CannonsList.Length - 1);
+            _allies = Mathf.Clamp(rules.AlliesNearby, 0, AlliesList.Length - 1);
+
             if (_install != null) LoadArt(_install);
             // scripted runs: HUSSARS_MENU = lobby | load | start
             switch (Environment.GetEnvironmentVariable("HUSSARS_MENU"))
@@ -72,6 +126,45 @@ namespace Hussars.Game
                 case "load": _page = Page.Load; break;
                 case "start": if (_install != null) StartGame(); break;
             }
+        }
+
+        private static PlayerSlot[] DefaultSlots()
+        {
+            var slots = new PlayerSlot[8];
+            for (var i = 0; i < 8; i++)
+                slots[i] = new PlayerSlot { Exists = i < 2, Difficulty = 0, Nation = "eng", Team = 0, Colour = i };
+            return slots;
+        }
+
+        private static PlayerSlot[] LoadSlots(SkirmishOptions options)
+        {
+            var slots = new PlayerSlot[8];
+            for (var i = 0; i < 8; i++)
+                slots[i] = new PlayerSlot { Exists = i == 0, Difficulty = 0, Nation = "eng", Team = 0, Colour = i };
+            if (options.Slots != null && options.Slots.Length > 0)
+            {
+                for (var i = 0; i < 8 && i < options.Slots.Length; i++)
+                {
+                    var src = options.Slots[i];
+                    if (src == null) continue;
+                    slots[i].Exists = i == 0 || src.Exists;
+                    slots[i].Difficulty = Mathf.Clamp(src.Difficulty, 0, 3);
+                    slots[i].Nation = string.IsNullOrEmpty(src.Nation) ? "eng" : src.Nation;
+                    slots[i].Team = Mathf.Clamp(src.Team, 0, 4);
+                    slots[i].Colour = Mathf.Clamp(src.Colour, 0, 11);
+                }
+                return slots;
+            }
+            // Lobby saved before the slot contract: one nation for all, difficulties per compacted player.
+            slots[0].Nation = string.IsNullOrEmpty(options.Nation) ? "eng" : options.Nation;
+            var players = Mathf.Clamp(options.Players, 1, 8);
+            for (var i = 1; i < players; i++)
+            {
+                slots[i].Exists = true;
+                slots[i].Difficulty = options.Difficulty != null && i < options.Difficulty.Length ? Mathf.Clamp(options.Difficulty[i], 0, 3) : 0;
+                slots[i].Nation = slots[0].Nation;
+            }
+            return slots;
         }
 
         private void LoadArt(GameInstall install)
@@ -141,7 +234,13 @@ namespace Hussars.Game
             _installText = GUI.TextField(new Rect(r.x + 24, r.y + 140, r.width - 48, 30), _installText, new GUIStyle(GUI.skin.textField) { fontSize = 16 });
             if (GUI.Button(new Rect(r.x + 24, r.y + 190, 180, 44), "Use this folder", _button))
             {
-                if (GameShell.SetInstall(_installText)) { _install = GameShell.Install(); if (_install != null) LoadArt(_install); _message = ""; }
+                if (GameShell.SetInstall(_installText))
+                {
+                    _install = GameShell.Install();
+                    if (_install != null) LoadArt(_install);
+                    _nationsLoaded = false;
+                    _message = "";
+                }
                 else _message = "That folder has no data\\scripts\\dmscript.global.";
             }
             if (GUI.Button(new Rect(r.xMax - 204, r.y + 190, 180, 44), "Quit", _button)) Quit();
@@ -156,17 +255,81 @@ namespace Hussars.Game
             if (_logo != null) GUI.DrawTexture(new Rect(x, 80, 300, 300 * _logo.height / _logo.width), _logo, ScaleMode.ScaleToFit);
             else GUI.Label(new Rect(x, 90, 300, 50), "Hussars", _title);
             var y = 330f;
-            if (GUI.Button(new Rect(x, y, 300, 56), "New Game", _button)) { StartGame(); }
+            if (GUI.Button(new Rect(x, y, 300, 56), "New Game", _button)) { _page = Page.Lobby; _scroll = Vector2.zero; _rulesScroll = Vector2.zero; }
             y += 70;
-            if (GUI.Button(new Rect(x, y, 300, 56), "Load Game", _button)) { _page = Page.Load; _scroll = Vector2.zero; }
-            y += 70;
-            if (GUI.Button(new Rect(x, y, 300, 56), "Skirmish Editor", _button)) _page = Page.Lobby;
+            if (GUI.Button(new Rect(x, y, 300, 56), "Load Game", _button)) { _page = Page.Load; _scroll = Vector2.zero; _deleteAsk = null; }
             y += 70;
             if (GUI.Button(new Rect(x, y, 300, 56), "Quit", _button)) Quit();
-            GUI.Label(new Rect(x, y + 80, 300, 70), "New Game starts with the last Skirmish Editor settings.", new GUIStyle(_small!) { wordWrap = true });
+            GUI.Label(new Rect(x, y + 80, 300, 70), "New Game opens the Custom Game lobby. Load Game continues a saved skirmish.", new GUIStyle(_small!) { wordWrap = true });
         }
 
         // ---- the lobby
+
+        private void EnsureNations()
+        {
+            if (_nationsLoaded) return;
+            _nationsLoaded = true;
+            if (_install == null) return;
+            try
+            {
+                var data = GameImporter.Import(_install);
+                var playable = SkirmishOptions.PlayableNations(data);
+                if (playable.Count == 0) return;
+                _nationSids = new[] { SkirmishOptions.RandomNation }.Concat(playable.Select(n => n.Sid)).ToArray();
+                _nationNames = new[] { "Random" }.Concat(playable.Select(n => string.IsNullOrEmpty(n.Name) ? n.Sid : n.Name!)).ToArray();
+            }
+            catch (Exception e) { Debug.LogWarning("[Hussars] playable nations not loaded: " + e.Message); }
+        }
+
+        private int NationIndex(string? nation)
+        {
+            if (!string.IsNullOrEmpty(nation))
+                for (var i = 1; i < _nationSids.Length; i++)
+                    if (_nationSids[i].Equals(nation, StringComparison.OrdinalIgnoreCase)) return i;
+            return 0;
+        }
+
+        private string NationLabel(string? nation) => _nationNames[NationIndex(nation)];
+
+        private void CycleNation(int row, int delta)
+        {
+            var index = NationIndex(_slots[row].Nation);
+            index = (index + delta + _nationSids.Length) % _nationSids.Length;
+            _slots[row].Nation = index == 0 ? SkirmishOptions.RandomNation : _nationSids[index];
+        }
+
+        private static int DifficultyTag(PlayerSlot slot) => !slot.Exists ? 0 : Mathf.Clamp(slot.Difficulty, 0, 3) + 1;
+
+        private void CycleDifficulty(int row, int delta)
+        {
+            var slot = _slots[row];
+            var tag = (DifficultyTag(slot) + delta + Ais.Length) % Ais.Length;
+            if (tag == 0)
+            {
+                slot.Exists = false;
+                slot.Difficulty = 0;
+                return;
+            }
+            var was = slot.Exists;
+            slot.Exists = true;
+            slot.Difficulty = tag - 1;
+            if (!was) { slot.Nation = "eng"; slot.Team = 0; slot.Colour = row; }
+        }
+
+        private void CycleColour(int row, int delta)
+        {
+            var slot = _slots[row];
+            var used = new bool[Slot.Length];
+            for (var i = 0; i < 8; i++)
+                if (i != row && _slots[i].Exists) used[Mathf.Clamp(_slots[i].Colour, 0, Slot.Length - 1)] = true;
+            var colour = Mathf.Clamp(slot.Colour, 0, Slot.Length - 1);
+            for (var n = 0; n < Slot.Length; n++)
+            {
+                colour = (colour + (delta < 0 ? Slot.Length - 1 : 1)) % Slot.Length;
+                if (!used[colour]) break;
+            }
+            slot.Colour = colour;
+        }
 
         private void Selector(Rect r, string label, string[] items, ref int index)
         {
@@ -176,55 +339,138 @@ namespace Hussars.Game
             if (GUI.Button(new Rect(r.xMax - 34, r.y, 34, r.height), ">", _button)) index = (index + 1) % items.Length;
         }
 
+        private void RowSelector(Rect r, string label, string[] items, ref int index)
+        {
+            GUI.Label(new Rect(r.x, r.y, 174, r.height), label, _label);
+            if (GUI.Button(new Rect(r.x + 178, r.y, 30, r.height), "<", _button)) index = (index + items.Length - 1) % items.Length;
+            GUI.Label(new Rect(r.x + 212, r.y, r.width - 244, r.height), items[Mathf.Clamp(index, 0, items.Length - 1)], new GUIStyle(_label!) { alignment = TextAnchor.MiddleCenter, fontSize = 14 });
+            if (GUI.Button(new Rect(r.xMax - 30, r.y, 30, r.height), ">", _button)) index = (index + 1) % items.Length;
+        }
+
+        private void Stepper(Rect r, string text, Action prev, Action next)
+        {
+            if (GUI.Button(new Rect(r.x, r.y, 24, r.height), "<", _button)) prev();
+            GUI.Label(new Rect(r.x + 26, r.y, r.width - 52, r.height), text, new GUIStyle(_label!) { alignment = TextAnchor.MiddleCenter, fontSize = 14 });
+            if (GUI.Button(new Rect(r.xMax - 24, r.y, 24, r.height), ">", _button)) next();
+        }
+
+        private static bool MouseIn(Rect r)
+        {
+            var scale = GUI.matrix.m00;
+            if (scale <= 0f) scale = 1f;
+            var m = Input.mousePosition;
+            return r.Contains(new Vector2(m.x / scale, (Screen.height - m.y) / scale));
+        }
+
+        private void ColourSwatch(Rect r, int row)
+        {
+            var slot = _slots[row];
+            var colour = Mathf.Clamp(slot.Colour, 0, Slot.Length - 1);
+            if (Event.current.type == EventType.MouseDown && Event.current.button == 1 && MouseIn(r))
+            {
+                CycleColour(row, -1);
+                Event.current.Use();
+            }
+            if (GUI.Button(r, "", GUIStyle.none)) CycleColour(row, 1);
+            if (Event.current.type == EventType.Repaint)
+            {
+                var old = GUI.color;
+                GUI.color = Slot[colour];
+                GUI.DrawTexture(r, Texture2D.whiteTexture);
+                GUI.color = old;
+            }
+        }
+
+        private void DisabledRow(Rect r, string label, string value)
+        {
+            GUI.Label(new Rect(r.x, r.y, 174, 30), label, _label);
+            var old = GUI.enabled;
+            GUI.enabled = false;
+            GUI.Button(new Rect(r.x + 178, r.y, r.width - 178, 30), value, _button);
+            GUI.enabled = old;
+            GUI.Label(new Rect(r.x + 180, r.y + 28, r.width - 180, 18), "(not available yet)", _small);
+        }
+
         private void LobbyPage(float w, float h)
         {
+            EnsureNations();
             var r = new Rect(w / 2 - 519, 60, 1038, 780);
             Panel(r);
-            GUI.Label(new Rect(r.x, r.y + 12, r.width, 44), "Skirmish Editor", _title);
+            GUI.Label(new Rect(r.x, r.y + 12, r.width, 44), "Custom Game", _title);
 
-            // players (left): you, then up to seven computer players
-            GUI.Label(new Rect(r.x + 30, r.y + 70, 120, 26), "Player", _small);
-            GUI.Label(new Rect(r.x + 230, r.y + 70, 120, 26), "Nation", _small);
-            GUI.Label(new Rect(r.x + 340, r.y + 70, 60, 26), "Team", _small);
-            GUI.Label(new Rect(r.x + 400, r.y + 70, 60, 26), "Colour", _small);
+            // players (left): you, then seven computer player rows
+            var rx = r.x + 22f;
+            var headerY = r.y + 68f;
+            GUI.Label(new Rect(rx, headerY, 154, 22), "Player", _small);
+            GUI.Label(new Rect(rx + 158, headerY, 146, 22), "Nation", _small);
+            GUI.Label(new Rect(rx + 308, headerY, 78, 22), "Team", _small);
+            GUI.Label(new Rect(rx + 394, headerY, 44, 22), "Colour", _small);
             for (var i = 0; i < 8; i++)
             {
-                var y = r.y + 100 + i * 52;
-                var row = new Rect(r.x + 24, y, 480, 44);
-                if (i == 0) GUI.Label(new Rect(row.x + 6, y, 200, 44), "Cossack (you)", _label);
+                var slot = _slots[i];
+                var rowY = r.y + 96 + i * 48;
+                var cellY = rowY + 3;
+                if (i == 0)
+                {
+                    GUI.Label(new Rect(rx, rowY, 154, 40), "Cossack (you)", _label);
+                }
                 else
                 {
-                    if (GUI.Button(new Rect(row.x, y + 6, 28, 32), "<", _button)) _ai[i - 1] = (_ai[i - 1] + Ais.Length - 1) % Ais.Length;
-                    GUI.Label(new Rect(row.x + 32, y, 130, 44), Ais[_ai[i - 1]], new GUIStyle(_label!) { alignment = TextAnchor.MiddleCenter });
-                    if (GUI.Button(new Rect(row.x + 164, y + 6, 28, 32), ">", _button)) _ai[i - 1] = (_ai[i - 1] + 1) % Ais.Length;
+                    var index = i;
+                    Stepper(new Rect(rx, cellY, 152, 34), Ais[DifficultyTag(slot)], () => CycleDifficulty(index, -1), () => CycleDifficulty(index, 1));
                 }
-                var alive = i == 0 || _ai[i - 1] > 0;
-                if (alive)
+                if (!slot.Exists) continue;
+                var nationRow = i;
+                Stepper(new Rect(rx + 158, cellY, 146, 34), NationLabel(slot.Nation), () => CycleNation(nationRow, -1), () => CycleNation(nationRow, 1));
+                var teamRow = i;
+                Stepper(new Rect(rx + 308, cellY, 78, 34), slot.Team > 0 ? slot.Team.ToString() : "-", () =>
                 {
-                    GUI.Label(new Rect(row.x + 206, y, 110, 44), "England", _label);
-                    GUI.Label(new Rect(row.x + 320, y, 50, 44), "-", _label);
-                    var old = GUI.color; GUI.color = Slot[i];
-                    GUI.DrawTexture(new Rect(row.x + 384, y + 10, 40, 24), Texture2D.whiteTexture);
-                    GUI.color = old;
-                }
+                    var s = _slots[teamRow];
+                    s.Team = (s.Team + 4) % 5;
+                }, () =>
+                {
+                    var s = _slots[teamRow];
+                    s.Team = (s.Team + 1) % 5;
+                });
+                ColourSwatch(new Rect(rx + 394, cellY + 4, 44, 26), i);
             }
-            GUI.Label(new Rect(r.x + 30, r.y + 524, 470, 60), "All players play England and fight each other for now: nations and teams are not wired into the simulation yet.", new GUIStyle(_small!) { wordWrap = true });
+            var count = _slots.Count(s => s.Exists);
+            GUI.Label(new Rect(rx, r.y + 490, 440, 70), $"{count} players. Click a colour to cycle forward through free colours, right-click to cycle back. Speed keys in game: + and -; Esc or F10: game menu.", new GUIStyle(_small!) { wordWrap = true });
 
             // map settings (right)
-            var sx = r.x + 540; var sw = r.width - 540 - 28; var sy = r.y + 70;
-            var line = 46f;
-            Selector(new Rect(sx, sy, sw, 36), "Season", Seasons, ref _season); sy += line;
-            Selector(new Rect(sx, sy, sw, 36), "Map Shape", _terrains, ref _terrain); sy += line;
-            var relief = _options.Relief; Selector(new Rect(sx, sy, sw, 36), "Terrain Type", Relief, ref relief); _options.Relief = relief; sy += line;
-            var res = _options.Resources; Selector(new Rect(sx, sy, sw, 36), "Starting Resources", Resources, ref res); _options.Resources = res; sy += line;
-            var mines = _options.Mines; Selector(new Rect(sx, sy, sw, 36), "Minerals", Minerals, ref mines); _options.Mines = mines; sy += line;
-            Selector(new Rect(sx, sy, sw, 36), "Map Size", Sizes, ref _size); sy += line;
-            GUI.Label(new Rect(sx, sy, 190, 36), "Map Seed", _label);
-            _seed = GUI.TextField(new Rect(sx + 200, sy + 2, 130, 32), _seed, 9, new GUIStyle(GUI.skin.textField) { fontSize = 16 });
-            if (GUI.Button(new Rect(sx + 340, sy, 110, 36), "Roll", _button)) _seed = new System.Random().Next(1, 1000000).ToString();
-            _freshSeed = GUI.Toggle(new Rect(sx + 200, sy + 42, 300, 28), _freshSeed, " New random map every game", new GUIStyle(GUI.skin.toggle) { fontSize = 16, normal = { textColor = _label!.normal.textColor }, onNormal = { textColor = _label.normal.textColor }, hover = { textColor = Color.white }, onHover = { textColor = Color.white } });
-            sy += 90;
-            GUI.Label(new Rect(sx, sy, sw, 100), "Players: " + (1 + _ai.Count(a => a > 0)) + "   Speed keys in game: + and -   Esc or F10: game menu", new GUIStyle(_small!) { wordWrap = true });
+            var sx = r.x + 470f; var sw = r.width - 470f - 24f; var sy = r.y + 66f;
+            var line = 40f;
+            Selector(new Rect(sx, sy, sw, 34), "Season", Seasons, ref _season); sy += line;
+            Selector(new Rect(sx, sy, sw, 34), "Map Shape", _terrains, ref _terrain); sy += line;
+            var relief = _options.Relief; Selector(new Rect(sx, sy, sw, 34), "Terrain Type", Relief, ref relief); _options.Relief = relief; sy += line;
+            var res = _options.Resources; Selector(new Rect(sx, sy, sw, 34), "Starting Resources", Resources, ref res); _options.Resources = res; sy += line;
+            var mines = _options.Mines; Selector(new Rect(sx, sy, sw, 34), "Minerals", Minerals, ref mines); _options.Mines = mines; sy += line;
+            Selector(new Rect(sx, sy, sw, 34), "Map Size", Sizes, ref _size); sy += line;
+            GUI.Label(new Rect(sx, sy, 190, 34), "Map Seed", _label);
+            _seed = GUI.TextField(new Rect(sx + 200, sy + 2, 130, 30), _seed, 9, new GUIStyle(GUI.skin.textField) { fontSize = 16 });
+            if (GUI.Button(new Rect(sx + 340, sy, 110, 34), "Roll", _button)) _seed = new System.Random().Next(1, 1000000).ToString();
+            _freshSeed = GUI.Toggle(new Rect(sx + 200, sy + 38, 320, 26), _freshSeed, " New random map every game", new GUIStyle(GUI.skin.toggle) { fontSize = 16, normal = { textColor = _label!.normal.textColor }, onNormal = { textColor = _label.normal.textColor }, hover = { textColor = Color.white }, onHover = { textColor = Color.white } });
+            sy += 72f;
+
+            GUI.Label(new Rect(sx, sy, sw, 20), "Additional Options", _small);
+            sy += 22f;
+            var view = new Rect(sx, sy, sw, r.yMax - 76f - 10f - sy);
+            var rowW = view.width - 20f;
+            const float contentH = 6 * 40f + 5 * 48f + 8f;
+            _rulesScroll = GUI.BeginScrollView(view, _rulesScroll, new Rect(0, 0, rowW, contentH));
+            var y = 0f;
+            RowSelector(new Rect(0, y, rowW, 34), "Game Speed", Speeds, ref _gameSpeed); y += 40f;
+            RowSelector(new Rect(0, y, rowW, 34), "Population Limit", PopLabels, ref _popLimitIndex); y += 40f;
+            RowSelector(new Rect(0, y, rowW, 34), "Peace Time", PeaceLabels, ref _peaceIndex); y += 40f;
+            RowSelector(new Rect(0, y, rowW, 34), "Capture", Captures, ref _capture); y += 40f;
+            RowSelector(new Rect(0, y, rowW, 34), "Cannons", CannonsList, ref _cannons); y += 40f;
+            RowSelector(new Rect(0, y, rowW, 34), "Allies", AlliesList, ref _allies); y += 40f;
+            DisabledRow(new Rect(0, y, rowW, 48), "Start Options", "Default"); y += 48f;
+            DisabledRow(new Rect(0, y, rowW, 48), "Balloon", "Default"); y += 48f;
+            DisabledRow(new Rect(0, y, rowW, 48), "18th Century", "Default"); y += 48f;
+            DisabledRow(new Rect(0, y, rowW, 48), "Market/Dip", "Default"); y += 48f;
+            DisabledRow(new Rect(0, y, rowW, 48), "Adviser", "Default");
+            GUI.EndScrollView();
 
             if (GUI.Button(new Rect(r.x + 24, r.yMax - 76, 220, 52), "Main Menu", _button)) _page = Page.Main;
             if (GUI.Button(new Rect(r.xMax - 244, r.yMax - 76, 220, 52), "Start Game", _button)) StartGame();
@@ -237,12 +483,43 @@ namespace Hussars.Game
             var o = _options;
             o.Seed = seed;
             o.Terrain = _terrain >= GeneratorData.TerrainTypeNames.Length ? GeneratorData.TerrainTypeNames[rng.Next(GeneratorData.TerrainTypeNames.Length)] : _terrains[_terrain];
-            o.Players = 1 + _ai.Count(a => a > 0);
+            var rows = new PlayerSlot[8];
+            for (var i = 0; i < 8; i++)
+            {
+                var s = _slots[i];
+                rows[i] = new PlayerSlot
+                {
+                    Exists = i == 0 || s.Exists,
+                    Difficulty = Mathf.Clamp(s.Difficulty, 0, 3),
+                    Nation = string.IsNullOrEmpty(s.Nation) ? "eng" : s.Nation,
+                    Team = Mathf.Clamp(s.Team, 0, 4),
+                    Colour = Mathf.Clamp(s.Colour, 0, 11),
+                };
+            }
+            o.Slots = rows;
+            var active = rows.Where(s => s.Exists).ToArray();
+            o.Players = active.Length;
             // lobby tag t (Normal=1 .. Impossible=4) is internal difficulty t-1, as in the original's FillComboBoxAIs; slot 0 is the human
-            o.Difficulty = new[] { 0 }.Concat(_ai.Where(a => a > 0).Select(a => a - 1)).ToArray();
+            o.Difficulty = active.Select((s, i) => i == 0 ? 0 : s.Difficulty).ToArray();
+            o.Nation = rows[0].Nation;
             o.MapSize = SizeTags[_size];
             var season = _season == 3 ? rng.Next(3) : _season;
             o.Winter = season == 1; o.Desert = season == 2;
+
+            var rules = o.Rules ?? new SkirmishRules();
+            rules.GameSpeed = Mathf.Clamp(_gameSpeed, 0, Speeds.Length - 1);
+            rules.PopulationLimit = PopLimits[Mathf.Clamp(_popLimitIndex, 0, PopLimits.Length - 1)];
+            rules.PeaceMinutes = PeaceMinutesList[Mathf.Clamp(_peaceIndex, 0, PeaceMinutesList.Length - 1)];
+            rules.Capture = Mathf.Clamp(_capture, 0, Captures.Length - 1);
+            rules.Cannons = Mathf.Clamp(_cannons, 0, CannonsList.Length - 1);
+            rules.AlliesNearby = Mathf.Clamp(_allies, 0, AlliesList.Length - 1);
+            // Disabled lobby rows keep their original defaults.
+            rules.StartUnits = 0;
+            rules.Balloon = 0;
+            rules.Century18 = 0;
+            rules.MarketDip = 0;
+            rules.Adviser = 1;
+            o.Rules = rules;
             return o;
         }
 
@@ -251,7 +528,7 @@ namespace Hussars.Game
         {
             if (_freshSeed) _seed = new System.Random().Next(1, 1000000).ToString();
             var play = Collect();
-            GameShell.SaveLobby(play, _ai);
+            GameShell.SaveLobby(play);
             GameShell.Play(play);
         }
         // ---- saved games
@@ -263,20 +540,26 @@ namespace Hussars.Game
             GUI.Label(new Rect(r.x, r.y + 12, r.width, 44), "Load Game", _title);
             var saves = GameShell.Saves();
             if (saves.Count == 0) GUI.Label(new Rect(r.x + 30, r.y + 90, r.width - 60, 40), "No saved games yet. Press Esc or F10 in a game and choose Save Game.", _label);
-            _scroll = GUI.BeginScrollView(new Rect(r.x + 20, r.y + 70, r.width - 40, r.height - 160), _scroll, new Rect(0, 0, r.width - 70, saves.Count * 74 + 4));
+            const float rowH = 98f;
+            _scroll = GUI.BeginScrollView(new Rect(r.x + 20, r.y + 70, r.width - 40, r.height - 160), _scroll, new Rect(0, 0, r.width - 70, saves.Count * rowH + 4));
             for (var i = 0; i < saves.Count; i++)
             {
                 var (path, save) = saves[i];
-                var y = i * 74;
-                GUI.Box(new Rect(0, y, r.width - 70, 68), "");
-                GUI.Label(new Rect(14, y + 4, 420, 30), save.Name, _label);
-                GUI.Label(new Rect(14, y + 34, 560, 28), $"{save.SavedAt:g}   {save.Minutes:0.0} min   {save.Options.Terrain}, {save.Options.Players} players, seed {save.Options.Seed}", _small);
-                if (GUI.Button(new Rect(r.width - 330, y + 12, 130, 44), "Load", _button)) GameShell.Resume(save);
+                var y = i * rowH;
+                var options = save.Options;
+                var slots = options.EffectiveSlots();
+                GUI.Box(new Rect(0, y, r.width - 70, rowH - 6), "");
+                GUI.Label(new Rect(14, y + 4, 430, 26), save.Name, _label);
+                GUI.Label(new Rect(14, y + 30, 430, 20), $"{save.SavedAt:g}   {save.Minutes:0.0} min", _small);
+                GUI.Label(new Rect(14, y + 48, 430, 20), $"{options.Terrain}, {slots.Length} players, seed {options.Seed}", _small);
+                var nations = string.Join("  ", slots.Select((s, p) => (p == 0 ? "You " : "AI ") + NationLabel(s.Nation) + (s.Team > 0 ? " (T" + s.Team + ")" : "")));
+                GUI.Label(new Rect(14, y + 66, 430, 20), nations, _small);
+                if (GUI.Button(new Rect(r.width - 330, y + 22, 130, 44), "Load", _button)) GameShell.Resume(save);
                 if (_deleteAsk == path)
                 {
-                    if (GUI.Button(new Rect(r.width - 190, y + 12, 110, 44), "Sure?", _button)) { File.Delete(path); _deleteAsk = null; }
+                    if (GUI.Button(new Rect(r.width - 190, y + 22, 110, 44), "Sure?", _button)) { GameShell.DeleteSave(path); _deleteAsk = null; }
                 }
-                else if (GUI.Button(new Rect(r.width - 190, y + 12, 110, 44), "Delete", _button)) _deleteAsk = path;
+                else if (GUI.Button(new Rect(r.width - 190, y + 22, 110, 44), "Delete", _button)) _deleteAsk = path;
             }
             GUI.EndScrollView();
             if (GUI.Button(new Rect(r.x + 24, r.yMax - 76, 220, 52), "Main Menu", _button)) _page = Page.Main;

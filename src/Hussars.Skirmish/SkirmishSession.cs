@@ -8,8 +8,47 @@ using Hussars.Sim.MapGen;
 
 namespace Hussars.Skirmish
 {
+    /// <summary>One row of the Custom Game player table. Slot 0 is the human; slots 1..7 are empty or a computer player.</summary>
+    public sealed class PlayerSlot
+    {
+        public bool Exists { get; set; }
+        /// <summary>Internal AI difficulty 0..4 (Easy..Impossible); the lobby's Normal..Impossible labels are 0..3.</summary>
+        public int Difficulty { get; set; }
+        /// <summary>Nation sid such as "eng", or <see cref="SkirmishOptions.RandomNation"/>.</summary>
+        public string Nation { get; set; } = "eng";
+        /// <summary>0 = no team (FFA, a unique pseudo-team per player), else 1..4.</summary>
+        public int Team { get; set; }
+        /// <summary>0..11 (docs/ui/lobby.md).</summary>
+        public int Colour { get; set; }
+    }
+
+    /// <summary>The lobby's Additional Options (docs/ui/lobby.md); 0 is the original default unless noted.</summary>
+    public sealed class SkirmishRules
+    {
+        public int StartUnits { get; set; }
+        public int PeaceMinutes { get; set; }
+        /// <summary>0 Default, 1 No Cannons/Towers/Walls, 2 Expensive Cannons (x10).</summary>
+        public int Cannons { get; set; }
+        /// <summary>0 Default, 1 No Capturing Peasants, 2 No Capturing Peasants or Centres, 3 Artillery Only.</summary>
+        public int Capture { get; set; }
+        /// <summary>0 Default, 1 No Dip. Center, 2 No Market, 3 Without both, 4 Expensive Mercenaries.</summary>
+        public int MarketDip { get; set; }
+        /// <summary>0 Without limitation, else 500..8000 (gc_mapsettings_limit).</summary>
+        public int PopulationLimit { get; set; }
+        /// <summary>0 Normal (0.7x), 1 Fast (1.0x, original profile default), 2 Very Fast (1.4x).</summary>
+        public int GameSpeed { get; set; } = 1;
+        /// <summary>0 Default, 1 Nearby (same-team start points adjacent).</summary>
+        public int AlliesNearby { get; set; }
+        public int Century18 { get; set; }
+        public int Balloon { get; set; }
+        public int Adviser { get; set; } = 1;
+    }
+
     public sealed class SkirmishOptions
     {
+        public const string RandomNation = "random";
+        private static readonly string[] HiddenNations = { "mis", "tat", "lit" };
+
         public int Seed { get; set; } = 1;
         /// <summary>A terrain type name from the generator ("Land", "Islands"...) or its number.</summary>
         public string Terrain { get; set; } = "Land";
@@ -27,14 +66,84 @@ namespace Hussars.Skirmish
         /// <summary>Internal AI difficulty (0..4, <see cref="Hussars.AI.AiDifficulty"/>) by player; the human's entry is unused, missing players play
         /// Easy, the lobby's "Normal" and the original's fresh default.</summary>
         public int[] Difficulty { get; set; } = Array.Empty<int>();
+        /// <summary>The lobby's 8 player rows when set (slot 0 is the human); empty falls back to <see cref="Players"/>/<see cref="Nation"/>.</summary>
+        public PlayerSlot[] Slots { get; set; } = Array.Empty<PlayerSlot>();
+        public SkirmishRules Rules { get; set; } = new SkirmishRules();
 
         public Hussars.AI.AiDifficulty DifficultyOf(int player) => (Hussars.AI.AiDifficulty)(player < Difficulty.Length ? Math.Clamp(Difficulty[player], 0, 4) : 0);
 
-        public string Encode() => string.Join(";", new object[] { Seed, Terrain, Players, MapSize, Nation, Desert ? 1 : 0, Winter ? 1 : 0, Relief, Mines, Resources, string.Concat(Difficulty) });
+        /// <summary>The existing slots in player order (slot 0 = human), built from the legacy fields when <see cref="Slots"/> is empty.</summary>
+        public PlayerSlot[] EffectiveSlots()
+        {
+            if (Slots != null && Slots.Length > 0)
+            {
+                var list = Slots.Where(s => s != null && s.Exists).ToList();
+                if (list.Count == 0) list.Add(new PlayerSlot { Exists = true, Nation = Nation });
+                return list.ToArray();
+            }
+            var players = Math.Max(1, Math.Min(8, Players));
+            var slots = new PlayerSlot[players];
+            slots[0] = new PlayerSlot { Exists = true, Nation = Nation, Colour = 0 };
+            for (var i = 1; i < players; i++)
+                slots[i] = new PlayerSlot { Exists = true, Nation = Nation, Difficulty = (int)DifficultyOf(i), Colour = i, Team = 0 };
+            return slots;
+        }
+
+        /// <summary>The nations the lobby offers: imported records with a name, without the hidden/missing ones (docs/ui/lobby.md).</summary>
+        public static List<NationData> PlayableNations(GameData data) =>
+            data.Nations.Where(n => !string.IsNullOrEmpty(n.Sid) && !string.IsNullOrEmpty(n.Name) && !HiddenNations.Contains(n.Sid) && n.Objects.Count > 0)
+                .OrderBy(n => n.Id).ToList();
+
+        public string Encode()
+        {
+            var slots = EffectiveSlots();
+            var legacy = string.Join(";", new object[] { Seed, Terrain, slots.Length, MapSize, Nation, Desert ? 1 : 0, Winter ? 1 : 0, Relief, Mines, Resources,
+                string.Concat(slots.Select((s, i) => i == 0 ? 0 : Math.Clamp(s.Difficulty, 0, 4))) });
+            var r = Rules ?? new SkirmishRules();
+            var rules = string.Join(";", new object[] { r.StartUnits, r.PeaceMinutes, r.Cannons, r.Capture, r.MarketDip, r.PopulationLimit, r.GameSpeed, r.AlliesNearby, r.Century18, r.Balloon, r.Adviser });
+            var rows = Slots != null && Slots.Length > 0 ? Slots : slots.Select(s => new PlayerSlot { Exists = true, Difficulty = s.Difficulty, Nation = s.Nation, Team = s.Team, Colour = s.Colour }).ToArray();
+            var slotText = string.Join("~", rows.Select(s => string.Join(":", new object[] { s.Exists ? 1 : 0, s.Difficulty, string.IsNullOrEmpty(s.Nation) ? "eng" : s.Nation, s.Team, s.Colour })));
+            return "2|" + legacy + "|" + rules + "|" + slotText;
+        }
 
         /// <summary>Reads <see cref="Encode"/>; null when the text is not from a version that wrote these fields. Text from before difficulty
         /// (ten fields) gets VeryHard for every bot, which is how those games played.</summary>
         public static SkirmishOptions? Decode(string? text)
+        {
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            try
+            {
+                if (text != null && text.StartsWith("2|", StringComparison.Ordinal))
+                {
+                    var parts = text.Split('|');
+                    if (parts.Length != 4) return null;
+                    var o = DecodeLegacy(parts[1]);
+                    if (o == null) return null;
+                    var rf = parts[2].Split(';');
+                    if (rf.Length == 11)
+                        o.Rules = new SkirmishRules
+                        {
+                            StartUnits = int.Parse(rf[0], inv), PeaceMinutes = int.Parse(rf[1], inv), Cannons = int.Parse(rf[2], inv), Capture = int.Parse(rf[3], inv),
+                            MarketDip = int.Parse(rf[4], inv), PopulationLimit = int.Parse(rf[5], inv), GameSpeed = int.Parse(rf[6], inv), AlliesNearby = int.Parse(rf[7], inv),
+                            Century18 = int.Parse(rf[8], inv), Balloon = int.Parse(rf[9], inv), Adviser = int.Parse(rf[10], inv),
+                        };
+                    var slots = new List<PlayerSlot>();
+                    foreach (var row in parts[3].Split(new[] { '~' }, StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        var s = row.Split(':');
+                        if (s.Length != 5 || (s[0] != "0" && s[0] != "1")) return null;
+                        slots.Add(new PlayerSlot { Exists = s[0] == "1", Difficulty = int.Parse(s[1], inv), Nation = s[2], Team = int.Parse(s[3], inv), Colour = int.Parse(s[4], inv) });
+                    }
+                    o.Slots = slots.ToArray();
+                    return o;
+                }
+                return DecodeLegacy(text);
+            }
+            catch (FormatException) { return null; }
+            catch (OverflowException) { return null; }
+        }
+
+        private static SkirmishOptions? DecodeLegacy(string? text)
         {
             var f = (text ?? "").Split(';');
             if (f.Length != 10 && f.Length != 11) return null;
@@ -42,6 +151,7 @@ namespace Hussars.Skirmish
             try
             {
                 var players = int.Parse(f[2], inv);
+                if (players < 1 || players > 8) return null;
                 return new SkirmishOptions
                 {
                     Seed = int.Parse(f[0], inv), Terrain = f[1], Players = players, MapSize = int.Parse(f[3], inv), Nation = f[4],
@@ -81,14 +191,20 @@ namespace Hussars.Skirmish
         private readonly bool[] _out;
         private List<OreSpot> _ores = new List<OreSpot>();
 
-        private SkirmishSession(World world, GeneratedMap map, TypeCatalog types, SkirmishOptions options)
+        private SkirmishSession(World world, GeneratedMap map, TypeCatalog[] catalogs, string[] nations, int[] teams, int[] colours, SkirmishOptions options)
         {
-            World = world; Map = map; Types = types; Options = options; _out = new bool[options.Players];
+            World = world; Map = map; Catalogs = catalogs; Types = catalogs[0]; Nations = nations; Teams = teams; Colours = colours; Options = options; _out = new bool[catalogs.Length];
         }
 
         public World World { get; }
         public GeneratedMap Map { get; }
+        /// <summary>The human player's catalog (HUD/input use this); <see cref="TypesFor"/> gives any player's.</summary>
         public TypeCatalog Types { get; }
+        public TypeCatalog[] Catalogs { get; }
+        public string[] Nations { get; }
+        public int[] Teams { get; }
+        public int[] Colours { get; }
+        public TypeCatalog TypesFor(int player) => Catalogs[Math.Clamp(player, 0, Catalogs.Length - 1)];
         public SkirmishOptions Options { get; }
         public int Human => 0;
         public UnitType Peasant { get; private set; } = null!;
@@ -101,51 +217,104 @@ namespace Hussars.Skirmish
         /// <summary>Game seconds per real second.</summary>
         public float Speed { get; set; } = 1;
         public SkirmishState State { get; private set; } = SkirmishState.Playing;
-        public int Players => Options.Players;
+        public int Players => Catalogs.Length;
 
         /// <summary>Sets up a game: map, resources, each player's starting peasants, a bot per computer player.</summary>
         public static SkirmishSession Create(GameInstall install, GameData data, SkirmishOptions options, GeneratedMap? map = null)
         {
-            var types = new TypeCatalog(data, options.Nation, System.IO.Path.Combine(install.DataDir, "objects"));
-            var peasant = types.First(o => !o.IsBuilding && TypeCatalog.UsageOf(o) == UnitType.UsagePeasant);
+            var slots = options.EffectiveSlots();
+            var playerCount = slots.Length;
+            var objectsDir = System.IO.Path.Combine(install.DataDir, "objects");
+            var playable = SkirmishOptions.PlayableNations(data);
+            var nationRng = new SimRandom(options.Seed);
+            var nations = new string[playerCount];
+            for (var p = 0; p < playerCount; p++)
+            {
+                var sid = slots[p].Nation;
+                if (string.IsNullOrEmpty(sid) || sid.Equals(SkirmishOptions.RandomNation, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (playable.Count > 0) sid = playable[Math.Min(playable.Count - 1, (int)Math.Floor(nationRng.Next() * playable.Count))].Sid;
+                    else sid = options.Nation;
+                }
+                if (!data.Nations.Any(n => n.Sid == sid)) sid = options.Nation;
+                nations[p] = sid;
+            }
+            var catalogs = nations.Select(nation => new TypeCatalog(data, nation, objectsDir)).ToArray();
+            var peasants = catalogs.Select(c => c.First(o => !o.IsBuilding && TypeCatalog.UsageOf(o) == UnitType.UsagePeasant)).ToArray();
             var named = Array.FindIndex(GeneratorData.TerrainTypeNames, x => x.Equals(options.Terrain, StringComparison.OrdinalIgnoreCase));
+            if (named < 0 && !int.TryParse(options.Terrain, out _))
+            {
+                var trng = new SimRandom(options.Seed + 17);
+                named = Math.Min(GeneratorData.TerrainTypeNames.Length - 1, (int)Math.Floor(trng.Next() * GeneratorData.TerrainTypeNames.Length));
+            }
+            var terrain = named >= 0 ? named.ToString() : options.Terrain;
+            var rules = options.Rules ?? new SkirmishRules();
+            var teams = new int[playerCount];
+            var colours = new int[playerCount];
+            for (var p = 0; p < playerCount; p++)
+            {
+                teams[p] = slots[p].Team > 0 && slots[p].Team <= 4 ? slots[p].Team : 1000 + p;   // unique pseudo-team for team '-'
+                colours[p] = Math.Clamp(slots[p].Colour, 0, 11);
+            }
             var settings = new MapGenSettings
             {
-                Seed = options.Seed, Players = options.Players, MapSize = options.MapSize, Desert = options.Desert, Winter = options.Winter,
-                TerrainType = named >= 0 ? named : int.Parse(options.Terrain), Relief = options.Relief, Mines = options.Mines,
-                PeasantTypes = Enumerable.Repeat<string?>(peasant.Sid, options.Players).ToList(),
+                Seed = options.Seed, Players = playerCount, MapSize = options.MapSize, Desert = options.Desert, Winter = options.Winter,
+                TerrainType = named >= 0 ? named : int.Parse(terrain), Relief = options.Relief, Mines = options.Mines,
+                PeasantTypes = peasants.Select(p => (string?)p.Sid).ToList(),
+                AlliesNearby = rules.AlliesNearby == 1, Teams = teams,
             };
             map ??= MapGenerator.Generate(GeneratorData.Load(install.Root), settings);   // a map generated before (same options) can be passed to skip the 10 s of generating
             var world = new World(options.Seed, PathGrid.FromCollision(map.Terrain.Width, map.Terrain.Height, map.Collision))
             {
                 Projectiles = ProjectileType.FromScript(data.Weapons),
             };
-            var session = new SkirmishSession(world, map, types, options)
+            world.CaptureMode = rules.Capture;
+            world.CannonMode = rules.Cannons;
+            world.MarketMode = rules.MarketDip;
+            world.PeaceUntil = Math.Max(0, rules.PeaceMinutes) * 60f;
+            world.SetTeams(teams);
+            var humanTypes = catalogs[0];
+            var session = new SkirmishSession(world, map, catalogs, nations, teams, colours, options)
             {
-                Peasant = peasant,
-                Centre = types.First(o => o.IsBuilding && TypeCatalog.UsageOf(o) == 3),
-                House = types.First(o => o.IsBuilding && TypeCatalog.UsageOf(o) == 2),
-                Mill = types.First(o => o.IsBuilding && TypeCatalog.UsageOf(o) == 1),
+                Peasant = peasants[0],
+                Centre = humanTypes.First(o => o.IsBuilding && TypeCatalog.UsageOf(o) == 3),
+                House = humanTypes.First(o => o.IsBuilding && TypeCatalog.UsageOf(o) == 2),
+                Mill = humanTypes.First(o => o.IsBuilding && TypeCatalog.UsageOf(o) == 1),
                 Formations = Formation.Load(install.Root),
+                Speed = rules.GameSpeed == 0 ? 0.7f : rules.GameSpeed == 2 ? 1.4f : 1f,
             };
             var ores = Hussars.AI.OreSpots.From(map.Objects.Select(o => (o.Type, o.X, o.Z)));
             session._ores = ores;
-            var aiNation = Hussars.AI.AiNation.FromScript(types.NationData.Country, sid => types.Has(sid) ? types.Get(sid) : null);
-            var upgrades = UpgradeTable.FromScript(types.NationData.Country);
-            for (var p = 0; p < options.Players; p++) world.SetUpgrades(p, upgrades, sid => types.Has(sid) ? types.Get(sid) : null);
+            var aiNations = new Dictionary<string, Hussars.AI.AiNation>();
+            var upgradeTables = new Dictionary<string, UpgradeTable>();
+            for (var p = 0; p < playerCount; p++)
+            {
+                var cat = catalogs[p];
+                if (!aiNations.TryGetValue(nations[p], out var aiNation)) aiNations[nations[p]] = aiNation = Hussars.AI.AiNation.FromScript(cat.NationData.Country, sid => cat.Has(sid) ? cat.Get(sid) : null);
+                if (!upgradeTables.TryGetValue(nations[p], out var upgrades)) upgradeTables[nations[p]] = upgrades = UpgradeTable.FromScript(cat.NationData.Country);
+                world.SetUpgrades(p, upgrades, sid => cat.Has(sid) ? cat.Get(sid) : null);
+                world.Player(p).UnitLimit = Math.Max(0, rules.PopulationLimit);
+            }
             world.AddMapResources(map.Objects);
             foreach (var o in map.Objects.Where(o => o.Category == "units" && o.Owner.StartsWith("player", StringComparison.Ordinal)))
-                world.Spawn(peasant, int.Parse(o.Owner.Substring(6)), o.X, o.Z);
-            for (var p = 0; p < options.Players; p++)
+            {
+                var p = int.Parse(o.Owner.Substring(6));
+                if (p >= 0 && p < playerCount) world.Spawn(peasants[p], p, o.X, o.Z);
+            }
+            for (var p = 0; p < playerCount; p++)
             {
                 Array.Fill(world.Player(p).Res, StartAmounts[Math.Max(0, Math.Min(3, options.Resources))]);
-                if (p != session.Human) session._bots.Add(new Hussars.AI.ProgressAi(world, p, map.Starts[p], aiNation, ores, options.DifficultyOf(p)));
+                if (p != session.Human)
+                {
+                    var difficulty = (Hussars.AI.AiDifficulty)Math.Clamp(slots[p].Difficulty, 0, 4);
+                    session._bots.Add(new Hussars.AI.ProgressAi(world, p, map.Starts[p], aiNations[nations[p]], ores, difficulty));
+                }
             }
             // initmapgen.inc: every human inherits the strongest AI difficulty on the map
             var maxDifficulty = 0;
             var anyBot = false;
-            for (var p = 0; p < options.Players; p++)
-                if (p != session.Human) { maxDifficulty = Math.Max(maxDifficulty, (int)options.DifficultyOf(p)); anyBot = true; }
+            for (var p = 0; p < playerCount; p++)
+                if (p != session.Human) { maxDifficulty = Math.Max(maxDifficulty, Math.Clamp(slots[p].Difficulty, 0, 4)); anyBot = true; }
             world.Player(session.Human).Difficulty = anyBot ? maxDifficulty : 4;
             return session;
         }
@@ -204,7 +373,7 @@ namespace Hussars.Skirmish
                 foreach (var u in World.Units.Where(u => u.Player == p && !u.Dead).ToList()) World.Kill(u);   // _misc_KillPlayerUnits
             }
             if (_out[Human]) State = SkirmishState.Lost;
-            else if (Enumerable.Range(0, Players).All(p => p == Human || _out[p])) State = SkirmishState.Won;
+            else if (Enumerable.Range(0, Players).All(p => _out[p] || World.AreAllies(Human, p))) State = SkirmishState.Won;
         }
 
         // The human's commands. Each takes the units the player selected; foreign and dead units are ignored.
@@ -234,7 +403,7 @@ namespace Hussars.Skirmish
 
         public void Attack(IEnumerable<Unit> units, Unit target)
         {
-            if (target.Dead || target.Player == Human) return;
+            if (target.Dead || World.AreAllies(target.Player, Human) || World.IsPeace) return;
             var list = Mine(units).ToList();
             Record('A', list, target.Id.ToString());
             foreach (var u in list) World.Attack(u, target);

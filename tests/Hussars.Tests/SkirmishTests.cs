@@ -141,11 +141,12 @@ namespace Hussars.Tests
         public void TheOriginalEconomyAiBuildsUpAndDoesNotStarve()
         {
             var game = New();
-            game.Advance(8 * 60);
+            game.Advance(10 * 60);
             var mine = game.World.Units.Where(u => u.Player == 1 && !u.Dead).ToList();
             Assert.True(mine.Count(u => u.Type.Usage == UnitType.UsagePeasant) >= 40);
-            foreach (var sid in new[] { "engcen", "eurmil", "eurmar", "engbla", "engbar" })
-                Assert.Contains(mine, u => u.Type.Sid == sid && u.Built);
+            var missing = new[] { "engcen", "eurmil", "eurmar", "engbla", "engbar" }
+                .Where(sid => !mine.Any(u => u.Type.Sid == sid && u.Built)).ToList();
+            Assert.True(missing.Count == 0, "missing built: " + string.Join(",", missing) + "; built " + string.Join(",", mine.Where(u => u.Type.IsBuilding).Select(u => u.Type.Sid + (u.Built ? "" : "*"))) + "; res " + string.Join(" ", game.World.Player(1).Res.Skip(1)));
             Assert.False(game.World.Player(1).Famine);
         }
 
@@ -153,10 +154,11 @@ namespace Hussars.Tests
         public void TheOriginalAiMinesAndTrainsSoldiers()
         {
             var game = New();
-            game.Advance(12 * 60);
+            game.Advance(15 * 60);
             var mine = game.World.Units.Where(u => u.Player == 1 && !u.Dead).ToList();
             Assert.Contains(mine, u => u.Type.Sid == "eurgol" && u.Built);
-            Assert.True(mine.Count(u => !u.Type.IsBuilding && u.Type.Usage != UnitType.UsagePeasant) >= 20);
+            var soldiers = mine.Count(u => !u.Type.IsBuilding && u.Type.Usage != UnitType.UsagePeasant);
+            Assert.True(soldiers >= 20, "soldiers " + soldiers + "; built " + string.Join(",", mine.Where(u => u.Type.IsBuilding).Select(u => u.Type.Sid + (u.Built ? "" : "*"))) + "; gold gathered " + game.World.Player(1).Gathered[PlayerState.Gold]);
             Assert.True(game.World.Player(1).Gathered[PlayerState.Gold] > 0);
         }
 

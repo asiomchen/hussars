@@ -47,8 +47,8 @@ namespace Hussars.Sim
         /// <summary>TObj.uniqrnd: a per-unit random number fixed at birth.</summary>
         internal readonly float UniqRnd;
         internal float NextSearch;
-        /// <summary>When this unit next rolls for starving while its player is in famine.</summary>
-        internal float NextHunger;
+        /// <summary>Shortcut: countdown to the next famine roll, reset while the player is not in famine.</summary>
+        internal float HungerClock;
         internal float CorpseUntil;   // a gun keeps shooting at its dead target's spot until then
         internal float NextCapture;               // when a gun next looks for enemies that could capture it
         internal float StandTime;                 // seconds since it last walked (TObj.standtime)
@@ -97,6 +97,10 @@ namespace Hussars.Sim
         public bool Training => Queue != null && Queue.Count > 0;
         /// <summary>How far the unit at the head of the queue is made, 0 to 1.</summary>
         public float TrainFraction => Training ? Math.Min(1, TrainProgress) : 0;
+        /// <summary>The upgrade being researched at the head of the queue, or null.</summary>
+        public string? ResearchHead => Research != null && Research.Count > 0 ? Research.Peek().Id : null;
+        /// <summary>How far the head upgrade of the research queue is done, 0 to 1.</summary>
+        public float ResearchFraction => Research != null && Research.Count > 0 ? Math.Min(1, ResearchProgress) : 0;
         /// <summary>The unit types waiting in the queue, head first.</summary>
         public IEnumerable<UnitType> Queued() => Queue ?? (IEnumerable<UnitType>)Array.Empty<UnitType>();
         /// <summary>How many units of this sid wait in the training queue.</summary>
@@ -152,6 +156,7 @@ namespace Hussars.Sim
         private const float FacingEpsilon = (float)(5 * Math.PI / 180);
 
         private readonly SimRandom _rng;
+        private readonly DelphiRandom _random;
         private readonly List<Unit> _units = new List<Unit>();
         private readonly Dictionary<long, List<Unit>> _buckets = new Dictionary<long, List<Unit>>();
         private readonly List<List<Unit>> _bucketPool = new List<List<Unit>>();
@@ -159,8 +164,28 @@ namespace Hussars.Sim
         public World(int seed, PathGrid? grid = null)
         {
             _rng = new SimRandom(seed);
+            _random = new DelphiRandom(unchecked((uint)seed));
             Grid = grid;
         }
+
+        private int[] _team = Array.Empty<int>();
+        /// <summary>Lobby rule gates (0 = original default).</summary>
+        public int CaptureMode { get; set; }
+        public int CannonMode { get; set; }
+        public int MarketMode { get; set; }
+        /// <summary>Peace time ends at this game time (seconds); attacks and capture are blocked before it.</summary>
+        public float PeaceUntil { get; set; }
+        public bool IsPeace => Time < PeaceUntil;
+
+        /// <summary>friendly team id per player; 0 or missing means FFA (only the player themself is friendly).</summary>
+        public void SetTeams(IReadOnlyList<int> teams)
+        {
+            _team = new int[teams.Count];
+            for (var i = 0; i < teams.Count; i++) _team[i] = teams[i];
+        }
+
+        public int TeamOf(int player) => player >= 0 && player < _team.Length ? _team[player] : 0;
+        public bool AreAllies(int a, int b) => a == b || (a >= 0 && b >= 0 && TeamOf(a) != 0 && TeamOf(a) == TeamOf(b));
 
         /// <summary>The land grid; ships use its <see cref="PathGrid.ForWater"/> grid for their hull.</summary>
         public PathGrid? Grid { get; }
@@ -249,6 +274,7 @@ namespace Hussars.Sim
         /// <summary>Attack this unit and nothing else: it turns, walks into range and fires (the engine's attack order, without the enemy search).</summary>
         public void Attack(Unit u, Unit target)
         {
+            if (IsPeace || target.Dead || AreAllies(u.Player, target.Player)) return;
             u.StandGround = false;
             if (u.Job != Job.None) ClearJob(u);
             u.HasGoal = false;
@@ -270,6 +296,7 @@ namespace Hussars.Sim
             Separate();
             StepProjectiles();
             StepEconomy();
+            ProcessEconomy(Dt);
             StepFields();
             StepSquads();
         }
@@ -293,22 +320,28 @@ namespace Hussars.Sim
         {
             u.Walking = false;
             if (u.Inside != null) return;
-            if (!u.Type.IsBuilding && !u.Type.NoHungry && Player(u.Player).Famine && Time >= u.NextHunger)
+            if (!u.Type.IsBuilding && !u.Type.NoHungry && Player(u.Player).Famine)
             {
-                u.NextHunger = Time + FamineCheckInterval;
-                if (_rng.Next() * 32768 < FamineChance) { u.Hp = 0; u.Target = null; Died(u); return; }
+                u.HungerClock -= Dt;
+                if (u.HungerClock <= 0)
+                {
+                    u.HungerClock += FamineCheckInterval;
+                    if (_random.NextFloat() * 32768 < FamineChance) { u.Hp = 0; u.Target = null; Died(u); return; }
+                }
             }
+            else u.HungerClock = 0;
             if (u.Type.IsBuilding) { StepBuilding(u); return; }
             if (u.Type.BCapture && CheckCapture(u)) return;
             if (u.Job != Job.None) { Work(u); u.StandTime = 0; return; }
             if (u.AttackDelay > 0) u.AttackDelay = Math.Max(0, u.AttackDelay - Dt);
-            if (u.Target != null && u.Target.Dead && u.Type.IsGun && u.Target.Player != u.Player)
+            if (IsPeace && u.Target != null) { u.Target = null; u.Phase = Phase.None; }
+            if (u.Target != null && u.Target.Dead && u.Type.IsGun && !AreAllies(u.Player, u.Target.Player))
             {
                 // shortcut: a gun's locked target stays a target while its body lies there (about 20 s in the original's volleys), shots land on the spot
                 if (u.CorpseUntil == 0) u.CorpseUntil = Time + CorpseAim;
                 if (Time >= u.CorpseUntil) { u.CorpseUntil = 0; u.Target = null; u.Phase = Phase.None; }
             }
-            else if (u.Target != null && (u.Target.Dead || (u.Type.IsHealer ? u.Target.Player != u.Player || u.Target.Hp >= u.Target.Type.MaxHp : u.Target.Player == u.Player)))
+            else if (u.Target != null && (u.Target.Dead || (u.Type.IsHealer ? !AreAllies(u.Player, u.Target.Player) || u.Target.Hp >= u.Target.Type.MaxHp : AreAllies(u.Player, u.Target.Player))))
             { u.Target = null; u.Phase = Phase.None; }
 
             if (u.HasGoal && !u.AttackMove) { WalkToGoal(u); u.StandTime = 0; return; }
@@ -342,7 +375,8 @@ namespace Hussars.Sim
         /// </summary>
         private bool CheckCapture(Unit u)
         {
-            if (!u.Type.BCapture || Time < u.NextCapture) return false;
+            if (!u.Type.BCapture || Time < u.NextCapture || IsPeace) return false;
+            if (CaptureMode != 0 && !u.Type.BArtillery) return false;   // non-default lobby Capture values leave only artillery capturable (unit.inc/nothing.inc)
             var interval = u.Type.BArtillery ? CaptureArtInterval : CaptureCheckInterval;
             u.NextCapture = Time + u.UniqRnd + interval;
             int cx = (int)Math.Floor(u.X / ScanCell), cz = (int)Math.Floor(u.Z / ScanCell);
@@ -353,7 +387,7 @@ namespace Hussars.Sim
             for (var i = cx - rx; i <= cx + rx; i++)
                 for (var j = cz - rx; j <= cz + rx; j++)
                 {
-                    var t = PickInCell(i, j, c => c.Player != u.Player && !c.Type.IsBuilding && c.Type.BCanCapture);
+                    var t = PickInCell(i, j, c => !AreAllies(c.Player, u.Player) && !c.Type.IsBuilding && c.Type.BCanCapture);
                     if (t == null) continue;
                     float dx = t.X - u.X, dz = t.Z - u.Z, d2 = dx * dx + dz * dz;
                     if (d2 >= CaptureRadius * CaptureRadius) continue;
@@ -369,7 +403,7 @@ namespace Hussars.Sim
             for (var i = cx - rp; i <= cx + rp; i++)
                 for (var j = cz - rp; j <= cz + rp; j++)
                 {
-                    var p = PickInCell(i, j, c => c.Player == u.Player && !c.Type.IsBuilding && c.Type.BProtector);
+                    var p = PickInCell(i, j, c => AreAllies(c.Player, u.Player) && !c.Type.IsBuilding && c.Type.BProtector);
                     if (p == null) continue;
                     float dx = p.X - u.X, dz = p.Z - u.Z;
                     if (dx * dx + dz * dz >= ProtectionRadius * ProtectionRadius) continue;
@@ -382,7 +416,7 @@ namespace Hussars.Sim
                 ((capturerCount >= protectorsCount && protectorsCount == 1) || (capturerCount > 3 && protectorsCount == 2) ||
                  (capturerCount > 7 && protectorsCount == 3) || (capturerCount > 10 && protectorsCount == 4)))
             {
-                if (!oldEasy || _rng.Next() > 0.5) { Kill(u); return true; }
+                if (!oldEasy || _random.NextFloat() > 0.5) { Kill(u); return true; }
             }
             if (!captured) return false;
             var die = false;
@@ -390,7 +424,7 @@ namespace Hussars.Sim
             {
                 if (u.Type.IsBuilding)
                 {
-                    if (_rng.Next() > 0.25)
+                    if (_random.NextFloat() > 0.25)
                     {
                         if (u.Built && u.Type.BSlowDeath)
                         {
@@ -401,10 +435,10 @@ namespace Hussars.Sim
                     }
                 }
                 else if (u.Type.Usage == UnitType.UsagePeasant && !oldEasy) die = true;
-                else if (u.Type.Usage == 18) { if (_rng.Next() > 0.46875 * 1.25) die = true; }   // gc_obj_usage_supermortar
-                else if (u.Type.Usage == 10) { if (_rng.Next() > 0.3125 * 1.25) die = true; }    // gc_obj_usage_cannon
-                else if (u.Type.Usage == 9) { if (_rng.Next() > 0.125 * 1.125) die = true; }     // gc_obj_usage_mortar
-                else if (u.Type.Usage == UnitType.UsagePeasant) { if (_rng.Next() > 0.546875) die = true; }
+                else if (u.Type.Usage == 18) { if (_random.NextFloat() > 0.46875 * 1.25) die = true; }   // gc_obj_usage_supermortar
+                else if (u.Type.Usage == 10) { if (_random.NextFloat() > 0.3125 * 1.25) die = true; }    // gc_obj_usage_cannon
+                else if (u.Type.Usage == 9) { if (_random.NextFloat() > 0.125 * 1.125) die = true; }     // gc_obj_usage_mortar
+                else if (u.Type.Usage == UnitType.UsagePeasant) { if (_random.NextFloat() > 0.546875) die = true; }
             }
             else if (Player(capturer.Player).IsAi && u.Type.Usage == UnitType.UsagePeasant && !oldEasy) die = true;
             if (die) { Kill(u); return true; }
@@ -467,7 +501,7 @@ namespace Hussars.Sim
                         foreach (var t in list) if (!t.Dead) _cell.Add(t);
             if (_cell.Count == 0) return null;
             _cell.Sort((a, b) => a.Id.CompareTo(b.Id));
-            var first = (int)Math.Floor(_rng.Next() * _cell.Count);
+            var first = (int)Math.Floor(_random.NextFloat() * _cell.Count);
             for (var k = 0; k < _cell.Count; k++)
             {
                 var t = _cell[(first + k) % _cell.Count];
@@ -584,7 +618,7 @@ namespace Hussars.Sim
             var bestDist = radius * radius;
             ForNear(u.X, u.Z, radius, t =>
             {
-                if (t.Player == u.Player || t.Dead || t.Type.IsBuilding || !u.Type.Kills(t.Type.Material)) return;
+                if (AreAllies(t.Player, u.Player) || t.Dead || t.Type.IsBuilding || !u.Type.Kills(t.Type.Material)) return;
                 float dx = t.X - u.X, dz = t.Z - u.Z, d2 = dx * dx + dz * dz;
                 if (d2 < bestDist) { bestDist = d2; best = t; }
             });
@@ -615,7 +649,7 @@ namespace Hussars.Sim
         private void Apply(Unit attacker, Unit target, int damage, int kind)
         {
             if (target.Dead) return;
-            target.Hp -= Damage(attacker, target, damage, kind, _rng);
+            target.Hp -= Damage(attacker, target, damage, kind, _random);
             if (target.Dead) { attacker.Kills++; target.Target = null; Died(target); }
         }
 
@@ -625,14 +659,14 @@ namespace Hussars.Sim
         /// fire arrows), minus the armour for the weapon kind, a 5% head shot for bullets and arrows (plus floor(uniqrnd * 500)),
         /// at least 1. Squad bonuses are the formation's, or its hold-mode ones.
         /// </summary>
-        public static int Damage(Unit attacker, Unit target, int damage, int kind, SimRandom rng)
+        public static int Damage(Unit attacker, Unit target, int damage, int kind, DelphiRandom rng)
         {
             var canHeadShot = kind == UnitType.KindArrow || kind == UnitType.KindBullet;
             var fastHorseBullet = canHeadShot && target.Type.Usage == UnitType.UsageFastHorse && target.Walking;
             if (fastHorseBullet) damage -= 5;
             damage -= target.Type.Shield;
             if (target.Squad != null) damage -= target.Squad.AddShield;
-            var headShot = canHeadShot && rng.Next() < 0.05 && !fastHorseBullet;
+            var headShot = canHeadShot && rng.NextFloat() < 0.05 && !fastHorseBullet;
             if (attacker.Squad != null && kind != UnitType.KindFireArrow) damage += attacker.Squad.AddDamage;
             damage -= target.Type.Protection[kind];
             if (headShot) damage += (int)Math.Floor(attacker.UniqRnd * 500);
@@ -679,6 +713,7 @@ namespace Hussars.Sim
         /// </summary>
         private Unit? FindEnemy(Unit u)
         {
+            if (IsPeace) return null;
             // shortcut: guns and anything searching past 5 cells use the script's long-range random-cell search; we scan every cell for them too
             float search = u.Type.SearchRadius, min = u.Type.MinAttackRadius;
             if (HoldsGround(u))
@@ -719,7 +754,7 @@ namespace Hussars.Sim
             var bestD = u.Type.SearchRadius * u.Type.SearchRadius;
             ForNear(u.X, u.Z, u.Type.SearchRadius, t =>
             {
-                if (t == u || t.Dead || t.Player != u.Player || t.Type.IsBuilding || t.Type.Material != 1 || t.Hp >= t.Type.MaxHp) return;
+                if (t == u || t.Dead || !AreAllies(t.Player, u.Player) || t.Type.IsBuilding || t.Type.Material != 1 || t.Hp >= t.Type.MaxHp) return;
                 float dx = t.X - u.X, dz = t.Z - u.Z, d2 = dx * dx + dz * dz;
                 if (d2 < bestD) { bestD = d2; best = t; }
             });
@@ -735,14 +770,14 @@ namespace Hussars.Sim
             for (var bx = cellX * 2; bx < cellX * 2 + 2; bx++)
                 for (var bz = cellZ * 2; bz < cellZ * 2 + 2; bz++)
                     if (_buckets.TryGetValue(Key(bx, bz), out var list))
-                        foreach (var t in list) if (t.Player != u.Player && !t.Dead) _cell.Add(t);
+                        foreach (var t in list) if (!AreAllies(t.Player, u.Player) && !t.Dead) _cell.Add(t);
             if (_cell.Count == 0) return null;
             _cell.Sort((a, b) => a.Player != b.Player ? a.Player.CompareTo(b.Player) : a.Id.CompareTo(b.Id));
             for (var start = 0; start < _cell.Count;)
             {
                 var end = start;
                 while (end < _cell.Count && _cell[end].Player == _cell[start].Player) end++;
-                int count = end - start, first = (int)Math.Floor(_rng.Next() * count);
+                int count = end - start, first = (int)Math.Floor(_random.NextFloat() * count);
                 for (var k = 0; k < count; k++)
                 {
                     var t = _cell[start + (first + k) % count];
@@ -764,11 +799,11 @@ namespace Hussars.Sim
                         foreach (var t in list) if (t != u && !t.Dead) _cell.Add(t);
             if (_cell.Count == 0) return null;
             _cell.Sort((a, b) => a.Id.CompareTo(b.Id));
-            var first = (int)Math.Floor(_rng.Next() * _cell.Count);
+            var first = (int)Math.Floor(_random.NextFloat() * _cell.Count);
             for (var k = 0; k < _cell.Count; k++)
             {
                 var t = _cell[(first + k) % _cell.Count];
-                if (t.Player != u.Player && (t.Type.Mmask & u.Type.Kmask) != 0 && (t.Type.Material == 1 || t.Type.Material == 5 || t.Type.Water)) return t;
+                if (!AreAllies(t.Player, u.Player) && (t.Type.Mmask & u.Type.Kmask) != 0 && (t.Type.Material == 1 || t.Type.Material == 5 || t.Type.Water)) return t;
             }
             return null;
         }

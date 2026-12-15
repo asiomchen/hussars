@@ -52,7 +52,15 @@ namespace Hussars.Game
         {
             new float4(0.2f, 0.4f, 0.95f, 1), new float4(0.95f, 0.2f, 0.15f, 1), new float4(0.2f, 0.8f, 0.3f, 1), new float4(0.95f, 0.85f, 0.2f, 1),
             new float4(0.7f, 0.3f, 0.9f, 1), new float4(0.2f, 0.85f, 0.85f, 1), new float4(0.95f, 0.55f, 0.15f, 1), new float4(0.85f, 0.85f, 0.85f, 1),
+            new float4(0.95f, 0.45f, 0.7f, 1), new float4(0.55f, 0.8f, 0.2f, 1), new float4(0.6f, 0.4f, 0.25f, 1), new float4(0.15f, 0.55f, 0.45f, 1),
         };
+
+        /// <summary>The player's lobby colour (docs/ui/lobby.md: 0..11) mapped into the renderer palette.</summary>
+        private float4 ColourOf(int player)
+        {
+            var index = player >= 0 && player < _game.Colours.Length ? _game.Colours[player] : player;
+            return PlayerColours[Math.Clamp(index, 0, PlayerColours.Length - 1)];
+        }
 
         private GameInstall _install = null!;
         private SkirmishSession _game = null!;
@@ -61,6 +69,7 @@ namespace Hussars.Game
         private readonly Dictionary<string, Prototype> _prototypes = new Dictionary<string, Prototype>();
         private readonly Dictionary<Unit, Visual> _visuals = new Dictionary<Unit, Visual>();
         private readonly Dictionary<(int, int), List<Entity>> _scenery = new Dictionary<(int, int), List<Entity>>();
+        private readonly Dictionary<ResourceNode, (Entity[] Entities, int Stage)> _fieldVisuals = new Dictionary<ResourceNode, (Entity[], int)>();
         private readonly HashSet<ResourceNode> _gone = new HashSet<ResourceNode>();
         private readonly List<Unit> _drop = new List<Unit>();
         private RtsCameraController _rig = null!;
@@ -74,6 +83,9 @@ namespace Hussars.Game
         private int _shot;
         private int _frames;
         private string _status = "";
+        private string _loadWarning = "";
+        private float _loadWarningUntil;
+        private float _autoSaveNext = 450;
         private bool _ready;
         private readonly HashSet<string> _missing = new HashSet<string>();
 
@@ -103,16 +115,21 @@ namespace Hussars.Game
             var same = true;
             _game = resume != null ? resume.Restore(_install, data, out same) : SkirmishSession.Create(_install, data, options);
             if (resume != null) Debug.Log($"[Hussars] saved game loaded: {resume.Ticks} ticks replayed, state {(same ? "matches" : "DIFFERS")}");
-            if (!same) Debug.LogWarning("[Hussars] the saved game replayed to a different state: it was saved by other simulation rules");
+            if (!same)
+            {
+                Debug.LogWarning("[Hussars] the saved game replayed to a different state: it was saved by other simulation rules");
+                _loadWarning = "The saved game was made with other simulation rules and may differ from what was saved.";
+            }
+            _autoSaveNext = (Mathf.FloorToInt(_game.World.Time / 450f) + 1) * 450f;
             if (float.TryParse(Environment.GetEnvironmentVariable("HUSSARS_SKIRMISH_SPEED"), out var speed)) _game.Speed = speed;
             _out = Environment.GetEnvironmentVariable("HUSSARS_SKIRMISH_OUT");
             if (!string.IsNullOrEmpty(_out)) Directory.CreateDirectory(_out!);
             var map = _game.Map.Terrain;
-            Debug.Log($"[Hussars] skirmish {options.Terrain} {map.Width}x{map.Height}, {options.Players} players, seed {options.Seed}: set up in {watch.Elapsed.TotalSeconds:0.0}s");
+            Debug.Log($"[Hussars] skirmish {options.Terrain} {map.Width}x{map.Height}, {_game.Players} players, seed {options.Seed}: set up in {watch.Elapsed.TotalSeconds:0.0}s");
 
             _loading = "Building the terrain...";
             yield return null;
-            MapLandscape.Build(map, _install, "Summer");
+            MapLandscape.Build(map, _install, _game.Options.Winter ? "Winter" : "Summer");
             LandscapeDemo.BuildWater(map, _game.Map.WaterTiles);
             _builder = new ModelBuilder(ActorCatalog.Load(_install, new List<string>()));
             _em = Unity.Entities.World.DefaultGameObjectInjectionWorld.EntityManager;
@@ -122,14 +139,16 @@ namespace Hussars.Game
             _fog.AutoRefresh = false;   // the skirmish fills Sources from the human player's units each 0.1 s
             _minimap = _rig.gameObject.AddComponent<Minimap>();
             _minimap.Init(map.Width, map.Height);
-            var pc = PlayerColours[_game.Human % PlayerColours.Length];
+            var pc = ColourOf(_game.Human);
             _minimap.FrameColor = new Color(pc.x, pc.y, pc.z, 1);
             _loading = "Placing trees and buildings...";
             yield return null;
             DrawScenery();
+            SyncFields();
             _loading = "";
             Debug.Log($"[Hussars] skirmish drawn: {_scenery.Sum(s => s.Value.Count)} scenery entities");
             _ready = true;
+            if (_loadWarning.Length > 0) _loadWarningUntil = Time.realtimeSinceStartup + 8;
         }
 
         private void SetupCamera(MapTerrain map)
@@ -146,7 +165,7 @@ namespace Hussars.Game
             _rig.Settings.MaxDistance = Math.Max(280, map.Width * 0.8f);
             _rig.Settings.MinX = -map.Width * 0.5f; _rig.Settings.MaxX = map.Width * 0.5f;
             _rig.Settings.MinZ = -map.Height * 0.5f; _rig.Settings.MaxZ = map.Height * 0.5f;
-            var (sx, sz) = _game.Map.Starts[_shot == 0 ? _game.Human : 1 - _game.Human];
+            var (sx, sz) = _game.Map.Starts[_shot == 0 ? _game.Human : Math.Min(1, _game.Players - 1)];
             _rig.StartFocus = new Vector2(sx, sz);
             _rig.StartDistance = 60;
             _rig.Init();
@@ -155,7 +174,7 @@ namespace Hussars.Game
             _hud = go.AddComponent<Hud>();
             _input = go.AddComponent<SkirmishInput>();
             var icons = UiIcons.Load(_install);
-            _input.Init(_game, cam, icons);
+            _input.Init(_game, cam, icons, _install);
             _hud.ResourceIcon = t => icons.Resource(t, out var ic) ? ic : (UiIcons.Icon?)null;
         }
 
@@ -190,9 +209,13 @@ namespace Hussars.Game
             }
             if (!_propPaths.TryGetValue(sid, out var path)) return (building ? 0.5f : 1f, 0f);
             var text = File.ReadAllText(path);
-            float Read(string key, float fallback) =>
-                float.TryParse(Regex.Match(text, key + @"\s*=\s*(-?[\d.]+)").Groups[1].Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v) ? v : fallback;
-            return (Read(@"DefaultScale\.X", building ? 0.5f : 1f), Read("DefaultRollAngle", 0));
+            float Read(string pattern, float fallback) =>
+                float.TryParse(Regex.Match(text, pattern).Groups[1].Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v) ? v : fallback;
+            // props write either DefaultScale.X = 0.5 or DefaultScale : struct.begin { X = 0.036 ... } (objects/env/field.prop)
+            var scale = Read(@"DefaultScale\s*\.X\s*=\s*(-?[\d.]+)", float.NaN);
+            if (float.IsNaN(scale))
+                scale = Read(@"DefaultScale\s*:\s*struct\.begin\s*\{?[^}]*?\bX\s*=\s*(-?[\d.]+)", building ? 0.5f : 1f);
+            return (scale, Read(@"DefaultRollAngle\s*=\s*(-?[\d.]+)", 0));
         }
 
         private Entity[] Spawn(Prototype p, float3 position, float yawDegrees, float scale, float4 colour, float phase)
@@ -224,7 +247,7 @@ namespace Hussars.Game
                 {
                     var rotation = math.normalizesafe(new quaternion(0, item.RotationY, 0, item.RotationW));
                     var scale = math.max(0.01f, item.ScaleX);
-                    var colour = item.Category == "env" ? new float4(1, 1, 1, 1) : PlayerColours[0];
+                    var colour = item.Category == "env" ? new float4(1, 1, 1, 1) : ColourOf(OwnerPlayer(item.Owner));
                     var entities = new List<Entity>();
                     for (var i = 0; i < p.Entities.Length; i++)
                     {
@@ -245,6 +268,12 @@ namespace Hussars.Game
             foreach (var key in _prototypes.Keys.ToList()) _prototypes.Remove(key);
         }
 
+        private int OwnerPlayer(string owner)
+        {
+            if (owner != null && owner.StartsWith("player", StringComparison.Ordinal) && int.TryParse(owner.Substring(6), out var p) && p >= 0 && p < _game.Players) return p;
+            return _game.Human;
+        }
+
         private static (int, int) Key(float x, float z) => ((int)Math.Round(x * 50), (int)Math.Round(z * 50));
 
         // ---- each frame ----
@@ -255,9 +284,12 @@ namespace Hussars.Game
             _game.Advance(Time.deltaTime);
             UpdateFog();
             SyncVisuals();
+            SyncFields();
             HideGoneResources();
             Auto();
             if (Input.GetKeyDown(KeyCode.F10) || (Input.GetKeyDown(KeyCode.Escape) && (_menu || !_wasPlacing))) ToggleMenu();
+            if (!_menu && _game.State == SkirmishState.Playing && Input.GetKeyDown(KeyCode.F5)) QuickSave("quicksave");
+            UpdateAutoSave();
             UpdateGhost();
             UpdateHud();
             UpdateMinimapData();
@@ -296,9 +328,9 @@ namespace Hussars.Game
             foreach (var u in _game.World.Units)
             {
                 if (u.Dead) continue;
-                if (u.Player != _game.Human && _fog != null && !_fog.IsVisibleAt(u.X, u.Z)) continue;
+                if (!_game.World.AreAllies(u.Player, _game.Human) && _fog != null && !_fog.IsVisibleAt(u.X, u.Z)) continue;
                 _minimap.Units.Add(new Vector3(u.X, 0, u.Z));
-                var pc = PlayerColours[u.Player % PlayerColours.Length];
+                var pc = ColourOf(u.Player);
                 _minimap.UnitColours.Add(new Color(pc.x, pc.y, pc.z, 1));
             }
         }
@@ -309,7 +341,7 @@ namespace Hussars.Game
             foreach (var u in _game.World.Units)
             {
                 // enemies under fog are not drawn (and come back when sight reaches them again)
-                if (u.Player != _game.Human && _fog != null && !_fog.IsVisibleAt(u.X, u.Z))
+                if (!_game.World.AreAllies(u.Player, _game.Human) && _fog != null && !_fog.IsVisibleAt(u.X, u.Z))
                 {
                     if (_visuals.TryGetValue(u, out var hiddenVisual))
                     {
@@ -330,7 +362,7 @@ namespace Hussars.Game
                     var p = PrototypeFor(u.Type.Sid, u.Type.IsBuilding, stage);
                     if (p.Actor == null && stage > 0) { p = PrototypeFor(u.Type.Sid, u.Type.IsBuilding); stage = 0; }
                     if (p.Actor == null) { _visuals[u] = new Visual { Unit = u, RemoveAt = float.MaxValue }; continue; }
-                    var colour = PlayerColours[u.Player % PlayerColours.Length];
+                    var colour = ColourOf(u.Player);
                     v = new Visual { Unit = u, Actor = p.Actor, Scale = p.Scale, BaseYaw = p.BaseYaw, Stage = stage };
                     v.Yaw = Yaw(v);
                     v.Entities = Spawn(p, Position(map, u), v.Yaw, v.Scale, colour, UnityEngine.Random.value * p.Actor.FrameCount);
@@ -433,7 +465,7 @@ namespace Hussars.Game
                 if (placing != null)
                 {
                     var p = GhostPrototype(placing.Sid, _input.GhostValid);
-                    if (p.Actor != null) _ghost = Spawn(p, float3.zero, p.BaseYaw, p.Scale, PlayerColours[_game.Human % PlayerColours.Length], 0);
+                    if (p.Actor != null) _ghost = Spawn(p, float3.zero, p.BaseYaw, p.Scale, ColourOf(_game.Human), 0);
                 }
             }
             if (placing == null || _ghost.Length == 0) return;
@@ -441,6 +473,51 @@ namespace Hussars.Game
             var at = _input.GhostAt;
             var pos = new Vector3(at.x, _game.Map.Terrain.HeightAt(at.x, at.y), at.y);
             foreach (var e in _ghost) _em.SetComponentData(e, new LocalToWorld { Value = float4x4.TRS(pos, quaternion.RotateY(math.radians(proto.BaseYaw)), proto.Scale) });
+        }
+
+        /// <summary>Sown fields exist only in World.Resources (the mill adds them after the map is drawn): draw and restage them like env/ontagstates.inc.</summary>
+        private void SyncFields()
+        {
+            var terrain = _game.Map.Terrain;
+            var seen = new HashSet<ResourceNode>();
+            foreach (var r in _game.World.Resources)
+            {
+                if (!r.IsField) continue;
+                seen.Add(r);
+                var stage = r.Stage;
+                if (_fieldVisuals.TryGetValue(r, out var v) && v.Stage == stage && v.Entities.Length > 0) continue;
+                if (v.Entities != null) foreach (var e in v.Entities) _em.DestroyEntity(e);
+                var material = (stage switch { 1 => "field1", 2 => "field2", 3 => "field3", 4 => "field4", 5 => "field5", 6 => "field6", 7 => "field7", _ => "field" });
+                var proto = FieldPrototype(material);
+                var entities = proto.Actor != null
+                    ? Spawn(proto, new float3(r.X, terrain.HeightAt(r.X, r.Z), r.Z), proto.BaseYaw, proto.Scale, new float4(1, 1, 1, 1), 0)
+                    : Array.Empty<Entity>();
+                _fieldVisuals[r] = (entities, stage);
+            }
+            if (_fieldVisuals.Count > seen.Count)
+            {
+                foreach (var r in _fieldVisuals.Keys.Where(k => !seen.Contains(k)).ToList())
+                {
+                    var v = _fieldVisuals[r];
+                    if (v.Entities != null) foreach (var e in v.Entities) _em.DestroyEntity(e);
+                    _fieldVisuals.Remove(r);
+                }
+            }
+        }
+
+        private readonly Dictionary<string, Prototype> _fieldPrototypes = new Dictionary<string, Prototype>();
+
+        private Prototype FieldPrototype(string material)
+        {
+            if (_fieldPrototypes.TryGetValue(material, out var p)) return p;
+            p = new Prototype();
+            var actor = _builder.BuildGpuWithMaterial("field", material);
+            if (actor == null) { if (_missing.Add("field")) Debug.LogWarning("[Hussars] no model for field"); _fieldPrototypes[material] = p; return p; }
+            p.Actor = actor;
+            (p.Scale, p.BaseYaw) = ScaleAndYaw("field", false);
+            p.Entities = new[] { actor }.Concat(actor.Attached).Select(a => UnitInstancing.CreatePrototype(_em, a)).ToArray();
+            _fieldPrototypes[material] = p;
+            return p;
         }
 
         private void HideGoneResources()
@@ -459,7 +536,7 @@ namespace Hussars.Game
             _hud.Resources[0] = pl.Res[PlayerState.Wood]; _hud.Resources[1] = pl.Res[PlayerState.Food]; _hud.Resources[2] = pl.Res[PlayerState.Stone];
             _hud.Resources[3] = pl.Res[PlayerState.Gold]; _hud.Resources[4] = pl.Res[PlayerState.Iron]; _hud.Resources[5] = pl.Res[PlayerState.Coal];
             _hud.Population = pl.FarmUsed;
-            _hud.PopulationCap = pl.Farm;
+            _hud.PopulationCap = pl.UnitLimit > 0 ? Math.Min(pl.Farm, pl.UnitLimit) : pl.Farm;
             _hud.GameSeconds = _game.World.Time;
             // shortcut: peasants working inside mines are not counted as workers yet
             var workers = new int[PlayerState.Count];
@@ -492,7 +569,7 @@ namespace Hussars.Game
 
         private void LateUpdate() => _wasPlacing = _input != null && _input.Placing != null;
 
-        // scripted runs: HUSSARS_AUTO="<seconds after the game started>:<op>;..." with op gather | menu | savemenu | loadmenu | save=<name> | load | exit
+        // scripted runs: HUSSARS_AUTO="<seconds after the game started>:<op>;..." with op gather | menu | savemenu | loadmenu | save=<name> | load | exit | surrender | build=<sid|cen|mill|house> | select=<sid|cen|mill|house> | shot=<file>
         private static readonly HashSet<string> AutoDone = new HashSet<string>();   // each step runs once per process, also across scene reloads
         private string[]? _auto;
         private float _autoStart;
@@ -523,8 +600,58 @@ namespace Hussars.Game
                 else if (op.StartsWith("save=", StringComparison.Ordinal)) { SkirmishSave.Of(_game, op.Substring(5)).Write(GameShell.SavePath(op.Substring(5))); }
                 else if (op == "load") GameShell.Resume(GameShell.Saves().First().Save);
                 else if (op == "exit") GameShell.ToMenu();
+                else if (op == "surrender") _game.Resign(_game.Human);
+                else if (op.StartsWith("build=", StringComparison.Ordinal))
+                {
+                    var sid = op.Substring(6);
+                    if (sid == "cen") sid = _game.Centre.Sid;
+                    else if (sid == "mill") sid = _game.Mill.Sid;
+                    else if (sid == "house") sid = _game.House.Sid;
+                    if (_game.Types.Has(sid))
+                    {
+                        var type = _game.Types.Get(sid);
+                        var peasants = _game.World.Units.Where(u => u.Player == _game.Human && !u.Dead && u.Type.Usage == UnitType.UsagePeasant).ToList();
+                        var (sx, sz) = _game.Map.Starts[_game.Human];
+                        for (var k = 0; k < 900; k++)
+                        {
+                            var angle = k * 2.4;
+                            var r = 4 + 0.8 * Math.Sqrt(k);
+                            var check = _game.CheckPlacement(type, sx + (float)(r * Math.Cos(angle)), sz + (float)(r * Math.Sin(angle)));
+                            if (!check.Valid) continue;
+                            _game.Build(sid, check.X, check.Z, peasants);
+                            break;
+                        }
+                    }
+                }
+                else if (op.StartsWith("select=", StringComparison.Ordinal))
+                {
+                    var sid = op.Substring(7);
+                    if (sid == "cen") sid = _game.Centre.Sid;
+                    else if (sid == "mill") sid = _game.Mill.Sid;
+                    else if (sid == "house") sid = _game.House.Sid;
+                    _input.SelectType(sid);
+                }
+                else if (op.StartsWith("shot=", StringComparison.Ordinal)) ScreenCapture.CaptureScreenshot(op.Substring(5));
                 return;
             }
+        }
+
+        private void QuickSave(string name)
+        {
+            try
+            {
+                SkirmishSave.Of(_game, name).Write(GameShell.SavePath(name));
+                if (_hud != null) _hud.Log(name == "autosave" ? "Autosaved." : "Quicksaved.");
+            }
+            catch (Exception e) { Debug.LogWarning("[Hussars] could not save " + name + ": " + e.Message); }
+        }
+
+        /// <summary>Autosave every 450 game seconds while running (docs/ui/screens.md "Autosave").</summary>
+        private void UpdateAutoSave()
+        {
+            if (_game.Paused || _game.State != SkirmishState.Playing || Mathf.Floor(_game.World.Time) < _autoSaveNext) return;
+            _autoSaveNext += 450;
+            QuickSave("autosave");
         }
 
         private void OnDestroy()
@@ -533,26 +660,35 @@ namespace Hussars.Game
             if (!_ready || Unity.Entities.World.DefaultGameObjectInjectionWorld is not { IsCreated: true }) return;
             void Kill(IEnumerable<Entity> list) { foreach (var e in list) if (_em.Exists(e)) _em.DestroyEntity(e); }
             Kill(_visuals.Values.SelectMany(v => v.Entities));
+            Kill(_fieldVisuals.Values.SelectMany(v => v.Entities));
             Kill(_scenery.Values.SelectMany(l => l));
             Kill(_ghost);
             Kill(_prototypes.Values.SelectMany(p => p.Entities));
+            Kill(_fieldPrototypes.Values.SelectMany(p => p.Entities));
             foreach (var p in _ghostPrototypes.Values) Kill(p.Entities);
         }
 
         // ---- the game menu (docs/ui/screens.md): Esc or F10, pauses the game
 
-        private bool _menu, _pausedBefore, _wasPlacing, _confirmExit;
+        private bool _menu, _pausedBefore, _wasPlacing, _confirmExit, _confirmSurrender, _confirmSave;
         private int _menuPage;
         private string _saveName = "", _menuNote = "";
         private Vector2 _menuScroll;
 
+        private void CloseMenu()
+        {
+            _menu = false;
+            _game.Paused = _pausedBefore;
+            _input.enabled = true;
+        }
+
         private void ToggleMenu()
         {
-            _menu = !_menu;
-            _menuPage = 0; _confirmExit = false; _menuNote = "";
-            if (_menu) { _pausedBefore = _game.Paused; _game.Paused = true; _saveName = "Game " + DateTime.Now.ToString("yyyy-MM-dd HH-mm"); }
-            else _game.Paused = _pausedBefore;
-            _input.enabled = !_menu;
+            if (_menu) { CloseMenu(); return; }
+            _menu = true; _pausedBefore = _game.Paused; _game.Paused = true;
+            _menuPage = 0; _confirmExit = false; _confirmSurrender = false; _confirmSave = false; _menuNote = "";
+            _saveName = "Game " + DateTime.Now.ToString("yyyy-MM-dd HH-mm");
+            _input.enabled = false;
         }
 
         private void MenuGui()
@@ -573,11 +709,22 @@ namespace Hussars.Game
             float y = box.y + 70, x = box.x + 40, bw = box.width - 80;
             if (_menuPage == 0)
             {
-                if (GUI.Button(new Rect(x, y, bw, 52), "Continue", button)) ToggleMenu();
+                if (GUI.Button(new Rect(x, y, bw, 52), "Continue", button)) CloseMenu();
                 y += 64;
-                if (GUI.Button(new Rect(x, y, bw, 52), "Save Game", button)) { _menuPage = 1; _menuNote = ""; }
+                if (GUI.Button(new Rect(x, y, bw, 52), "Save Game", button)) { _menuPage = 1; _menuNote = ""; _confirmSave = false; }
                 y += 64;
                 if (GUI.Button(new Rect(x, y, bw, 52), "Load Game", button)) { _menuPage = 2; _menuNote = ""; _menuScroll = Vector2.zero; }
+                y += 64;
+                if (GUI.Button(new Rect(x, y, bw, 52), _confirmSurrender ? "Really surrender?" : "Surrender", button))
+                {
+                    if (_confirmSurrender)
+                    {
+                        CloseMenu();
+                        _game.Paused = false;
+                        _game.Resign(_game.Human);
+                    }
+                    else _confirmSurrender = true;
+                }
                 y += 64;
                 if (GUI.Button(new Rect(x, y, bw, 52), _confirmExit ? "Really leave this game?" : "Exit to Main Menu", button))
                 {
@@ -589,18 +736,25 @@ namespace Hussars.Game
             else if (_menuPage == 1)
             {
                 GUI.Label(new Rect(x, y, bw, 28), "Name");
-                _saveName = GUI.TextField(new Rect(x, y + 30, bw, 34), _saveName, 60, new GUIStyle(GUI.skin.textField) { fontSize = 18 });
-                if (GUI.Button(new Rect(x, y + 84, bw, 52), "Save", button))
+                var typed = GUI.TextField(new Rect(x, y + 30, bw, 34), _saveName, 60, new GUIStyle(GUI.skin.textField) { fontSize = 18 });
+                if (typed != _saveName) { _saveName = typed; _confirmSave = false; _menuNote = ""; }
+                var name = _saveName.Trim();
+                var exists = name.Length > 0 && File.Exists(GameShell.SavePath(name));
+                if (name.Length > 0 && GUI.Button(new Rect(x, y + 84, bw, 52), exists && _confirmSave ? "Overwrite saved game?" : "Save", button))
                 {
-                    try
+                    if (exists && !_confirmSave) { _confirmSave = true; _menuNote = "A saved game with this name exists. Press again to overwrite."; }
+                    else
                     {
-                        SkirmishSave.Of(_game, _saveName.Trim()).Write(GameShell.SavePath(_saveName));
-                        _menuNote = "Saved.";
+                        try
+                        {
+                            SkirmishSave.Of(_game, name).Write(GameShell.SavePath(name));
+                            _menuNote = "Saved."; _confirmSave = false;
+                        }
+                        catch (Exception e) { _menuNote = "Could not save: " + e.Message; }
                     }
-                    catch (Exception e) { _menuNote = "Could not save: " + e.Message; }
                 }
                 GUI.Label(new Rect(x, y + 146, bw, 60), _menuNote);
-                if (GUI.Button(new Rect(x, box.yMax - 70, bw, 48), "Back", button)) _menuPage = 0;
+                if (GUI.Button(new Rect(x, box.yMax - 70, bw, 48), "Back", button)) { _menuPage = 0; _confirmSave = false; _menuNote = ""; }
             }
             else
             {
@@ -610,10 +764,12 @@ namespace Hussars.Game
                 for (var i = 0; i < saves.Count; i++)
                 {
                     var save = saves[i].Save;
-                    if (GUI.Button(new Rect(0, i * 62, bw, 56), save.Name + "\n" + $"{save.SavedAt:g}   {save.Minutes:0.0} min")) GameShell.Resume(save);
+                    var o = save.Options;
+                    var terrain = o.Terrain + (o.Winter ? " (Winter)" : "");
+                    if (GUI.Button(new Rect(0, i * 62, bw, 56), save.Name + "\n" + $"{save.SavedAt:g}  {save.Minutes:0.0} min  {terrain}  {o.EffectiveSlots().Length}p  seed {o.Seed}")) GameShell.Resume(save);
                 }
                 GUI.EndScrollView();
-                if (GUI.Button(new Rect(x, box.yMax - 70, bw, 48), "Back", button)) _menuPage = 0;
+                if (GUI.Button(new Rect(x, box.yMax - 70, bw, 48), "Back", button)) { _menuPage = 0; _menuNote = ""; }
             }
             GUI.matrix = old;
         }
@@ -625,6 +781,11 @@ namespace Hussars.Game
                 var style = new GUIStyle(GUI.skin.label) { fontSize = 28, alignment = TextAnchor.MiddleCenter, normal = { textColor = new Color(1f, 0.86f, 0.67f) } };
                 GUI.Label(new Rect(0, 0, Screen.width, Screen.height), _loading, style);
                 return;
+            }
+            if (_loadWarning.Length > 0 && Time.realtimeSinceStartup < _loadWarningUntil)
+            {
+                var warn = new GUIStyle(GUI.skin.label) { fontSize = 22, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, normal = { textColor = new Color(1f, 0.35f, 0.25f) } };
+                GUI.Label(new Rect(Screen.width / 2f - 420, 24, 840, 34), _loadWarning, warn);
             }
             if (_menu) { MenuGui(); return; }
             GUI.Label(new Rect(Screen.width - 330, Screen.height - 28, 320, 24), _status);
@@ -675,7 +836,7 @@ namespace Hussars.Game
             var minutes = _game.World.Time / 60;
             if (_shot < _shotsAtMinutes.Length && minutes >= _shotsAtMinutes[_shot])
             {
-                var (sx, sz) = _game.Map.Starts[_shot == 0 ? _game.Human : 1 - _game.Human];
+                var (sx, sz) = _game.Map.Starts[_shot == 0 ? _game.Human : Math.Min(1, _game.Players - 1)];
                 var model = _rig.Model;
                 model.X = model.TargetX = sx; model.Z = model.TargetZ = sz;
                 model.LogDist = model.TargetLogDist = math.log(60);

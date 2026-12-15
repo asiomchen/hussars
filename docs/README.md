@@ -10,6 +10,7 @@ Conventions used across `docs/ui/`, `docs/behavior/`, `docs/engine/` and the gen
 ## Plan and overview
 
 - [PLAN.md](PLAN.md) — phases, milestones, what is left.
+- [launcher-plan.md](launcher-plan.md) — launcher and skirmish setup plan (lobby, nations, teams, rules, save/load).
 - [sim.md](sim.md) — simulation rules as implemented, shortcuts and open parity items.
 - [p6-notes.md](p6-notes.md) — Windows parity measurement review and open list.
 - [audit-2026-12-15.md](audit-2026-12-15.md) — playability blockers and behaviour deviations found 2026-12-15, with the fix for the first.

@@ -67,7 +67,7 @@ namespace Hussars.Tests
             var world = new World(1);
             var a = world.Spawn(Soldier(), 0, 0, 0);
             var b = world.Spawn(Soldier(), 1, 1, 0);
-            var rng = new SimRandom(1);
+            var rng = new DelphiRandom(1);
             Assert.Equal(8, World.Damage(a, b, 8, UnitType.KindPike, rng));
             var sa = world.FormSquad(Kare(), null, null, new[] { a }, 0);
             Assert.Equal(10, World.Damage(a, b, 8, UnitType.KindPike, rng));

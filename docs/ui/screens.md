@@ -170,3 +170,7 @@ First playable shell (rough, `MainMenu.cs`, `GameShell.cs`, `SkirmishGame.cs`, `
 | In-game Game Menu | Esc (when not placing) or F10: Continue, Save Game, Load Game, Exit to Main Menu (confirm), Quit to Desktop; pauses the game | Settings, Surrender, Send resources, Statistics; pause overlay text; Space-pause still works without a label |
 | Load/Save dialog | Saves in `<persistentDataPath>/saves/*.hsav`: lobby options + tick + every human order (`SkirmishSave`); loading regenerates the map and replays the orders (a checksum tells when the sim rules changed) | Autosave every 450 s, replays list, save screenshots/thumbnails, saves surviving a sim change; original profile/save storage strings are `.\data\profiles\` (`profile.cfg`, `profile.dat`) and `replays\` [exe] (formats open) |
 | End-game dialog | "Victory!"/"Defeat" box with a Main Menu button | Statistics pages |
+
+### Update 2026-12-15 (implemented)
+
+`MainMenu`: New Game opens the full Custom Game lobby, Load Game lists saves with map/player/nation/team metadata, Delete confirms; lobby settings (including slots and rules) persist in PlayerPrefs. `SkirmishGame`: per-slot colours, allied fog visibility, Winter terrain, Game Menu with Continue/Save (overwrite confirm)/Load/Surrender (confirm)/Exit (confirm)/Quit, F5 quicksave, autosave every 450 game seconds, and a visible warning when a save replays to a different checksum. New Game no longer bypasses the lobby.

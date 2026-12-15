@@ -24,6 +24,23 @@ namespace Hussars.Game.Models
 
     public sealed partial class ModelBuilder
     {
+        /// <summary>A GPU actor with a named seasonal material from its prop (fields: field1..field4 growing, field/field5/field6 ripe stages, field7 stubble).</summary>
+        public GpuActor? BuildGpuWithMaterial(string sid, string materialName)
+        {
+            if (!_catalog.TryGetValue(sid, out var visual) || visual.Meshes.Count == 0) return null;
+            var mesh = visual.Meshes.FirstOrDefault(m => string.Equals(m.Name, visual.DefaultMeshName, StringComparison.OrdinalIgnoreCase))
+                ?? visual.Meshes.FirstOrDefault(m => m.Role == MeshRole.Finished) ?? visual.Meshes[0];
+            MaterialRef? chosen = null;
+            for (var i = 0; i < mesh.SummerMaterials.Count; i++)
+                if (string.Equals(mesh.SummerMaterials[i].Name, materialName, StringComparison.OrdinalIgnoreCase))
+                {
+                    chosen = Winter && i < mesh.WinterMaterials.Count ? mesh.WinterMaterials[i] : mesh.SummerMaterials[i];
+                    break;
+                }
+            if (chosen == null && mesh.Material != null && string.Equals(mesh.Material.Name, materialName, StringComparison.OrdinalIgnoreCase)) chosen = SeasonMaterial(mesh);
+            return BuildGpu(sid, chosen ?? SeasonMaterial(mesh));
+        }
+
         /// <summary>
         /// Like <see cref="Build"/> without GameObjects: .oss uses a bone texture, while .osm uses its first static frame.
         /// </summary>

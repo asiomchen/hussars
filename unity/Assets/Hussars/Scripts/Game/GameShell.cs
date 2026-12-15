@@ -17,7 +17,7 @@ namespace Hussars.Game
     public static class GameShell
     {
         public const string MenuScene = "Menu", GameScene = "Skirmish";
-        private const string InstallKey = "hussars.install", LobbyKey = "hussars.lobby", AiKey = "hussars.ai";
+        private const string InstallKey = "hussars.install", LobbyKey = "hussars.lobby";
 
         /// <summary>Set by the menu before the game scene loads: a fresh game ...</summary>
         public static SkirmishOptions? Options;
@@ -60,19 +60,21 @@ namespace Hussars.Game
 
         // ---- the lobby's remembered choices (the original keeps the last custom game in the profile)
 
-        public static (SkirmishOptions Options, int[] Ai) LoadLobby()
+        public static SkirmishOptions LoadLobby()
         {
             var options = SkirmishOptions.Decode(PlayerPrefs.GetString(LobbyKey, "")) ?? new SkirmishOptions { Seed = new System.Random().Next(1, 1000000) };
-            var ai = PlayerPrefs.GetString(AiKey, "").Split(',').Select(t => int.TryParse(t, out var v) ? v : 0).ToArray();
-            if (ai.Length != 7 || ai.All(v => v == 0)) ai = new[] { 1, 0, 0, 0, 0, 0, 0 };
-            return (options, ai);
+            return options;
         }
 
-        public static void SaveLobby(SkirmishOptions options, int[] ai)
+        public static void SaveLobby(SkirmishOptions options)
         {
             PlayerPrefs.SetString(LobbyKey, options.Encode());
-            PlayerPrefs.SetString(AiKey, string.Join(",", ai));
             PlayerPrefs.Save();
+        }
+
+        public static void DeleteSave(string path)
+        {
+            if (File.Exists(path)) File.Delete(path);
         }
 
         // ---- saved games

@@ -157,9 +157,9 @@ namespace Hussars.Tests
             var world = new World(1);
             var pike = world.Spawn(Pikeman(), 0, 0, 0);
             var other = world.Spawn(Pikeman(), 1, 1, 0);
-            Assert.Equal(8 - 3, World.Damage(pike, other, 8, UnitType.KindPike, new SimRandom(1)));
+            Assert.Equal(8 - 3, World.Damage(pike, other, 8, UnitType.KindPike, new DelphiRandom(1)));
             var armoured = world.Spawn(new UnitType { MaxHp = 10, Shield = 20 }, 1, 2, 0);
-            Assert.Equal(1, World.Damage(pike, armoured, 8, UnitType.KindPike, new SimRandom(1)));
+            Assert.Equal(1, World.Damage(pike, armoured, 8, UnitType.KindPike, new DelphiRandom(1)));
         }
 
         [Fact]
@@ -168,7 +168,7 @@ namespace Hussars.Tests
             var world = new World(1);
             var musket = world.Spawn(Musketeer(), 0, 0, 0);
             var target = world.Spawn(Pikeman(), 1, 10, 0);
-            var rng = new SimRandom(7);
+            var rng = new DelphiRandom(7);
             var damage = Enumerable.Range(0, 10000).Select(_ => World.Damage(musket, target, 12, UnitType.KindBullet, rng)).ToList();
             Assert.All(damage, d => Assert.True(d == 12 - 4 || d > 12 - 4));
             Assert.InRange(damage.Count(d => d > 8), 400, 600);

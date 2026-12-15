@@ -1,9 +1,12 @@
 #nullable enable
+using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using Hussars.AI;
 using Hussars.Formats;
 using Hussars.Game.Cameras;
+using Hussars.Importer;
 using Hussars.Sim;
 using Hussars.Skirmish;
 using UnityEngine;
@@ -50,14 +53,130 @@ namespace Hussars.Game
 
         private UiIcons _icons = null!;
 
-        public void Init(SkirmishSession game, Camera camera, UiIcons icons)
+        private readonly Dictionary<string, Texture2D> _cursorTextures = new Dictionary<string, Texture2D>();
+        private string _cursorName = "";
+
+        public void Init(SkirmishSession game, Camera camera, UiIcons icons, GameInstall install)
         {
             _game = game; _camera = camera; _map = game.Map.Terrain; _icons = icons;
             _nation = AiNation.FromScript(game.Types.NationData.Country, sid => game.Types.Has(sid) ? game.Types.Get(sid) : null);
             _white = Texture2D.whiteTexture;
+            LoadCursors(install);
+        }
+
+        private void OnDisable()
+        {
+            Cursor.SetCursor(null, Vector2.zero, CursorMode.Auto);
+            _cursorName = "crDefault";
+        }
+
+        /// <summary>Original cursors (data/cursors/cursors.lib + textures/bmp): axe for wood, pickaxe for stone among them.</summary>
+        private void LoadCursors(GameInstall install)
+        {
+            var dir = Path.Combine(install.DataDir, "cursors", "textures", "bmp");
+            void Load(string cursor, string file)
+            {
+                try
+                {
+                    var path = Path.Combine(dir, file + ".bmp");
+                    if (!File.Exists(path)) return;
+                    var image = ImageReader.Read(path);
+                    var tex = new Texture2D(image.Width, image.Height, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.HideAndDontSave };
+                    var flipped = new byte[image.Pixels.Length];
+                    var row = image.Width * 4;
+                    for (var y = 0; y < image.Height; y++)
+                    {
+                        Buffer.BlockCopy(image.Pixels, (image.Height - 1 - y) * row, flipped, y * row, row);
+                        if (!image.HasAlpha) for (var x = 3; x < row; x += 4) flipped[y * row + x] = 255;
+                    }
+                    tex.LoadRawTextureData(flipped); tex.Apply();
+                    _cursorTextures[cursor] = tex;
+                }
+                catch (Exception e) { Debug.LogWarning("[Hussars] cursor not loaded: " + e.Message); }
+            }
+            Load("crDefault", "default");
+            Load("crAttack", "attack");
+            Load("crGainFood", "gainfood");
+            Load("crGainWood", "gainwood");
+            Load("crGainStone", "gainstone");
+            Load("crConstruct", "construct");
+            Load("crGoInside", "gotomine");
+        }
+
+        private static Vector2 CursorHotspot(string cursor)
+        {
+            switch (cursor)
+            {
+                case "crAttack": return new Vector2(2, 3);
+                case "crGainWood": return new Vector2(2, 1);
+                case "crGainFood":
+                case "crGainStone":
+                case "crConstruct":
+                case "crGoInside": return new Vector2(1, 1);
+                default: return Vector2.zero;
+            }
+        }
+
+        /// <summary>docs/ui/input.md / doupdatecursor.inc: resource under selected peasants shows the axe/pickaxe, enemies attack, own work sites construct.</summary>
+        private void UpdateCursor(Vector2 mouse, bool overPanel)
+        {
+            if (overPanel || _dragging) { SetCursor("crDefault"); return; }
+            if (_placing != null) { SetCursor(GhostOnMap && !GhostValid ? "crDefault" : "crConstruct"); return; }
+            var mobile = _selected.Where(u => !u.Type.IsBuilding).ToList();
+            var peasants = mobile.Where(u => u.Type.Usage == UnitType.UsagePeasant).ToList();
+            if (peasants.Count > 0 && Ground(mouse, out var gx, out var gz))
+            {
+                ResourceNode? best = null;
+                var bestD = 3f * 3f;
+                foreach (var r in _game.World.Resources)
+                {
+                    if (r.Gone) continue;
+                    float dx = r.X - gx, dz = r.Z - gz, d = dx * dx + dz * dz;
+                    if (d >= bestD) continue;
+                    if (r.Type == PlayerState.Wood || r.Type == PlayerState.Stone || (r.Type == PlayerState.Food && r.IsField && r.Ripe)) { best = r; bestD = d; }
+                }
+                if (best != null)
+                {
+                    SetCursor(best.Type == PlayerState.Wood ? "crGainWood" : best.Type == PlayerState.Stone ? "crGainStone" : "crGainFood");
+                    return;
+                }
+            }
+            if (mobile.Any(u => u.Type.Weapons.Count > 0) && Pick(mouse, u => u.Player >= 0 && !_game.World.AreAllies(u.Player, Human)) != null)
+            {
+                SetCursor("crAttack");
+                return;
+            }
+            if (peasants.Count > 0)
+            {
+                var own = Pick(mouse, u => u.Player == Human && u.Type.IsBuilding);
+                if (own != null)
+                {
+                    if (!own.Built || own.Hp < own.Type.MaxHp) { SetCursor("crConstruct"); return; }
+                    if (own.Type.Usage == 7) { SetCursor("crGoInside"); return; }
+                }
+            }
+            SetCursor("crDefault");
+        }
+
+        private void SetCursor(string cursor)
+        {
+            if (cursor == _cursorName) return;
+            _cursorName = cursor;
+            if (cursor == "crDefault" || !_cursorTextures.TryGetValue(cursor, out var texture))
+                Cursor.SetCursor(null, Vector2.zero, CursorMode.Auto);
+            else
+                Cursor.SetCursor(texture, CursorHotspot(cursor), CursorMode.Auto);
+        }
+
+        /// <summary>Scripted runs (HUSSARS_AUTO): select all own units/buildings of a sid.</summary>
+        public void SelectType(string sid)
+        {
+            _selected.Clear();
+            _selected.AddRange(_game.World.Units.Where(u => u.Player == Human && !u.Dead && u.Type.Sid == sid));
         }
 
         private int Human => _game.Human;
+        private int _marketSell = 1, _marketBuy = 2, _marketAmount = 10;
 
         // ---- picking ----
 
@@ -154,6 +273,7 @@ namespace Hussars.Game
                 if (_placing != null) _placing = null;
                 else Order(mouse, ctrl);
             }
+            UpdateCursor(mouse, overPanel);
         }
 
         private void Click(Vector2 pixel, bool add)
@@ -281,7 +401,7 @@ namespace Hussars.Game
                 return;
             }
             var peasants = mobile.Where(u => u.Type.Usage == UnitType.UsagePeasant).ToList();
-            var enemy = Pick(pixel, u => u.Player != Human && u.Player >= 0);
+            var enemy = Pick(pixel, u => u.Player >= 0 && !_game.World.AreAllies(u.Player, Human));
             if (enemy != null) { _game.Attack(mobile, enemy); return; }
             var own = Pick(pixel, u => u.Player == Human && u.Type.IsBuilding);
             if (own != null && peasants.Count > 0)
@@ -611,24 +731,59 @@ namespace Hussars.Game
             else if (buildings.Count == 1 && mobile.Count == 0 && lead.Built)
             {
                 var b = lead;
-                foreach (var sid in _nation.Produces(b.Type.Sid).OrderBy(s => s))
+                if (b.Type.BMarket)
                 {
-                    if (!_game.Types.Has(sid) || (pl.EnabledUnits != null && !pl.EnabledUnits.Contains(sid))) continue;
-                    var type = _game.Types.Get(sid);
-                    var reqs = _nation.Requires(sid).All(r => _game.World.BuiltCount(Human, r) > 0);
-                    var pay = pl.CanPay(_game.World.Cost(type, Human));
-                    var s = sid;
-                    var queued = b.Queued(sid);
-                    var head = b.Training && b.Queued().First().Sid == sid;
-                    buttons.Add(($"{_game.Types.DisplayName(sid)}   {Price(type)}", pay ? 1 : 0.4f, !reqs, () => _game.Train(b, s), _icons.Unit(sid, out var ic) ? ic : (UiIcons.Icon?)null, queued > 0 ? queued.ToString() : "", head ? b.TrainFraction : 0, ProduceTip(type, pl, reqs)));
-                }
-                if (pl.Upgrades != null)
-                    foreach (var up in pl.Upgrades.All.Where(u => u.Place == b.Type.Sid).OrderBy(u => u.Id))
+                    // Market: sell row (top), buy row (below), amount and accept/clear (docs/ui/unitpanel.md "Market buy/sell rows").
+                    for (var i = 1; i <= 6; i++)
                     {
-                        if (!_game.World.CanResearch(b, up.Id)) continue;
-                        var id = up.Id;
-                        buttons.Add(($"{_game.Types.UpgradeName(id, up.Value)}   {PriceOf(up.Price)}", pl.CanPay(up.Price) ? 1 : 0.4f, false, () => _game.Research(b, id), _icons.Upgrade(id, out var ic) ? ic : (UiIcons.Icon?)null, "", 0, UpgradeTip(up, pl)));
+                        var r = i;
+                        buttons.Add(($"Sell {ResName(r)}", 1, false, () => _marketSell = r, _icons.Resource(r, out var ic) ? ic : (UiIcons.Icon?)null, _marketSell == r ? "S" : "", 0,
+                            $"<color=#FFFFFF>Sell {ResName(r)}</color>"));
                     }
+                    for (var i = 1; i <= 6; i++)
+                    {
+                        var r = i;
+                        buttons.Add(($"Buy {ResName(r)}", 1, false, () => _marketBuy = r, _icons.Resource(r, out var ic) ? ic : (UiIcons.Icon?)null, _marketBuy == r ? "B" : "", 0,
+                            $"<color=#FFFFFF>Buy {ResName(r)}</color>"));
+                    }
+                    void Amount(string icon, int delta)
+                    {
+                        var tip = delta > 0 ? $"+{delta}" : delta.ToString();
+                        _icons.TryGet("icons.market.num." + tip, out var amtIcon);
+                        buttons.Add((tip, 1, false, () => _marketAmount = Mathf.Clamp(_marketAmount + delta, 0, 100000), amtIcon.Texture != null ? amtIcon : (UiIcons.Icon?)null, "", 0, $"<color=#FFFFFF>Amount {_marketAmount} ({tip})</color>"));
+                    }
+                    Amount("10", 10); Amount("100", 100); Amount("-10", -10); Amount("-100", -100);
+                    var sellable = _marketSell != _marketBuy && _marketAmount > 0 && pl.Res[_marketSell] >= _marketAmount;
+                    var got = _game.World.MarketCalculateBuyAmount(_marketSell, _marketBuy, _marketAmount);
+                    _icons.TryGet("icons.market.accept", out var acceptIcon);
+                    _icons.TryGet("icons.market.clear", out var clearIcon);
+                    buttons.Add(("Exchange", sellable ? 1 : 0.3f, false, () => { if (sellable) _game.Trade(b, _marketSell, _marketBuy, _marketAmount); }, acceptIcon.Texture != null ? acceptIcon : (UiIcons.Icon?)null,
+                        got > 0 ? got.ToString() : "", 0,
+                        $"<color=#FFFFFF>Sell {_marketAmount} {ResName(_marketSell)} -> {got} {ResName(_marketBuy)}</color>\n<color=#ACACAC>Exchange Resources</color>"));
+                    buttons.Add(("Clear", 1, false, () => _marketAmount = 0, clearIcon.Texture != null ? clearIcon : (UiIcons.Icon?)null, "", 0, "<color=#FFFFFF>Clear amount</color>"));
+                }
+                else
+                {
+                    foreach (var sid in _nation.Produces(b.Type.Sid).OrderBy(s => s))
+                    {
+                        if (!_game.Types.Has(sid) || (pl.EnabledUnits != null && !pl.EnabledUnits.Contains(sid))) continue;
+                        var type = _game.Types.Get(sid);
+                        var reqs = _nation.Requires(sid).All(r => _game.World.BuiltCount(Human, r) > 0);
+                        var pay = pl.CanPay(_game.World.Cost(type, Human));
+                        var s = sid;
+                        var queued = b.Queued(sid);
+                        var head = b.Training && b.Queued().First().Sid == sid;
+                        buttons.Add(($"{_game.Types.DisplayName(sid)}   {Price(type)}", pay ? 1 : 0.4f, !reqs, () => { if (reqs) _game.Train(b, s); }, _icons.Unit(sid, out var ic) ? ic : (UiIcons.Icon?)null, queued > 0 ? queued.ToString() : "", head ? b.TrainFraction : 0, ProduceTip(type, pl, reqs)));
+                    }
+                    if (pl.Upgrades != null)
+                        foreach (var up in pl.Upgrades.All.Where(u => u.Place == b.Type.Sid && pl.UpgradesEnabled.Contains(u.Id) && !pl.UpgradesDone.Contains(u.Id)).OrderBy(u => u.Id))
+                        {
+                            var ok = _game.World.CanResearch(b, up.Id);
+                            var id = up.Id;
+                            var progress = b.ResearchHead == id ? b.ResearchFraction : 0;
+                            buttons.Add(($"{_game.Types.UpgradeName(id, up.Value)}   {PriceOf(up.Price)}", pl.CanPay(up.Price) ? 1 : 0.2f, !ok, () => { if (ok) _game.Research(b, id); }, _icons.Upgrade(id, out var ic) ? ic : (UiIcons.Icon?)null, "", progress, UpgradeTip(up, pl)));
+                        }
+                }
             }
             else if (peasants.Count > 0)
             {
