@@ -125,11 +125,10 @@ namespace Hussars.Game
             if (Input.GetKeyDown(KeyCode.Equals) || Input.GetKeyDown(KeyCode.KeypadPlus)) _game.Speed = Mathf.Min(16, _game.Speed * 2);
             if (Input.GetKeyDown(KeyCode.Minus) || Input.GetKeyDown(KeyCode.KeypadMinus)) _game.Speed = Mathf.Max(0.25f, _game.Speed / 2);
             // the original: S stand ground, C cancel it, Ctrl+S stop, F fill squad (docs/ui/input.md)
-            // shortcut: units have no stand-ground flag of their own, so S stops loose units; add it with per-unit hold position
             if (Input.GetKeyDown(KeyCode.S) && !alt)
             {
                 if (ctrl) _game.Stop(_selected);
-                else { _game.StandGround(_selected, true); _game.Stop(_selected.Where(u => u.Squad == null)); }
+                else _game.StandGround(_selected, true);
             }
             if (!ctrl && !alt && Input.GetKeyDown(KeyCode.C)) _game.StandGround(_selected, false);
             if (!ctrl && !alt && Input.GetKeyDown(KeyCode.F)) _game.Fill(_selected);
@@ -537,12 +536,17 @@ namespace Hussars.Game
             var buttons = new List<(string Text, float Alpha, bool Dark, System.Action Click, UiIcons.Icon? Icon, string Corner, float Progress, string Tip)>();
             var peasants = mobile.Where(u => u.Type.Usage == UnitType.UsagePeasant).ToList();
             var squads = SelectedSquads();
-            var officer = single && mobile.Count == 1 && lead.Squad == null && SkirmishSession.IsOfficer(lead.Type) ? lead : null;
+            var officer = single && mobile.Count == 1 && lead.Squad == null && (SkirmishSession.IsOfficer(lead.Type) || SkirmishSession.IsCavalryLeader(lead.Type)) ? lead : null;
+            var cavalry = officer != null && SkirmishSession.IsCavalryLeader(officer.Type);
             if (squads.Count > 0 || officer != null)
             {
                 // line, column, square in the first column; the current one (the squad's, else the officer's preset) fully lit
                 var current = squads.Count > 0 ? System.Array.FindIndex(SkirmishSession.FormationTypes, t => squads[0].Formation.Sid == t + squads[0].BaseCount) : _formType;
+                if (squads.Count > 0 && SkirmishSession.IsCavalryLeader(lead.Type))
+                    current = System.Array.FindIndex(new[] { "PRUS", "TRI", "SHER" }, t => squads[0].Formation.Sid.StartsWith(t));
                 var names = new[] { ("lineformation", "squadformline", "Assume Rank Formation", "J"), ("columnformation", "squadformcolumn", "Assume Column Formation", "K"), ("squareformation", "squadformsquare", "Assume Square Formation", "L") };
+                if (cavalry || (squads.Count > 0 && SkirmishSession.IsCavalryLeader(lead.Type)))
+                    names = new[] { ("squareformation", "cavsquadformline", "Assume Line Formation", "J"), ("columnformation", "cavsquadformwedge", "Assume Wedge Formation", "K"), ("lineformation", "cavsquadformcolumn", "Assume Column Formation", "L") };
                 for (var t = 0; t < 3; t++)
                 {
                     var type = t;
@@ -553,13 +557,10 @@ namespace Hussars.Game
             if (squads.Count > 0)
             {
                 // fill, disband, hold position, free (unitpanel.md "Squad and formation buttons"); the hold buttons are lit when on
-                var standing = squads.All(q => q.StandGround);
                 (string icon, string key, string fallback, float alpha, System.Action click)[] cmds =
                 {
                     ("fillformation", "fillform", "Fill formation (F)", 1, () => _game.Fill(_selected)),
                     ("dismissformation", "squaddisband", "Disband Formation", 1, () => { _game.Disband(_selected); }),
-                    ("holdposition", "holdposition", "Hold Position (S)", standing ? 1 : 0.5f, () => _game.StandGround(_selected, true)),
-                    ("freeposition", "cancelholdposition", "Cancel Hold Position (C)", standing ? 0.5f : 1, () => _game.StandGround(_selected, false)),
                 };
                 foreach (var c in cmds)
                 {
@@ -567,17 +568,25 @@ namespace Hussars.Game
                     buttons.Add((hint, c.alpha, false, c.click, ControlIcon(c.icon), "", 0, "<color=#FFFFFF>" + hint + "</color>"));
                 }
             }
+            if (mobile.Any(u => u.Type.Weapons.Count > 0))
+            {
+                var standing = mobile.All(u => u.Squad != null ? u.Squad.StandGround : u.StandGround);
+                buttons.Add(("Hold Position (S)", standing ? 1 : 0.5f, false, () => _game.StandGround(_selected, true), ControlIcon("holdposition"), "", 0, "Hold Position (S)"));
+                buttons.Add(("Cancel Hold Position (C)", standing ? 0.5f : 1, false, () => _game.StandGround(_selected, false), ControlIcon("freeposition"), "", 0, "Cancel Hold Position (C)"));
+            }
             if (officer != null)
             {
-                var size =SkirmishSession.FormationSizes[_formSize];
+                var maxSize = cavalry ? 2 : SkirmishSession.FormationSizes.Length - 1;
+                _formSize = Mathf.Clamp(_formSize, 0, maxSize);
+                var formation = cavalry ? _game.CavalryFormationFor(officer.Type, _formType, _formSize) : _game.FormationFor(_formType, _formSize);
+                var size = formation == null ? 0 : SkirmishSession.SoldierSlots(formation);
                 buttons.Add(("-", _formSize > 0 ? 1 : 0.3f, false, () => _formSize = Mathf.Max(0, _formSize - 1), ControlIcon("decreaseformationsize"), "", 0,
                     "<color=#FFFFFF>" + _game.Types.Text("gui", "control.btn.officerdecreasesize", "Decrease formation size") + $"</color> ({size})"));
-                buttons.Add(("+", _formSize < SkirmishSession.FormationSizes.Length - 1 ? 1 : 0.3f, false, () => _formSize = Mathf.Min(SkirmishSession.FormationSizes.Length - 1, _formSize + 1), ControlIcon("increaseformationsize"), "", 0,
+                buttons.Add(("+", _formSize < maxSize ? 1 : 0.3f, false, () => _formSize = Mathf.Min(maxSize, _formSize + 1), ControlIcon("increaseformationsize"), "", 0,
                     "<color=#FFFFFF>" + _game.Types.Text("gui", "control.btn.officerincreasesize", "Increase formation size") + $"</color> ({size})"));
-                var formation = _game.FormationFor(_formType, _formSize);
                 var need = formation == null ? 0 : SkirmishSession.SoldierSlots(formation);
-                var drummer = _game.DrummerFor(officer);
-                foreach (var sid in _game.SquadUnits(officer))
+                var drummer = cavalry ? officer : _game.DrummerFor(officer);
+                foreach (var sid in cavalry ? new[] { officer.Type.Sid }.AsEnumerable() : _game.SquadUnits(officer))
                 {
                     var have = _game.SquadCandidates(officer, sid).Count;
                     var ok = drummer != null && formation != null && have >= need;

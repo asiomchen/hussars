@@ -41,6 +41,8 @@ namespace Hussars.Sim
         public bool Walking { get; internal set; }
         /// <summary>Hits landed, for tests and stats.</summary>
         public int Hits { get; internal set; }
+        /// <summary>Whether this unit holds its position during combat.</summary>
+        public bool StandGround { get; internal set; }
 
         /// <summary>TObj.uniqrnd: a per-unit random number fixed at birth.</summary>
         internal readonly float UniqRnd;
@@ -182,6 +184,7 @@ namespace Hussars.Sim
         /// <summary>Walk to (x, z). With <paramref name="attack"/> the unit fights what it meets on the way (move mode attack).</summary>
         public void Order(Unit u, float x, float z, bool attack = false)
         {
+            u.StandGround = false;
             if (u.Job != Job.None) ClearJob(u);
             u.GoalX = x; u.GoalZ = z; u.HasGoal = true; u.AttackMove = attack;
             if (!attack) { u.Target = null; u.Phase = Phase.None; }
@@ -190,11 +193,16 @@ namespace Hussars.Sim
         /// <summary>Attack this unit and nothing else: it turns, walks into range and fires (the engine's attack order, without the enemy search).</summary>
         public void Attack(Unit u, Unit target)
         {
+            u.StandGround = false;
             if (u.Job != Job.None) ClearJob(u);
             u.HasGoal = false;
             u.Target = target;
             u.Phase = Phase.None;
         }
+
+        public void SetStandGround(Unit u, bool stand) => u.StandGround = stand;
+
+        private static bool HoldsGround(Unit u) => u.StandGround || (u.Squad != null && u.Squad.StandGround);
 
         public void Step()
         {
@@ -355,13 +363,14 @@ namespace Hussars.Sim
                 // keeping the target; one that stands its ground drops it (res 2)
                 // shortcut: the script runs _unit_TryAttack when the attack pause ends, so a shooter only reacts then (measured: the
                 // original's front musketeers stood until pikemen were about 4 tiles away, 3.5 tiles inside the minimum range)
-                if (u.Squad != null && u.Squad.StandGround) u.Target = null;
+                if (HoldsGround(u)) u.Target = null;
                 else if (u.AttackDelay <= 0 && CanRunAway(u)) { StartRunAway(u, t); RunAway(u); }
                 return;
             }
             if (dist >= w.RangeMax)
             {
                 u.Stance = -1;
+                if (HoldsGround(u)) { u.Target = null; return; }
                 // shortcut: chasing walks straight at the target, not along the path grid; fine in open field, wrong around lakes
                 Walk(u, t.X, t.Z, dist - w.RangeMax * 0.9f);
                 return;
@@ -393,7 +402,7 @@ namespace Hussars.Sim
 
         /// <summary>The script lets a shooter back off when it is not standing its ground and has just walked (standtime 0) or stood more than gc_unit_runawaydelay.</summary>
         private static bool CanRunAway(Unit u) =>
-            !u.Type.Water && !(u.Squad != null && u.Squad.StandGround) && (u.StandTime == 0 || u.StandTime > (u.Type.IsArcher ? ArcherRunAwayDelay : RunAwayDelay));   // shortcut: ships never back off
+            !u.Type.Water && !HoldsGround(u) && (u.StandTime == 0 || u.StandTime > (u.Type.IsArcher ? ArcherRunAwayDelay : RunAwayDelay));   // shortcut: ships never back off
 
         /// <summary>
         /// <c>_unit_DoRunAway</c>: a move order to the point <c>deltadst</c> straight away from the enemy: 3.5 tiles (gc_unit_runawaydist),
@@ -519,9 +528,15 @@ namespace Hussars.Sim
         {
             // shortcut: guns and anything searching past 5 cells use the script's long-range random-cell search; we scan every cell for them too
             float search = u.Type.SearchRadius, min = u.Type.MinAttackRadius;
+            if (HoldsGround(u))
+            {
+                var range = 0f;
+                foreach (var weapon in u.Type.Weapons) range = Math.Max(range, weapon.RangeMax);
+                search = Math.Min(search, range);
+            }
             var melee = min < MeleeRadius;
             var ship = u.Type.Water;   // _unit_SearchEnemyScanCellsShips: no max window, 0.1 per attacker, no early stop
-            var max = melee || ship || u.StandTime > 0.25f ? search : search - 3 * u.UniqRnd;
+            var max = Math.Max(0, melee || ship || u.StandTime > 0.25f ? search : search - 3 * u.UniqRnd);
             float min2 = min * min, max2 = max * max, bestDist = float.MaxValue, bestRel = float.MaxValue;
             Unit? best = null;
             int rx = (int)Math.Floor(search / ScanCell) + 1, cx = (int)Math.Floor(u.X / ScanCell), cz = (int)Math.Floor(u.Z / ScanCell);

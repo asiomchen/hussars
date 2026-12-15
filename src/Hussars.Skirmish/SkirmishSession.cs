@@ -378,7 +378,7 @@ namespace Hussars.Skirmish
         public static readonly int[] FormationSizes = { 15, 36, 72, 120, 196, 400 };
 
         /// <summary><c>_country_InitOfficerFormations</c> (country.script 2523-2528): each infantry officer, its drummer and the soldiers it leads.
-        /// shortcut: infantry only; cavalry and artillery squads have no officer and are not formed by the player yet.</summary>
+        /// Infantry officer and drummer pairs. Cavalry use the same unit type as their squad leader; artillery is not yet supported.</summary>
         private static readonly (string Officer, string Drummer, string[] Units)[] Officers =
         {
             ("officer", "drummer", new[] { "pikeman", "pikemanpol", "roundshier", "musketeer", "musketeeraus", "musketeerpol", "musketeerspa", "grenadierdip", "roundshierdip", "musketeernet", "gauduk", "pikemanpor", "pikemanspa", "pikemanswi" }),
@@ -390,6 +390,19 @@ namespace Hussars.Skirmish
         };
 
         public static bool IsOfficer(UnitType type) => Officers.Any(o => o.Officer == type.Sid);
+
+        // country.script AddOfficersFormationCavExt: the second family uses the 0-suffixed masks.
+        private static readonly string[] HeavyCavalry = { "reiter", "reiterswe", "guardcavalrysax", "vityaz", "cuirassier", "sipahi" };
+        private static readonly string[] LightCavalry = { "spakh", "mameluke", "reiterpol", "hetman", "cossackregister", "cossackdon", "dragoon", "dragoon18", "dragoon18fra", "kingmusketeer", "dragoonpol", "dragoon18net", "dragoon18pie", "lancersco", "lightcavalry", "dragoon18dip", "lightcavalrydip", "wingedhussar" };
+        public static bool IsCavalryLeader(UnitType type) => HeavyCavalry.Contains(type.Sid) || LightCavalry.Contains(type.Sid);
+        private static readonly string[] CavalryForms = { "PRUS", "TRI", "SHER" };
+
+        public Formation? CavalryFormationFor(UnitType type, int form, int size)
+        {
+            if (!IsCavalryLeader(type) || form < 0 || form >= 3 || size < 0 || size >= 3) return null;
+            var id = CavalryForms[form] + (LightCavalry.Contains(type.Sid) ? "0" : "") + (size == 0 ? "3" : size == 1 ? "2" : "");
+            return Formations.TryGetValue(id, out var f) ? f : null;
+        }
 
         /// <summary>The soldier types this officer forms squads of, in the table's order (only those the nation has).</summary>
         public IEnumerable<string> SquadUnits(Unit officer) =>
@@ -422,8 +435,17 @@ namespace Hussars.Skirmish
         /// in formation type <paramref name="type"/> and size <paramref name="size"/>; null when the drummer or enough soldiers are missing.</summary>
         public Squad? FormSquad(Unit officer, string unitSid, int type, int size)
         {
-            if (officer.Player != Human || officer.Dead || officer.Squad != null || !IsOfficer(officer.Type)) return null;
+            if (officer.Player != Human || officer.Dead || officer.Squad != null || (!IsOfficer(officer.Type) && !IsCavalryLeader(officer.Type))) return null;
             Record('Q', new[] { officer }, unitSid + "|" + type + "|" + size);
+            if (IsCavalryLeader(officer.Type))
+            {
+                var cavalryFormation = CavalryFormationFor(officer.Type, type, size);
+                if (cavalryFormation == null || unitSid != officer.Type.Sid) return null;
+                var candidates = SquadCandidates(officer, unitSid);
+                var count = SoldierSlots(cavalryFormation);
+                if (candidates.Count < count) return null;
+                return World.FormSquad(cavalryFormation, null, null, candidates.Take(count).ToList(), officer.Facing);
+            }
             var formation = FormationFor(type, size);
             var drummer = DrummerFor(officer);
             if (formation == null || drummer == null || !SquadUnits(officer).Contains(unitSid)) return null;
@@ -440,7 +462,10 @@ namespace Hussars.Skirmish
             Record('J', list, type.ToString());
             foreach (var sq in list.Select(u => u.Squad!).Distinct().ToList())
             {
-                var formation = FormationFor(type, Array.IndexOf(FormationSizes, sq.BaseCount));
+                var lead = sq.Members.FirstOrDefault(u => !u.Dead);
+                var formation = lead != null && IsCavalryLeader(lead.Type)
+                    ? Enumerable.Range(0, 3).Select(i => CavalryFormationFor(lead.Type, type, i)).FirstOrDefault(f => f != null && SoldierSlots(f) == sq.BaseCount)
+                    : FormationFor(type, Array.IndexOf(FormationSizes, sq.BaseCount));
                 if (formation != null) World.SetSquadFormation(sq, formation);
             }
         }
@@ -455,7 +480,14 @@ namespace Hussars.Skirmish
         /// <summary>Stand ground (S) and cancel it (C): a standing squad drops targets it would have to step back from and, after 37.5 s, takes the hold bonuses.</summary>
         public void StandGround(IEnumerable<Unit> units, bool stand)
         {
-            foreach (var sq in SquadsOf(units, 'D', stand ? "1" : "0")) sq.StandGround = stand;
+            var list = Mine(units).ToList();
+            Record('D', list, stand ? "1" : "0");
+            foreach (var u in list.Where(u => u.Squad == null)) World.SetStandGround(u, stand);
+            foreach (var sq in list.Where(u => u.Squad != null).Select(u => u.Squad!).Distinct())
+            {
+                sq.StandGround = stand;
+                foreach (var member in sq.Members) World.SetStandGround(member, stand);
+            }
         }
 
         /// <summary><c>_misc_DisbandSquad</c>: the members become single units where they stand.</summary>

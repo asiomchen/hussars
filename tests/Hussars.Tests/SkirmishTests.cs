@@ -266,6 +266,36 @@ namespace Hussars.Tests
         }
 
         [SkirmishFact]
+        public void CavalryFormsAndChangesFormationWithoutOfficers()
+        {
+            var game = New();
+            var (sx, sz) = game.Map.Starts[game.Human];
+            var type = game.Types.Get("reiter");
+            foreach (var sid in new[] { "reiter", "dragoon" })
+                for (var size = 0; size < 3; size++)
+                {
+                    var counts = Enumerable.Range(0, 3).Select(form => game.CavalryFormationFor(game.Types.Get(sid), form, size)).ToList();
+                    Assert.All(counts, f => Assert.NotNull(f));
+                    Assert.Single(counts.Select(f => SkirmishSession.SoldierSlots(f!)).Distinct());
+                }
+            var leader = game.World.Spawn(type, game.Human, sx, sz);
+            var formation = game.CavalryFormationFor(type, 0, 0)!;
+            var need = SkirmishSession.SoldierSlots(formation);
+            for (var i = 1; i < need; i++) game.World.Spawn(type, game.Human, sx + 1 + i % 8, sz + 1 + i / 8);
+            var squad = game.FormSquad(leader, "reiter", 0, 0);
+            Assert.NotNull(squad);
+            Assert.Equal(need, squad!.Members.Count);
+            Assert.Null(squad.Officer);
+            Assert.Null(squad.Drummer);
+            Assert.All(squad.Members, u => Assert.Same(squad, u.Squad));
+            game.SetFormation(squad.Members, 1);
+            Assert.StartsWith("TRI", squad.Formation.Sid);
+            Assert.Equal(need, SkirmishSession.SoldierSlots(squad.Formation));
+            game.Disband(squad.Members.ToList());
+            Assert.Null(leader.Squad);
+        }
+
+        [SkirmishFact]
         public void SquadsStandGroundFillDisbandAndBreakUpBelowAQuarter()
         {
             var game = New();
@@ -276,10 +306,14 @@ namespace Hussars.Tests
             for (var i = 0; i < 15; i++) game.World.Spawn(pike, game.Human, sx + 2 + i % 5, sz + 2 + i / 5);
             var sq = game.FormSquad(officer, "pikeman", 0, 0)!;
 
-            game.StandGround(sq.Members, true);
+            var loose = game.World.Spawn(pike, game.Human, sx + 20, sz);
+            game.StandGround(sq.Members.Concat(new[] { loose }), true);
             Assert.True(sq.StandGround);
-            game.StandGround(sq.Members, false);
+            Assert.True(loose.StandGround);
+            game.StandGround(sq.Members.Concat(new[] { loose }), false);
             Assert.False(sq.StandGround);
+            Assert.False(loose.StandGround);
+            game.World.Kill(loose);
 
             // two fall, two new pikemen come within 24 tiles, F fills the gaps
             var lost = sq.Members.Where(u => u.Type == pike).Take(2).ToList();
@@ -340,6 +374,7 @@ namespace Hussars.Tests
             Assert.NotNull(house);
             game.SetRally(new[] { house! }, x + 4, z);
             game.Move(peasants.Take(1), peasants[0].X + 6, peasants[0].Z);
+            game.StandGround(peasants.Take(1), true);
             game.Advance(40);
             Assert.True(game.Log.Count >= 3);
 
@@ -352,6 +387,7 @@ namespace Hussars.Tests
             Assert.Equal(game.World.Checksum(), again.World.Checksum());
             Assert.Equal(game.Log, again.Log);
             Assert.True(again.World.Units[house!.Id].HasRally);
+            Assert.True(again.World.Units[peasants[0].Id].StandGround);
             System.IO.File.Delete(path);
         }
     }

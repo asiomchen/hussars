@@ -12,6 +12,30 @@ namespace Hussars.Tests
         private static UnitType Soldier() => new UnitType { Sid = "pikeman", MaxHp = 1000, Speed = 1.2f, Protection = new int[10] };
 
         [Fact]
+        public void IndividualStandGroundLimitsPursuitAndMoveCancelsIt()
+        {
+            var world = new World(1);
+            var fighter = Soldier();
+            fighter.SearchRadius = 10;
+            fighter.Weapons = new[] { new WeaponType { RangeMax = 2, Damage = 1, Kind = UnitType.KindPike } };
+            var unit = world.Spawn(fighter, 0, 0, 0);
+            var enemy = world.Spawn(Soldier(), 1, 5, 0);
+            world.SetStandGround(unit, true);
+            world.Run(64);
+            Assert.Equal(0, unit.X, 3);
+            Assert.Null(unit.Target);
+            world.SetStandGround(unit, false);
+            world.Run(64);
+            Assert.True(unit.X > 0);
+            world.SetStandGround(unit, true);
+            world.Order(unit, -5, 0);
+            Assert.False(unit.StandGround);
+            world.SetStandGround(unit, true);
+            world.Attack(unit, enemy);
+            Assert.False(unit.StandGround);
+        }
+
+        [Fact]
         public void SlotsFillFromTheLastRowAndOfficersTakeTheOCells()
         {
             var world = new World(1);
