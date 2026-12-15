@@ -103,12 +103,14 @@ namespace Hussars.Sim
         public int GatheringType => Job == Job.Gather && Node != null ? Node.Type : 0;
         /// <summary>The foundation this unit is building, null when it is not.</summary>
         public Unit? BuildSite => Job == Job.Build ? Site : null;
+        /// <summary>The finished building this unit is repairing, null when it is not.</summary>
+        public Unit? RepairSite => Job == Job.Repair ? Site : null;
         /// <summary>How far a foundation is built, 0 to 1 (1 once it stands).</summary>
         public float BuildProgress => Built ? 1 : Progress;
         /// <summary>The mine this unit is walking into or working in, null when it is not.</summary>
         public Unit? MineSite => Job == Job.Mine ? Site : null;
         /// <summary>What a drawn unit should be doing: the clip family to play.</summary>
-        public UnitActivity Activity => Dead ? UnitActivity.Dead : Phase != Phase.None ? UnitActivity.Attack : Walking ? UnitActivity.Walk : Job == Job.Gather || Job == Job.Build ? UnitActivity.Work : UnitActivity.Idle;
+        public UnitActivity Activity => Dead ? UnitActivity.Dead : Phase != Phase.None ? UnitActivity.Attack : Walking ? UnitActivity.Walk : Job == Job.Gather || Job == Job.Build || Job == Job.Repair ? UnitActivity.Work : UnitActivity.Idle;
     }
 
     internal enum Phase { None, Prepare, Cycle }

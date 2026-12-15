@@ -63,6 +63,7 @@ namespace Hussars.AI
             else if (Peasants().Count < 25 && TimeFromStart < 4) Produce(AiRole.Peasant, 1);   // the special boost for the start
             GainResources(pl);
             FillMines();
+            RepairHouses();
         }
 
         // ---- _ai_EnumUnits: units per role, foundations included ----
@@ -300,6 +301,30 @@ namespace Hussars.AI
                 var spare = Math.Max(0, gatherers.Count - keep);
                 var pool = free.Concat(gatherers.Take(spare)).Take(missing).ToList();
                 foreach (var u in pool) { _world.Enter(u, mine); free.Remove(u); }
+            }
+        }
+
+        // ---- _ai_RepairHouses: send nearby wood and stone peasants to crew damaged finished buildings ----
+
+        private const float MaxRepairDist = 150;
+
+        private void RepairHouses()
+        {
+            // shortcut: the original also requires the building on the player's island (_misc_IsCorrectIslandPosition) and skips essential units in the fallback; the sim has no island map or essential tag for the AI
+            foreach (var b in _world.Units.Where(u => u.Player == _player && u.Type.IsBuilding && !u.Dead && u.Built && u.Hp < u.Type.MaxHp).ToList())
+            {
+                if (Dist(b.X, b.Z, _start.X, _start.Z) >= MaxRepairDist) continue;
+                var peasants = Peasants();
+                var crew = peasants.Count(p => p.BuildSite == b || p.RepairSite == b);
+                // _unit_CalcBuilderPoints fills BuilderPoints when missing; an empty array means 0 points, and max(5, 0) still asks for 5
+                var req = Math.Max(5, b.Type.BuilderPoints.Length / 3) - crew;
+                if (req <= 0) continue;
+                // no food peasants and no squad members are taken; the fallback round the centre searches the same pool
+                var gatherers = peasants.Where(p => (p.GatheringType == PlayerState.Wood || p.GatheringType == PlayerState.Stone) && p.Squad == null).ToList();
+                var picked = gatherers.Where(p => Dist(p.X, p.Z, b.X, b.Z) <= 25).Take(req).ToList();
+                if (picked.Count == 0)
+                    picked = gatherers.Where(p => Dist(p.X, p.Z, _start.X, _start.Z) <= 25).Take(req).ToList();
+                foreach (var p in picked) _world.Repair(p, b);
             }
         }
 

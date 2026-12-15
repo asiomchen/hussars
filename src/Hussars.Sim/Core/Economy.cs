@@ -488,6 +488,7 @@ namespace Hussars.Sim
             b.Hp = Math.Min(b.Type.MaxHp, b.Hp + (int)Math.Round(b.Type.MaxHp * delta, MidpointRounding.AwayFromZero));
             if (b.Progress < 1) return;
             b.Built = true;
+            b.Hp = b.Type.MaxHp;   // building.inc/ontagstates.inc essential_none: built buildings finish at full hp
             Register(b, +1);
             if (b.Type.Usage == 1) SeedFields(b);   // gc_obj_usage_mill: the built-state script sows its fields
         }

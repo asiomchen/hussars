@@ -53,6 +53,20 @@ namespace Hussars.Tests
         }
 
         [Fact]
+        public void AFinishedBuildingEndsAtFullHpEvenWhenPerHitRoundingFallsShort()
+        {
+            var world = new World(1);
+            world.Player(0).Res[PlayerState.Wood] = 1000;
+            world.Player(0).Res[PlayerState.Stone] = 1000;
+            var centre = new UnitType { Sid = "engcen", MaxHp = 4030, IsBuilding = true, Material = 2, NoHungry = true, BuildTime = 156.25f, Price = new[] { 0, 0, 100, 100 } };
+            var site = world.Found(centre, 0, 1, 0)!;
+            world.Build(world.Spawn(Peasant(), 0, 0, 0), site);
+            world.Run(436 * 14);
+            Assert.True(site.Built);
+            Assert.Equal(4030, site.Hp);   // 435 hits of round(4030 * 0.359375 / 156.25) = 9 would stop at 3916 without the finished-hp rule
+        }
+
+        [Fact]
         public void TrainingTakesBuildTimeAndNeedsALivingPlace()
         {
             var world = new World(1);
