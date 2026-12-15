@@ -78,6 +78,7 @@ namespace Hussars.Sim
         internal float Progress, TrainProgress, WorkLeft, JobX, JobZ;
         /// <summary>Which of the site's builder points this peasant stands at, -1 for none yet.</summary>
         internal int BuildSlot = -1;
+        internal bool Stamped;   // its footprint is currently blocked in the path grid
         internal Job Job;
         internal ResourceNode? Node;
         internal Unit? Site;
@@ -181,7 +182,26 @@ namespace Hussars.Sim
             u.NextCapture = u.UniqRnd * (u.Type.BArtillery ? CaptureArtInterval : CaptureCheckInterval);
             _units.Add(u);
             Register(u, +1);
+            StampBuilding(u);
             return u;
+        }
+
+        /// <summary>Blocks the building's collision mask cells (docs/behavior/buildings.md); no mask, no block.</summary>
+        private void StampBuilding(Unit b)
+        {
+            if (!b.Type.IsBuilding || b.Stamped || Grid == null) return;
+            var cells = b.Type.MaskCells(b.X, b.Z);
+            if (cells.Length == 0) return;
+            foreach (var (cx, cz) in cells) Grid.AddBlock(Grid.CellOf(cx, cz));
+            b.Stamped = true;
+        }
+
+        private void UnstampBuilding(Unit b)
+        {
+            if (!b.Stamped) return;
+            b.Stamped = false;
+            if (Grid == null) return;
+            foreach (var (cx, cz) in b.Type.MaskCells(b.X, b.Z)) Grid.RemoveBlock(Grid.CellOf(cx, cz));
         }
 
         /// <summary>Walk to (x, z). With <paramref name="attack"/> the unit fights what it meets on the way (move mode attack).</summary>
@@ -721,30 +741,107 @@ namespace Hussars.Sim
 
         private void WalkToGoal(Unit u)
         {
-            float tx = u.GoalX, tz = u.GoalZ;
+            float tx = u.GoalX, tz = u.GoalZ, destX = tx, destZ = tz;
             var grid = GridFor(u);
             if (grid != null)
             {
+                if (grid.Blocked(u.X, u.Z))
+                {
+                    // a start point can share a half-tile cell with a tree or stone: step out to the nearest free cell first
+                    var (fx, fz) = FreeSpot(grid, u.X, u.Z);
+                    if (grid.Blocked(fx, fz)) { u.HasGoal = false; return; }
+                    Place(u, fx, fz);
+                }
                 int cell = grid.CellOf(u.X, u.Z), goal = grid.CellOf(tx, tz);
                 if (goal < 0 || cell < 0) { u.HasGoal = false; return; }
+                int[]? field = null;
+                if (grid.Blocked(goal))
+                {
+                    // the goal cell is blocked (building, tree, stone): go to the nearest free cell next to it
+                    goal = NearestOpenCell(grid, goal, cell, out field);
+                    if (goal < 0) { u.HasGoal = false; return; }
+                    (destX, destZ) = grid.CentreOf(goal);
+                    tx = destX; tz = destZ;
+                }
                 if (cell != goal)
                 {
-                    var field = grid.Field(goal, cell);
+                    field ??= grid.Field(goal, cell);
                     var next = grid.NextCell(field, cell);
                     if (next < 0) { u.HasGoal = false; return; }   // no way there
                     (tx, tz) = grid.CentreOf(next);
                 }
             }
-            float dx = u.GoalX - u.X, dz = u.GoalZ - u.Z;
+            float dx = destX - u.X, dz = destZ - u.Z;
             var left = (float)Math.Sqrt(dx * dx + dz * dz);
             if (left <= u.Type.Speed * Dt)
             {
-                Place(u, u.GoalX, u.GoalZ);
+                Place(u, destX, destZ);
                 u.HasGoal = false;
                 if (u.Squad != null) u.Facing = u.Squad.Facing;   // in its slot: face the squad's way
                 return;
             }
             Walk(u, tx, tz, float.MaxValue);
+        }
+
+        /// <summary>First free cell in rings round <paramref name="goal"/> that is reachable from <paramref name="from"/>; -1 when none is.</summary>
+        private static int NearestOpenCell(PathGrid grid, int goal, int from, out int[]? field)
+        {
+            field = null;
+            int gx = goal % grid.Width, gz = goal / grid.Width;
+            var max = Math.Max(grid.Width, grid.Height);
+            int found = -1;
+            int[]? foundField = null;
+            int fx = from % grid.Width, fz = from / grid.Width;
+            if (!grid.Blocked(from) && Math.Abs(fx - gx) <= 1 && Math.Abs(fz - gz) <= 1) return from;   // already beside it
+            bool Try(int x, int z)
+            {
+                if (x < 0 || z < 0 || x >= grid.Width || z >= grid.Height) return false;
+                var c = z * grid.Width + x;
+                if (grid.Blocked(c)) return false;
+                if (c == from) { found = c; return true; }
+                var f = grid.Field(c, from);
+                if (grid.NextCell(f, from) < 0) return false;
+                found = c; foundField = f;
+                return true;
+            }
+            for (var r = 1; r <= max; r++)
+            {
+                if (Try(gx, gz - r) || Try(gx, gz + r) || Try(gx - r, gz) || Try(gx + r, gz)) { field = foundField; return found; }
+                for (var dx = -r; dx <= r; dx++)
+                {
+                    if (dx == 0) continue;
+                    if (Try(gx + dx, gz - r) || Try(gx + dx, gz + r)) { field = foundField; return found; }
+                }
+                for (var dz = -r + 1; dz <= r - 1; dz++)
+                {
+                    if (dz == 0) continue;
+                    if (Try(gx - r, gz + dz) || Try(gx + r, gz + dz)) { field = foundField; return found; }
+                }
+            }
+            return -1;
+        }
+
+        /// <summary>Nearest cell that is not blocked by terrain or an obstacle, for a unit appearing inside a footprint.</summary>
+        private static (float X, float Z) FreeSpot(PathGrid? grid, float x, float z)
+        {
+            if (grid == null || !grid.Blocked(x, z)) return (x, z);
+            int cell = grid.CellOf(x, z);
+            if (cell < 0) return (x, z);
+            int gx = cell % grid.Width, gz = cell / grid.Width;
+            var max = Math.Max(grid.Width, grid.Height);
+            for (var r = 1; r <= max; r++)
+            {
+                for (var dx = -r; dx <= r; dx++)
+                    for (var dz = -r; dz <= r; dz++)
+                    {
+                        if (Math.Abs(dx) != r && Math.Abs(dz) != r) continue;
+                        int nx = gx + dx, nz = gz + dz;
+                        if (nx < 0 || nz < 0 || nx >= grid.Width || nz >= grid.Height) continue;
+                        if (grid.Blocked(nz * grid.Width + nx)) continue;
+                        return grid.CentreOf(nz * grid.Width + nx);
+                    }
+            }
+            return (x, z);
         }
 
         /// <summary>One tick of walking towards (tx, tz), at most <paramref name="maxStep"/> far; slides along blocked cells.</summary>

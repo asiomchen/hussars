@@ -21,6 +21,7 @@ namespace Hussars.Sim
 
         public const byte TagWater = 2;   // MapGenerator: 1 steep slope, 2 water
         private readonly bool[] _blocked;
+        private readonly int[] _extra;    // overlap counts of stamped buildings and trees
         private byte[]? _tags;
         private readonly Dictionary<int, PathGrid> _water = new Dictionary<int, PathGrid>();
         private readonly Dictionary<int, FieldSearch> _fields = new Dictionary<int, FieldSearch>();
@@ -29,7 +30,7 @@ namespace Hussars.Sim
         public PathGrid(int width, int height, bool[] blocked)
         {
             if (blocked.Length != width * height) throw new ArgumentException("blocked must have width * height cells", nameof(blocked));
-            Width = width; Height = height; _blocked = blocked;
+            Width = width; Height = height; _blocked = blocked; _extra = new int[blocked.Length];
         }
 
         /// <summary>A generated map's collision: water and steep slopes block (byte != 0).</summary>
@@ -76,12 +77,38 @@ namespace Hussars.Sim
         public (float X, float Z) CentreOf(int cell) =>
             ((cell % Width - Width / 2 + 0.5f) * CellSize, (cell / Width - Height / 2 + 0.5f) * CellSize);
 
-        /// <summary>Outside the map counts as blocked.</summary>
+        /// <summary>Takes a dynamic block on <paramref name="cell"/>; several obstacles may share a cell, each removes its own.</summary>
+        public void AddBlock(int cell)
+        {
+            if (cell < 0 || cell >= _extra.Length) return;
+            if (_extra[cell]++ == 0) _fields.Clear();
+        }
+
+        /// <summary>Releases one dynamic block from <paramref name="cell"/>; terrain blocks are unaffected.</summary>
+        public void RemoveBlock(int cell)
+        {
+            if (cell < 0 || cell >= _extra.Length || _extra[cell] == 0) return;
+            if (--_extra[cell] == 0) _fields.Clear();
+        }
+
+        private bool BlockedCell(int cell) => _blocked[cell] || _extra[cell] > 0;
+
+        /// <summary>Outside the map counts as blocked; includes stamped buildings, trees and stones.</summary>
         public bool Blocked(float x, float z)
+        {
+            var c = CellOf(x, z);
+            return c < 0 || BlockedCell(c);
+        }
+
+        /// <summary>Base terrain/water collision only (no dynamic obstacles), for placement checks.</summary>
+        public bool TerrainBlocked(float x, float z)
         {
             var c = CellOf(x, z);
             return c < 0 || _blocked[c];
         }
+
+        /// <summary>Whether a cell index is blocked, including dynamic obstacles; out-of-range counts as blocked.</summary>
+        public bool Blocked(int cell) => cell < 0 || cell >= _extra.Length || BlockedCell(cell);
 
         /// <summary>
         /// Cost to reach <paramref name="goal"/> from every cell (Dijkstra, 8 neighbours, no corner cutting); cached per goal.
@@ -134,7 +161,7 @@ namespace Hussars.Sim
                         int nx = cx + dx, nz = cz + dz;
                         if (nx < 0 || nz < 0 || nx >= Width || nz >= Height) continue;
                         var n = nz * Width + nx;
-                        if (_blocked[n] || (dx != 0 && dz != 0 && (_blocked[cz * Width + nx] || _blocked[nz * Width + cx]))) continue;
+                        if (BlockedCell(n) || (dx != 0 && dz != 0 && (BlockedCell(cz * Width + nx) || BlockedCell(nz * Width + cx)))) continue;
                         var c = level + step;
                         if (c >= s.Cost[n]) continue;
                         s.Cost[n] = c;
@@ -156,8 +183,8 @@ namespace Hussars.Sim
                 int nx = cx + dx, nz = cz + dz;
                 if (nx < 0 || nz < 0 || nx >= Width || nz >= Height) continue;
                 var n = nz * Width + nx;
-                if (field[n] >= bestCost) continue;
-                if (dx != 0 && dz != 0 && (_blocked[cz * Width + nx] || _blocked[nz * Width + cx])) continue;
+                if (BlockedCell(n) || field[n] >= bestCost) continue;
+                if (dx != 0 && dz != 0 && (BlockedCell(cz * Width + nx) || BlockedCell(nz * Width + cx))) continue;
                 best = n; bestCost = field[n];
             }
             return best;

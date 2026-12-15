@@ -71,6 +71,7 @@ namespace Hussars.Sim
         public bool IsField { get; internal set; }
         /// <summary>For a field: false while it grows or rests (peasants skip it).</summary>
         public bool Ripe { get; internal set; } = true;
+        internal bool Blocks;        // this node currently holds a dynamic block on its half-tile cell
         internal bool Resting;       // hit points ran out: it comes back as a seedling after the rest time
         internal float ChangedAt;    // timetransormlast: game time of its last stage change
         public bool Gone => IsField ? !Ripe : Hp <= 0;
@@ -89,7 +90,6 @@ namespace Hussars.Sim
     {
         private const float ProgressPerHit = 10 * Dt * 1.15f;   // gc_buildtime_progressperhit
         private const int RepairPerHit = 20;                    // gc_gameplay_repairhp
-        private const float DropRadius2 = 0.5f;                 // gc_gameplay_resourceDropRadiusSqr
         private const float ResSearchRadius = 6;                // gc_obj_res_searchradius
         private const int FoodPerUnit = 30;                     // gc_obj_foodperunit
         // shortcut: building footprints and their resource and exit points (gCustomObjPoints) are not imported; peasants
@@ -100,8 +100,32 @@ namespace Hussars.Sim
         private bool AtSite(Unit v, Unit b)
         {
             var points = b.Type.BuilderPoints;
-            if (points.Length == 0 || v.BuildSlot < 0 || v.BuildSlot >= points.Length) return Dist2(v, b.X, b.Z) <= BuildingReach * BuildingReach;
-            return Dist2(v, b.X + points[v.BuildSlot].X, b.Z + points[v.BuildSlot].Z) <= BuilderArrive * BuilderArrive;
+            if (points.Length == 0 || v.BuildSlot < 0 || v.BuildSlot >= points.Length) return WithinBuildingReach(v, b, BuildingReach);
+            return AtPoint(v, b.X + points[v.BuildSlot].X, b.Z + points[v.BuildSlot].Z, BuilderArrive);
+        }
+
+        /// <summary>Within <paramref name="radius"/> of the building's centre or, with a footprint, of any of its cells.</summary>
+        private bool WithinBuildingReach(Unit u, Unit b, float radius)
+        {
+            if (Dist2(u, b.X, b.Z) <= radius * radius) return true;
+            if (GridFor(u) == null) return false;
+            foreach (var (cx, cz) in b.Type.MaskCells(b.X, b.Z))
+                if (Dist2(u, cx, cz) <= radius * radius) return true;
+            return false;
+        }
+
+        /// <summary>Within <paramref name="radius"/> of a point; a point inside a blocked cell may be reached from the next cell.</summary>
+        private bool AtPoint(Unit u, float x, float z, float radius)
+        {
+            if (Dist2(u, x, z) <= radius * radius) return true;
+            var grid = GridFor(u);
+            if (grid == null) return false;
+            int cell = grid.CellOf(x, z);
+            if (cell < 0 || !grid.Blocked(cell)) return false;
+            // shortcut: a builder point inside a footprint cell can only be stood next to; allow one half-tile cell of slack
+            var (cx, cz) = grid.CentreOf(cell);
+            var reach = radius + PathGrid.CellSize;
+            return Dist2(u, cx, cz) <= reach * reach;
         }
         /// <summary>Builders on one site: each swing takes this much longer per other builder in reach, and a peasant's first swing starts this much later per builder already there. Fitted to ten peasants on a house, barracks and mill: the original's swings come every 0.46 s instead of 0.4375 s once ten are hammering, and it takes about 2 s after the first hit until all of them are.</summary>
         private const float CrowdSwing = 0.0025f, CrowdArrival = 0.2f;
@@ -121,7 +145,20 @@ namespace Hussars.Sim
         {
             var r = new ResourceNode(type, x, z, hp);
             _resources.Add(r);
+            // trees and stones block their half-tile cell; fields (food, sown later) do not
+            if (Grid != null && !r.IsField && r.Hp > 0 && (type == PlayerState.Wood || type == PlayerState.Stone))
+            {
+                Grid.AddBlock(Grid.CellOf(x, z));
+                r.Blocks = true;
+            }
             return r;
+        }
+
+        private void UnblockResource(ResourceNode r)
+        {
+            if (!r.Blocks) return;
+            r.Blocks = false;
+            Grid?.RemoveBlock(Grid.CellOf(r.X, r.Z));
         }
 
         /// <summary>
@@ -137,7 +174,7 @@ namespace Hussars.Sim
             {
                 if (r.Type != PlayerState.Wood || r.IsField || r.Gone) continue;
                 foreach (var (cx, cz) in cells)
-                    if (System.Math.Abs(r.X - cx) < 0.75f && System.Math.Abs(r.Z - cz) < 0.75f) { r.Hp = 0; cleared++; break; }
+                    if (System.Math.Abs(r.X - cx) < 0.75f && System.Math.Abs(r.Z - cz) < 0.75f) { r.Hp = 0; UnblockResource(r); cleared++; break; }
             }
             return cleared;
         }
@@ -188,6 +225,7 @@ namespace Hussars.Sim
             pl.Pay(cost);
             var b = new Unit(_units.Count, TypeFor(type, player), player, x, z, (float)_rng.Next()) { Built = false, Hp = 1 };
             _units.Add(b);
+            StampBuilding(b);
             return b;
         }
 
@@ -262,6 +300,7 @@ namespace Hussars.Sim
 
         private void Died(Unit u)
         {
+            UnstampBuilding(u);
             if (!u.Type.IsBuilding || u.Built) Register(u, -1);
             // shortcut: peasants inside a mine that dies are not let out (they stay counted); fix with sieges in P7
             if (u.Inside != null) { MineIncome(u.Inside, -1); u.Inside.InsideCount--; u.Inside = null; }
@@ -346,7 +385,8 @@ namespace Hussars.Sim
             if (b.TrainProgress < 1 - 1e-5f) return;   // float steps of Dt / buildtime fall just short of 1
             b.TrainProgress = 0;
             b.Queue.Dequeue();
-            var u = Spawn(type, b.Player, b.X, b.Z + BuildingReach, (float)(Math.PI / 2));
+            var (ex, ez) = FreeSpot(Grid, b.X, b.Z + BuildingReach);
+            var u = Spawn(type, b.Player, ex, ez, (float)(Math.PI / 2));
             if (b.HasRally) SendToRally(u, b);
         }
 
@@ -404,7 +444,7 @@ namespace Hussars.Sim
                 u.WorkLeft = 0;
                 if (u.Site == null || u.Site.Dead || !Stores(u.Site, u.ResType)) u.Site = NearestStore(u);
                 if (u.Site == null) { ClearJob(u); return; }   // gc_result_trystorehouse_notavailable
-                if (Dist2(u, u.Site.X, u.Site.Z) >= Math.Max(DropRadius2, BuildingReach * BuildingReach)) { MoveTo(u, u.Site.X, u.Site.Z); return; }
+                if (!WithinBuildingReach(u, u.Site, BuildingReach)) { MoveTo(u, u.Site.X, u.Site.Z); return; }
                 var pl = Player(u.Player);
                 var amount = Portion(u.ResType) * pl.ResEfficiency[u.ResType] / 100;   // _unit_GetPeasantAddResToPlayerAmountByIndex: resefficiency starts at 100, upgrades raise it
                 pl.Res[u.ResType] += amount; pl.Gathered[u.ResType] += amount;
@@ -429,7 +469,11 @@ namespace Hussars.Sim
             if ((u.WorkLeft -= Dt) > 0) return;
             // OnAclAnimationReachedWork, at the end of each work loop
             if (u.Node.IsField) u.Node.Hp -= FieldHitLoss(Player(u.Player));
-            else if (u.Node.Type != PlayerState.Food) u.Node.Hp--;
+            else if (u.Node.Type != PlayerState.Food)
+            {
+                u.Node.Hp--;
+                if (u.Node.Hp <= 0) UnblockResource(u.Node);
+            }
             u.ResType = u.Node.Type;
             u.ResAmount++;
         }
@@ -442,7 +486,7 @@ namespace Hussars.Sim
             var points = b.Type.BuilderPoints;
             if (points.Length == 0)
             {
-                if (Dist2(u, b.X, b.Z) > BuildingReach * BuildingReach) { u.WorkLeft = 0; MoveTo(u, b.X, b.Z); return; }
+                if (!WithinBuildingReach(u, b, BuildingReach)) { u.WorkLeft = 0; MoveTo(u, b.X, b.Z); return; }
             }
             else
             {
@@ -463,7 +507,7 @@ namespace Hussars.Sim
                     u.BuildSlot = best;
                 }
                 float px = b.X + points[u.BuildSlot].X, pz = b.Z + points[u.BuildSlot].Z;
-                if (Dist2(u, px, pz) > BuilderArrive * BuilderArrive) { u.WorkLeft = 0; MoveTo(u, px, pz); return; }
+                if (!AtPoint(u, px, pz, BuilderArrive)) { u.WorkLeft = 0; MoveTo(u, px, pz); return; }
                 u.Facing = (float)Math.Atan2(b.Z - u.Z, b.X - u.X);   // shortcut: the original faces the work along the building; here the centre
             }
             u.HasGoal = false;
@@ -552,7 +596,7 @@ namespace Hussars.Sim
         {
             var m = u.Site;
             if (m == null || m.Dead || !m.Built || m.InsideCount >= m.Type.PeasantAbsorber + m.AddAbsorber) { ClearJob(u); return; }
-            if (Dist2(u, m.X, m.Z) > BuildingReach * BuildingReach) { MoveTo(u, m.X, m.Z); return; }
+            if (!WithinBuildingReach(u, m, BuildingReach)) { MoveTo(u, m.X, m.Z); return; }
             u.HasGoal = false;
             u.Inside = m;
             m.InsideCount++;

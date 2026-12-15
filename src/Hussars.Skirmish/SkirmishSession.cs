@@ -337,7 +337,7 @@ namespace Hussars.Skirmish
             foreach (var (cx, cz) in cells)
             {
                 if (Math.Abs(cx) > halfW || Math.Abs(cz) > halfH) return new PlacementCheck(false, sx, sz, "outside the map");
-                if (grid != null && grid.Blocked(cx, cz)) return new PlacementCheck(false, sx, sz, "water or steep ground");
+                if (grid != null && grid.TerrainBlocked(cx, cz)) return new PlacementCheck(false, sx, sz, "water or steep ground");
                 var h = terrain.HeightAt(cx, cz);
                 if (h < minH) minH = h;
                 if (h > maxH) maxH = h;

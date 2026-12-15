@@ -322,5 +322,182 @@ namespace Hussars.Tests
             Assert.InRange(block.Count(u => u.Dead), 2, 25);
             Assert.True(cannon.Kills > 0);
         }
+
+        // the eng peasant's clips: workwood 18 frames, construct 13 frames
+        private static UnitType Peasant() => new UnitType
+        {
+            Sid = "peaeng", MaxHp = 50, Speed = 1.2f, Material = 1, Usage = UnitType.UsagePeasant,
+            WorkTime = new[] { 0, 22 / 32f, 18 / 32f, 18 / 32f, 0, 0, 0 }, ConstructTime = 13 / 32f, BuildTime = 0.5f,
+        };
+
+        private static UnitType MaskedHouse() => new UnitType
+        {
+            Sid = "enghou", MaxHp = 500, IsBuilding = true, Material = 2, NoHungry = true, BuildTime = 0.5f,
+            Mask = new[] { "111", "111", "111" },
+        };
+
+        [Fact]
+        public void UnitsCannotCrossABuildingFootprintAndWalkAroundIt()
+        {
+            const int n = 60;
+            var grid = new PathGrid(n, n, new bool[n * n]);
+            var world = new World(1, grid);
+            var wall = new UnitType
+            {
+                Sid = "longhouse", MaxHp = 1000, IsBuilding = true, Material = 2, NoHungry = true,
+                Mask = new[] { "1", "1", "1", "1", "1" },
+            };
+            world.Spawn(wall, 0, 0, 0);
+            Assert.True(grid.Blocked(0, 0));
+            Assert.False(grid.Blocked(3, 0));
+            var walker = world.Spawn(new UnitType { Sid = "walker", MaxHp = 1, Speed = 1.2f }, 0, -3, 0);
+            world.Order(walker, 3, 0);
+            var away = 0f;
+            for (var t = 0; t < 60 * World.TicksPerSecond && !walker.Idle; t++)
+            {
+                world.Step();
+                Assert.False(grid.Blocked(walker.X, walker.Z));
+                away = System.Math.Max(away, System.Math.Abs(walker.Z));
+            }
+            Assert.True(walker.Idle);
+            Assert.Equal(3f, walker.X, 3);
+            Assert.Equal(0f, walker.Z, 3);
+            Assert.True(away > 1.25f, $"went only {away} off the line");
+
+            // an order onto the blocked cell stops on a free cell beside it instead of getting stuck
+            var blocked = world.Spawn(new UnitType { Sid = "walker2", MaxHp = 1, Speed = 1.2f }, 0, -3, 0);
+            world.Order(blocked, 0, 0);
+            world.Run(15 * World.TicksPerSecond);
+            Assert.True(blocked.Idle);
+            Assert.False(grid.Blocked(blocked.X, blocked.Z));
+        }
+
+        [Fact]
+        public void ABuildingBlocksItsFootprintUntilItDiesEvenBesideATree()
+        {
+            var grid = new PathGrid(60, 60, new bool[3600]);
+            var world = new World(1, grid);
+            var tree = world.AddResource(PlayerState.Wood, 0, 0, 100);
+            var house = world.Spawn(MaskedHouse(), 0, 0, 0);
+            Assert.True(grid.Blocked(0, 0));
+            Assert.True(grid.Blocked(0.75f, 0.75f));   // footprint cell away from the tree
+            world.Kill(house);
+            world.Kill(house);                         // a second kill must not release the footprint twice
+            Assert.True(grid.Blocked(0, 0));           // the tree still blocks its own cell
+            Assert.False(grid.Blocked(0.75f, 0.75f));
+            world.ClearWood(new UnitType { Mask = new[] { "1" } }, 0, 0);
+            Assert.True(tree.Gone);
+            Assert.False(grid.Blocked(0, 0));
+
+            // two overlapping footprints share their cells by refcount
+            var g2 = new PathGrid(60, 60, new bool[3600]);
+            var w2 = new World(1, g2);
+            var a = w2.Spawn(MaskedHouse(), 0, 0, 0);
+            var b = w2.Spawn(MaskedHouse(), 0, 0, 0);
+            w2.Kill(a);
+            Assert.True(g2.Blocked(0, 0));
+            w2.Kill(b);
+            Assert.False(g2.Blocked(0, 0));
+        }
+
+        [Fact]
+        public void TreeCellBlocksMovementAndChoppingRemovesTheBlock()
+        {
+            var grid = new PathGrid(40, 40, new bool[1600]);
+            var world = new World(1, grid);
+            var tree = world.AddResource(PlayerState.Wood, 2, 0, 1);
+            Assert.True(grid.Blocked(2, 0));
+            var peasant = world.Spawn(Peasant(), 0, 0, 0);
+            world.Gather(peasant, tree);
+            for (var t = 0; t < 10 * World.TicksPerSecond && !tree.Gone; t++)
+            {
+                world.Step();
+                Assert.False(grid.Blocked(peasant.X, peasant.Z));
+            }
+            Assert.True(tree.Gone);
+            Assert.False(grid.Blocked(2, 0));
+        }
+
+        [Fact]
+        public void PeasantGathersABlockedTreeAndDropsOffAtABlockedStorehouse()
+        {
+            var grid = new PathGrid(60, 60, new bool[3600]);
+            var world = new World(1, grid);
+            var storeType = new UnitType
+            {
+                Sid = "eursto", MaxHp = 10000, IsBuilding = true, Material = 2, NoHungry = true,
+                ResourceBase = new[] { false, false, true }, Mask = new[] { "111", "111", "111" },
+            };
+            var store = world.Spawn(storeType, 0, -5, 0);
+            var tree = world.AddResource(PlayerState.Wood, 4, 0, 100);
+            Assert.True(grid.Blocked(-5, 0));
+            Assert.True(grid.Blocked(4, 0));
+            var peasant = world.Spawn(Peasant(), 0, -3, 0);
+            world.Gather(peasant, tree);
+            for (var t = 0; t < 60 * World.TicksPerSecond && world.Player(0).Res[PlayerState.Wood] == 0; t++)
+            {
+                world.Step();
+                Assert.False(grid.Blocked(peasant.X, peasant.Z));
+            }
+            Assert.Equal(28, world.Player(0).Res[PlayerState.Wood]);
+            Assert.True(tree.Hp < 100);
+            Assert.True(grid.Blocked(store.X, store.Z));
+        }
+
+        [Fact]
+        public void PeasantBuildsAndRepairsABlockedBuildingFromAdjacentCells()
+        {
+            var grid = new PathGrid(60, 60, new bool[3600]);
+            var world = new World(1, grid);
+            var house = MaskedHouse();
+            house.BuilderPoints = BuilderOutline.FromMask(house.Mask);   // real buildings build from outline points, some inside the footprint
+            var site = world.Found(house, 0, 0, 0)!;
+            Assert.True(grid.Blocked(0, 0));
+            var peasant = world.Spawn(Peasant(), 0, 3, 0);
+            world.Build(peasant, site);
+            for (var t = 0; t < 20 * World.TicksPerSecond && !site.Built; t++)
+            {
+                world.Step();
+                Assert.False(grid.Blocked(peasant.X, peasant.Z));
+            }
+            Assert.True(site.Built);
+
+            var attacker = world.Spawn(new UnitType
+            {
+                Sid = "burglar", MaxHp = 100, Material = 1, CanKill = new[] { false, true, true }, SearchRadius = 5,
+                Weapons = new[] { new WeaponType { Slot = 0, Kind = UnitType.KindPike, Damage = 100, RangeMax = 5, Pause = 100, CycleTime = 100 } },
+            }, 1, 3.5f, 0);
+            world.Attack(attacker, site);
+            for (var t = 0; t < 2 * World.TicksPerSecond && site.Hp >= site.Type.MaxHp; t++) world.Step();
+            world.Kill(attacker);
+            Assert.True(site.Hp < site.Type.MaxHp);
+            world.Repair(peasant, site);
+            for (var t = 0; t < 30 * World.TicksPerSecond && site.Hp < site.Type.MaxHp; t++)
+            {
+                world.Step();
+                Assert.False(grid.Blocked(peasant.X, peasant.Z));
+            }
+            Assert.Equal(site.Type.MaxHp, site.Hp);
+        }
+
+        [Fact]
+        public void TrainedUnitSpawnsOnAFreeCellWhenTheExitIsInsideTheFootprint()
+        {
+            var grid = new PathGrid(60, 60, new bool[3600]);
+            var world = new World(1, grid);
+            var barracks = world.Spawn(new UnitType
+            {
+                Sid = "barracks", MaxHp = 1000, IsBuilding = true, Material = 2, NoHungry = true,
+                Mask = new[] { "1", "1", "1", "1", "1", "1", "1" },
+            }, 0, 0, 0);
+            Assert.True(grid.Blocked(0, 1.5f));
+            world.Player(0).Farm = 10;
+            Assert.True(world.Train(barracks, new UnitType { Sid = "soldier", MaxHp = 10, Speed = 1.2f, BuildTime = 0.1f }));
+            world.Run(2 * World.TicksPerSecond);
+            Assert.Equal(2, world.Units.Count);
+            var unit = world.Units[1];
+            Assert.False(grid.Blocked(unit.X, unit.Z));
+            Assert.True(System.Math.Abs(unit.X) < 4 && System.Math.Abs(unit.Z) < 4);
+        }
     }
 }
