@@ -378,7 +378,7 @@ namespace Hussars.Skirmish
         public static readonly int[] FormationSizes = { 15, 36, 72, 120, 196, 400 };
 
         /// <summary><c>_country_InitOfficerFormations</c> (country.script 2523-2528): each infantry officer, its drummer and the soldiers it leads.
-        /// Infantry officer and drummer pairs. Cavalry use the same unit type as their squad leader; artillery is not yet supported.</summary>
+        /// Infantry officer and drummer pairs. Cavalry and artillery use the same unit type as their squad leader.</summary>
         private static readonly (string Officer, string Drummer, string[] Units)[] Officers =
         {
             ("officer", "drummer", new[] { "pikeman", "pikemanpol", "roundshier", "musketeer", "musketeeraus", "musketeerpol", "musketeerspa", "grenadierdip", "roundshierdip", "musketeernet", "gauduk", "pikemanpor", "pikemanspa", "pikemanswi" }),
@@ -395,6 +395,15 @@ namespace Hussars.Skirmish
         private static readonly string[] HeavyCavalry = { "reiter", "reiterswe", "guardcavalrysax", "vityaz", "cuirassier", "sipahi" };
         private static readonly string[] LightCavalry = { "spakh", "mameluke", "reiterpol", "hetman", "cossackregister", "cossackdon", "dragoon", "dragoon18", "dragoon18fra", "kingmusketeer", "dragoonpol", "dragoon18net", "dragoon18pie", "lancersco", "lightcavalry", "dragoon18dip", "lightcavalrydip", "wingedhussar" };
         public static bool IsCavalryLeader(UnitType type) => HeavyCavalry.Contains(type.Sid) || LightCavalry.Contains(type.Sid);
+        public static bool IsArtilleryLeader(UnitType type) => type.Sid == "cannon" || type.Sid == "framegun" || type.Sid == "mortar" || type.Sid == "howitzer" || type.Sid == "multicannon";
+        public static int ArtillerySizeCount(UnitType type) => type.Sid == "cannon" || type.Sid == "framegun" ? 40 : type.Sid == "mortar" ? 19 : IsArtilleryLeader(type) ? 9 : 0;
+        public Formation? ArtilleryFormationFor(UnitType type, int size)
+        {
+            if (size < 0 || size >= ArtillerySizeCount(type)) return null;
+            var count = size == 39 ? 100 : size + 2;
+            var id = type.Sid == "mortar" ? "LINEMORB" + count : "LINE" + count + (type.Sid == "cannon" || type.Sid == "framegun" ? "PUS" : "");
+            return Formations.TryGetValue(id, out var f) ? f : null;
+        }
         private static readonly string[] CavalryForms = { "PRUS", "TRI", "SHER" };
 
         public Formation? CavalryFormationFor(UnitType type, int form, int size)
@@ -435,11 +444,11 @@ namespace Hussars.Skirmish
         /// in formation type <paramref name="type"/> and size <paramref name="size"/>; null when the drummer or enough soldiers are missing.</summary>
         public Squad? FormSquad(Unit officer, string unitSid, int type, int size)
         {
-            if (officer.Player != Human || officer.Dead || officer.Squad != null || (!IsOfficer(officer.Type) && !IsCavalryLeader(officer.Type))) return null;
+            if (officer.Player != Human || officer.Dead || officer.Squad != null || (!IsOfficer(officer.Type) && !IsCavalryLeader(officer.Type) && !IsArtilleryLeader(officer.Type))) return null;
             Record('Q', new[] { officer }, unitSid + "|" + type + "|" + size);
-            if (IsCavalryLeader(officer.Type))
+            if (IsCavalryLeader(officer.Type) || IsArtilleryLeader(officer.Type))
             {
-                var cavalryFormation = CavalryFormationFor(officer.Type, type, size);
+                var cavalryFormation = IsArtilleryLeader(officer.Type) ? ArtilleryFormationFor(officer.Type, size) : CavalryFormationFor(officer.Type, type, size);
                 if (cavalryFormation == null || unitSid != officer.Type.Sid) return null;
                 var candidates = SquadCandidates(officer, unitSid);
                 var count = SoldierSlots(cavalryFormation);
@@ -463,6 +472,7 @@ namespace Hussars.Skirmish
             foreach (var sq in list.Select(u => u.Squad!).Distinct().ToList())
             {
                 var lead = sq.Members.FirstOrDefault(u => !u.Dead);
+                if (lead != null && IsArtilleryLeader(lead.Type)) continue; // artillery has only one formation family
                 var formation = lead != null && IsCavalryLeader(lead.Type)
                     ? Enumerable.Range(0, 3).Select(i => CavalryFormationFor(lead.Type, type, i)).FirstOrDefault(f => f != null && SoldierSlots(f) == sq.BaseCount)
                     : FormationFor(type, Array.IndexOf(FormationSizes, sq.BaseCount));

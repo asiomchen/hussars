@@ -266,6 +266,31 @@ namespace Hussars.Tests
         }
 
         [SkirmishFact]
+        public void ArtilleryFormsFromNearbyGunsAndUsesItsOwnMasks()
+        {
+            var game = New();
+            foreach (var sid in new[] { "cannon", "framegun", "mortar", "howitzer", "multicannon" })
+            {
+                var type = new UnitType { Sid = sid };
+                for (var size = 0; size < SkirmishSession.ArtillerySizeCount(type); size++)
+                    Assert.NotNull(game.ArtilleryFormationFor(type, size));
+            }
+            var (sx, sz) = game.Map.Starts[game.Human];
+            var cannon = game.Types.Get("cannon");
+            var first = game.World.Spawn(cannon, game.Human, sx, sz);
+            game.World.Spawn(cannon, game.Human, sx + 2, sz);
+            var squad = game.FormSquad(first, "cannon", 0, 0);
+            Assert.NotNull(squad);
+            Assert.Equal("LINE2PUS", squad!.Formation.Sid);
+            Assert.Equal(2, squad.Members.Count);
+            Assert.Null(squad.Officer);
+            game.SetFormation(squad.Members, 1);
+            Assert.Equal("LINE2PUS", squad.Formation.Sid);
+            game.Disband(squad.Members.ToList());
+            Assert.Null(first.Squad);
+        }
+
+        [SkirmishFact]
         public void CavalryFormsAndChangesFormationWithoutOfficers()
         {
             var game = New();

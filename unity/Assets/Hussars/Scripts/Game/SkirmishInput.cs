@@ -536,9 +536,10 @@ namespace Hussars.Game
             var buttons = new List<(string Text, float Alpha, bool Dark, System.Action Click, UiIcons.Icon? Icon, string Corner, float Progress, string Tip)>();
             var peasants = mobile.Where(u => u.Type.Usage == UnitType.UsagePeasant).ToList();
             var squads = SelectedSquads();
-            var officer = single && mobile.Count == 1 && lead.Squad == null && (SkirmishSession.IsOfficer(lead.Type) || SkirmishSession.IsCavalryLeader(lead.Type)) ? lead : null;
+            var officer = single && mobile.Count == 1 && lead.Squad == null && (SkirmishSession.IsOfficer(lead.Type) || SkirmishSession.IsCavalryLeader(lead.Type) || SkirmishSession.IsArtilleryLeader(lead.Type)) ? lead : null;
             var cavalry = officer != null && SkirmishSession.IsCavalryLeader(officer.Type);
-            if (squads.Count > 0 || officer != null)
+            var artillery = officer != null && SkirmishSession.IsArtilleryLeader(officer.Type);
+            if ((squads.Count > 0 && !SkirmishSession.IsArtilleryLeader(lead.Type)) || (officer != null && !artillery))
             {
                 // line, column, square in the first column; the current one (the squad's, else the officer's preset) fully lit
                 var current = squads.Count > 0 ? System.Array.FindIndex(SkirmishSession.FormationTypes, t => squads[0].Formation.Sid == t + squads[0].BaseCount) : _formType;
@@ -576,17 +577,17 @@ namespace Hussars.Game
             }
             if (officer != null)
             {
-                var maxSize = cavalry ? 2 : SkirmishSession.FormationSizes.Length - 1;
+                var maxSize = artillery ? SkirmishSession.ArtillerySizeCount(officer.Type) - 1 : cavalry ? 2 : SkirmishSession.FormationSizes.Length - 1;
                 _formSize = Mathf.Clamp(_formSize, 0, maxSize);
-                var formation = cavalry ? _game.CavalryFormationFor(officer.Type, _formType, _formSize) : _game.FormationFor(_formType, _formSize);
+                var formation = artillery ? _game.ArtilleryFormationFor(officer.Type, _formSize) : cavalry ? _game.CavalryFormationFor(officer.Type, _formType, _formSize) : _game.FormationFor(_formType, _formSize);
                 var size = formation == null ? 0 : SkirmishSession.SoldierSlots(formation);
                 buttons.Add(("-", _formSize > 0 ? 1 : 0.3f, false, () => _formSize = Mathf.Max(0, _formSize - 1), ControlIcon("decreaseformationsize"), "", 0,
                     "<color=#FFFFFF>" + _game.Types.Text("gui", "control.btn.officerdecreasesize", "Decrease formation size") + $"</color> ({size})"));
                 buttons.Add(("+", _formSize < maxSize ? 1 : 0.3f, false, () => _formSize = Mathf.Min(maxSize, _formSize + 1), ControlIcon("increaseformationsize"), "", 0,
                     "<color=#FFFFFF>" + _game.Types.Text("gui", "control.btn.officerincreasesize", "Increase formation size") + $"</color> ({size})"));
                 var need = formation == null ? 0 : SkirmishSession.SoldierSlots(formation);
-                var drummer = cavalry ? officer : _game.DrummerFor(officer);
-                foreach (var sid in cavalry ? new[] { officer.Type.Sid }.AsEnumerable() : _game.SquadUnits(officer))
+                var drummer = cavalry || artillery ? officer : _game.DrummerFor(officer);
+                foreach (var sid in cavalry || artillery ? new[] { officer.Type.Sid }.AsEnumerable() : _game.SquadUnits(officer))
                 {
                     var have = _game.SquadCandidates(officer, sid).Count;
                     var ok = drummer != null && formation != null && have >= need;
