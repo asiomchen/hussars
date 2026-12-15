@@ -12,6 +12,7 @@ Conventions used across `docs/ui/`, `docs/behavior/` and the generated reference
 - [PLAN.md](PLAN.md) — phases, milestones, what is left.
 - [sim.md](sim.md) — simulation rules as implemented, shortcuts and open parity items.
 - [p6-notes.md](p6-notes.md) — Windows parity measurement review and open list.
+- [audit-2026-12-15.md](audit-2026-12-15.md) — playability blockers and behaviour deviations found 2026-12-15, with the fix for the first.
 - [camera.md](camera.md) — RTS camera model and original camera config.
 - [legal.md](legal.md) — using the user's game data.
 - [balance.md](balance.md) — generated balance reference (nations, rosters, stats, menus, upgrades).

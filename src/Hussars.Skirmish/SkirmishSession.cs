@@ -174,13 +174,28 @@ namespace Hussars.Skirmish
             CheckEnd();
         }
 
-        /// <summary>A player is out with no building (built or not) and no peasant left; the human wins when every other player is out.</summary>
+        /// <summary>
+        /// progress.inc, player elimination: a player exists while its population (<c>counter.farmused</c>, living non-buildings) is 100 or more; with 1 to 99 it
+        /// exists only with a peasant or a finished town centre; with none it is out, whatever buildings it has. The human wins when every other player is out.
+        /// shortcut: the script runs this every 8 s and counts only fully formed peasants (visual and essential tags none); here every second and any living peasant.
+        /// </summary>
+        private bool Exists(int p)
+        {
+            var farmUsed = World.Player(p).FarmUsed;
+            if (farmUsed <= 0) return false;
+            if (farmUsed >= 100) return true;
+            return World.Units.Any(u => u.Player == p && !u.Dead && (u.Type.Usage == UnitType.UsagePeasant || (u.Type.IsBuilding && u.Built && u.Type.Usage == UsageCenter)));
+        }
+
+        private const int UsageCenter = 3;   // gc_obj_usage_center
+
         private void CheckEnd()
         {
             for (var p = 0; p < Players; p++)
             {
-                if (_out[p]) continue;
-                _out[p] = !World.Units.Any(u => u.Player == p && !u.Dead && (u.Type.IsBuilding || u.Type.Usage == UnitType.UsagePeasant));
+                if (_out[p] || Exists(p)) continue;
+                _out[p] = true;
+                foreach (var u in World.Units.Where(u => u.Player == p && !u.Dead).ToList()) World.Kill(u);   // _misc_KillPlayerUnits
             }
             if (_out[Human]) State = SkirmishState.Lost;
             else if (Enumerable.Range(0, Players).All(p => p == Human || _out[p])) State = SkirmishState.Won;

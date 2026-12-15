@@ -65,7 +65,7 @@ Training (`e_train_*`): the original takes 12.56 s for a peasant and 6.06 s for 
 
 ## Simplified or missing (each has a `shortcut:` comment in the code)
 
-- Projectiles never hit a unit directly (the scripts aim only at buildings); the ballistic solution is ours, the engine's throw behaviour is not public; fragments draw from the world stream.
+- Projectiles never hit a unit directly (the scripts aim only at buildings); a shot aimed at a building hits it directly when it lands within 0.75 tiles of its mask cells (cannon 340, mortar 500, howitzer 800; round damage skips buildings; `docs/behavior/combat.md` "Direct hit on a building"; the building blast's fragments do not hit it, open); the ballistic solution is ours, the engine's throw behaviour is not public; fragments draw from the world stream.
 - The long-range random-cell search for guns is a full scan. Walking turns at once; the 5° facing epsilon is a guess. A unit turns in 50 ms steps after a 40 ms start delay (the delay is fitted to the seven `turn_musketeer` rows, not read from the script).
 - A unit chasing a target walks straight at it, not along the path grid.
 - The run-away is a straight 3.5-tile walk (no path, no map-edge clamp). A shooter only reacts once its attack pause is over: in the original the front musketeers stood until pikemen were about 4 tiles away (minimum range 7.5), and a check on every tick made ours run 2 s early. How the script schedules `_unit_TryAttack` during a pause is not read yet; the pause rule is the measured stand-in. The `DoSearchVictim` path ignores the clause that always lets a human player's units run (`not bai and difficulty <= normal`).

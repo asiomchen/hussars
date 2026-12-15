@@ -88,7 +88,8 @@ namespace Hussars.AI
             {
                 if (!u.Idle) continue;
                 float dx = target.X - u.X, dz = target.Z - u.Z;
-                if (dx * dx + dz * dz < 18f * 18f) _world.Attack(u, target);
+                var reach = Math.Max(18f, u.Type.Weapons.Count == 0 ? 0 : u.Type.Weapons.Max(w => w.RangeMax));   // guns shell from their own range
+                if (dx * dx + dz * dz < reach * reach) _world.Attack(u, target);
                 else _world.Order(u, target.X, target.Z, true);
             }
         }

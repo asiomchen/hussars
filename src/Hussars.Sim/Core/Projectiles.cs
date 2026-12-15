@@ -110,6 +110,8 @@ namespace Hussars.Sim
         public WeaponType Weapon = null!;
         public float X0, Y0, Z0, Vx, Vy, Vz, G, Age;
         public float AimX, AimZ;
+        /// <summary>The building this shot was aimed at (the script's <c>trg</c>); null for everything else.</summary>
+        public Unit? Target;
     }
 
     public sealed partial class World
@@ -134,15 +136,15 @@ namespace Hussars.Sim
                 tx += (1 - (float)_rng.Next() * 2) * maxDisp;
                 tz += (1 - (float)_rng.Next() * 2) * maxDisp;
             }
-            Create(p, u, w, u.X, 0.05f, u.Z, tx, tz);
+            Create(p, u, w, u.X, 0.05f, u.Z, tx, tz, t.Type.IsBuilding ? t : null);   // only a building is a projectile's target (trg)
         }
 
-        /// <summary><c>_weapon_CreateProjectileByWeaponID</c> + <c>_weapon_InitProjectile</c>.</summary>
-        private void Create(ProjectileType p, Unit owner, WeaponType w, float x, float y, float z, float tx, float tz)
+        /// <summary><c>_weapon_CreateProjectileByWeaponID</c> + <c>_weapon_InitProjectile</c>. <paramref name="target"/> is the building aimed at.</summary>
+        private void Create(ProjectileType p, Unit owner, WeaponType w, float x, float y, float z, float tx, float tz, Unit? target = null)
         {
-            if (p.Time == 0) { Explode(p, owner, w, x, y, z, tx, tz); return; }   // gc_weapon_time_cPlayOnce
+            if (p.Time == 0) { Explode(p, owner, w, x, y, z, tx, tz, target); return; }   // gc_weapon_time_cPlayOnce
             if (p.Inert) return;
-            var pr = new Projectile { Type = p, Owner = owner, Weapon = w, X0 = x, Y0 = y, Z0 = z, G = p.Gravity, AimX = tx, AimZ = tz };
+            var pr = new Projectile { Type = p, Owner = owner, Weapon = w, X0 = x, Y0 = y, Z0 = z, G = p.Gravity, AimX = tx, AimZ = tz, Target = target };
             float dx = tx - x, dz = tz - z, d = (float)Math.Sqrt(dx * dx + dz * dz), h = -y;   // targets stand on the ground
             float ux = d > 1e-6f ? dx / d : 0, uz = d > 1e-6f ? dz / d : 0;
             switch (p.Propagation)
@@ -197,7 +199,10 @@ namespace Hussars.Sim
                     y = 0;
                 }
                 _projectiles.RemoveAt(i--);
-                Explode(p.Type, p.Owner, p.Weapon, p.X0 + p.Vx * t, Math.Max(0, y), p.Z0 + p.Vz * t, p.AimX, p.AimZ);
+                float ex = p.X0 + p.Vx * t, ez = p.Z0 + p.Vz * t;
+                // DoExplode: a flying shot keeps its building as target only if it lands on the building's collision cells
+                var target = p.Target != null && (p.Type.UseOwnerDamage || OnFootprint(p.Target, ex, ez)) ? p.Target : null;
+                Explode(p.Type, p.Owner, p.Weapon, ex, Math.Max(0, y), ez, p.AimX, p.AimZ, target);
             }
             for (var i = 0; i < _fragments.Count; i++)
             {
@@ -208,20 +213,52 @@ namespace Hussars.Sim
             }
         }
 
-        /// <summary><c>misc/projectile.inc/DoExplode</c> for explosions on open ground (no buildings, ships or water yet).</summary>
-        private void Explode(ProjectileType p, Unit owner, WeaponType w, float x, float y, float z, float aimX, float aimZ)
+        /// <summary>A projectile can damage a building it targets only for these propagations (<c>_weapon_CheckWeaponTargetable</c>).</summary>
+        private static bool Targetable(ProjectileType p) =>
+            p.Propagation == ProjectileType.Immediate || p.Propagation == ProjectileType.Fly || p.Propagation == ProjectileType.Angle
+            || p.Propagation == ProjectileType.Random || p.Propagation == ProjectileType.RandomSimulate;
+
+        /// <summary>
+        /// <c>GetMapCollisionTagInRadius(x, z, 1)</c> = building: the point is on one of the building's collision cells or a cell away.
+        /// shortcut: the engine's radius unit is open (buildings.md), taken as 0.75 tiles from a cell centre (cell half-width 0.25 plus 0.5); no mask known: 2 tiles from the centre.
+        /// </summary>
+        private static bool OnFootprint(Unit b, float x, float z)
+        {
+            var cells = b.Type.MaskCells(b.X, b.Z);
+            if (cells.Length == 0) return (x - b.X) * (x - b.X) + (z - b.Z) * (z - b.Z) < 4;
+            foreach (var c in cells)
+                if (Math.Abs(c.X - x) <= 0.75f && Math.Abs(c.Z - z) <= 0.75f) return true;
+            return false;
+        }
+
+        /// <summary>
+        /// <c>misc/projectile.inc/DoExplode</c> and <c>DoExplodeCustom</c> (a child exploded in place, which is this method again).
+        /// <paramref name="trg"/> is the building the shot hit: it takes the shot's damage directly when the projectile is targetable,
+        /// and children that are not random1 or slight-up explode in place on it with their own damage (a mortar's 500, a howitzer's fragments).
+        /// shortcut: the nested kinds of DoExplodeCustom (kind none) use the owner weapon's kind; buildings have no protection against either.
+        /// shortcut: only a targetable projectile (the ball itself) explodes its children in place on the building. Read literally, the script also lets the
+        /// 20 to 40 fragments of the slight-up building blast (PUEXPBLD, 100 damage each) hit it, about 3000 a cannonball against the registry's 340 and a mortar's 500;
+        /// that looks unintended, and docs/behavior/combat.md quotes 340 / 500 / 800 as the direct hit. Measure it (`v_*` rows) before enabling the fragments.
+        /// </summary>
+        private void Explode(ProjectileType p, Unit owner, WeaponType w, float x, float y, float z, float aimX, float aimZ, Unit? trg = null)
         {
             var damage = p.UseOwnerDamage ? w.Damage : p.Damage;
             var media = MediaDefault;
-            // shortcut: no direct target hit; the scripts give a projectile a target only when it is aimed at a building
-            if (damage > 0 && p.Radius > 0) media = RoundDamage(x, z, p.Radius, damage, owner, w.Kind, simulation: false);
+            var skipDead = trg != null && trg.Dead;   // bskipdead: a target that was already dead gets no in-place children
+            if (damage > 0)
+            {
+                if (p.Radius > 0) media = RoundDamage(x, z, p.Radius, damage, owner, w.Kind, simulation: false);
+                if (trg != null && !trg.Dead && Targetable(p) && trg != owner) Apply(owner, trg, damage, w.Kind);
+            }
+            if (media == MediaDefault && trg != null) media = trg.Type.ExplMedia;
             // DoExplode: with no unit hit, a ball that lands on water makes the water explosion (a splash, no blast or shrapnel), else the ground one
             if (media == MediaDefault) media = OnWater(owner, x, z) ? MediaWater : MediaGrass;
             var height = Math.Max(y, 0.0025f);
-            if (media < p.CustomExplosions.Length) Spawn(p.CustomExplosions[media], owner, w, x, height, z, aimX, aimZ);
-            Spawn(p.Children, owner, w, x, height, z, aimX, aimZ);
+            var inPlace = !skipDead && Targetable(p);   // shortcut: see Explode summary
+            if (media < p.CustomExplosions.Length) Spawn(p.CustomExplosions[media], owner, w, x, height, z, aimX, aimZ, trg, inPlace, customList: true);
+            Spawn(p.Children, owner, w, x, height, z, aimX, aimZ, trg, inPlace, customList: false);
             foreach (var id in p.Sync)
-                if (Projectiles!.TryGetValue(id, out var s)) Create(s, owner, w, x, y, z, aimX, aimZ);
+                if (Projectiles!.TryGetValue(id, out var s)) Create(s, owner, w, x, y, z, aimX, aimZ, trg);
         }
 
         /// <summary>RayCastWater, for a ship's shot: with no map every spot is sea; on a map, the water grid says where a hull can float.</summary>
@@ -232,7 +269,9 @@ namespace Hussars.Sim
             return g == null || !g.Blocked(x, z);
         }
 
-        private void Spawn(SpawnList list, Unit owner, WeaponType w, float x, float y, float z, float aimX, float aimZ)
+        /// <param name="trg">The live building this explosion hit, or null.</param>
+        /// <param name="customList">The list is a custom explosion (in place when targetable) and not the children (in place unless random1 or slight-up).</param>
+        private void Spawn(SpawnList list, Unit owner, WeaponType w, float x, float y, float z, float aimX, float aimZ, Unit? trg, bool inPlaceOk, bool customList)
         {
             if (list.Empty) return;
             var count = list.Min + (int)Math.Floor(_rng.Next() * (1 + list.Max - list.Min));
@@ -240,8 +279,11 @@ namespace Hussars.Sim
             {
                 var id = list.List[(int)Math.Floor(_rng.Next() * list.List.Length)];
                 if (!Projectiles!.TryGetValue(id, out var child)) continue;
-                if (child.Propagation == ProjectileType.RandomSimulate) SimulatePoint(child, owner, x, z);
-                else Create(child, owner, w, x, child.Propagation == ProjectileType.SlightUp ? y : Math.Max(y, 0.0025f), z, aimX, aimZ);
+                var random1 = child.Propagation == ProjectileType.Random1;
+                var inPlace = inPlaceOk && trg != null && (customList ? Targetable(child) : !random1 && child.Propagation != ProjectileType.SlightUp);
+                if (inPlace) Explode(child, owner, w, x, y, z, aimX, aimZ, trg);
+                else if (child.Propagation == ProjectileType.RandomSimulate) SimulatePoint(child, owner, x, z);
+                else Create(child, owner, w, x, child.Propagation == ProjectileType.SlightUp ? y : Math.Max(y, 0.0025f), z, aimX, aimZ, random1 ? null : trg);
             }
         }
 
@@ -278,7 +320,7 @@ namespace Hussars.Sim
             var arrow = kind == UnitType.KindArrow && !simulation;
             var media = MediaDefault;
             var hits = new List<Unit>();
-            ForNear(x, z, r + 1, t => { if (!t.Dead && t != owner) hits.Add(t); });
+            ForNear(x, z, r + 1, t => { if (!t.Dead && t != owner && !t.Type.IsBuilding) hits.Add(t); });   // buildings only take the direct hit of Explode
             hits.Sort((a, b) => b.Id.CompareTo(a.Id));   // the script walks its list from the end
             // shortcut: the script's cap is floor(1 + (r / 0.35)^2) = 2 for an arrow (r 0.375), yet the original's archers land 0.74 hits per
             // shot into a packed block of pikemen against 1.1 with the cap of 2 (100 archers, seed 1); one hit per arrow matches. Not understood.

@@ -415,5 +415,43 @@ namespace Hussars.Tests
             Assert.True(again.World.Units[peasants[0].Id].StandGround);
             System.IO.File.Delete(path);
         }
+
+        /// <summary>A built enemy building after the bot has had three minutes, with the bot's other units cleared away.</summary>
+        private static (SkirmishSession Game, Unit Building) EnemyBuilding()
+        {
+            var game = New();
+            game.Advance(180);
+            var building = game.World.Units.First(u => u.Player == 1 && u.Type.IsBuilding && u.Built);
+            foreach (var u in game.World.Units.Where(u => u.Player == 1 && !u.Type.IsBuilding).ToList()) game.World.Kill(u);
+            return (game, building);
+        }
+
+        [SkirmishFact]
+        public void OnlyArtilleryDamagesABuildingAndAMortarShellsItFromItsRange()
+        {
+            foreach (var (sid, gap, shouldFall) in new[] { ("pikeman", 6f, false), ("musketeer", 12f, false), ("mortar", 30f, true), ("cannon", 25f, true) })
+            {
+                var (game, building) = EnemyBuilding();
+                var type = game.Types.First(t => t.Sid == sid);
+                var guns = Enumerable.Range(0, 3).Select(i => game.World.Spawn(type, game.Human, building.X - gap, building.Z + i * 1.5f)).ToList();
+                foreach (var g in guns) game.World.Attack(g, building);
+                for (var i = 0; i < 120 * World.TicksPerSecond; i++) game.World.Step();
+                Assert.True(building.Dead == shouldFall, $"{sid}: dead={building.Dead}, hp {building.Hp}");
+            }
+        }
+
+        [SkirmishFact]
+        public void APlayerWithNoUnitsIsOutEvenWithBuildingsAndOneWithAPeasantOrCentreStaysWhileUnderAHundred()
+        {
+            var (game, centre) = EnemyBuilding();
+            var pikeman = game.World.Spawn(game.Types.First(t => t.Sid == "pikeman"), 1, centre.X, centre.Z + 6);
+            game.Tick(); game.Advance(2);
+            Assert.False(game.IsOut(1));   // one soldier, and the bot's finished centre
+            foreach (var b in game.World.Units.Where(u => u.Player == 1 && (u.Type.Usage == 3 || u.Type.Usage == UnitType.UsagePeasant)).ToList()) game.World.Kill(b);   // the bot trained peasants meanwhile
+            game.Advance(2);
+            Assert.True(game.IsOut(1));    // no peasant and no centre left
+            Assert.Equal(SkirmishState.Won, game.State);
+            Assert.True(pikeman.Dead);     // an eliminated player's remaining units are killed
+        }
     }
 }
