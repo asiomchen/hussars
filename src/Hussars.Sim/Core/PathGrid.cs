@@ -19,9 +19,17 @@ namespace Hussars.Sim
             (1, 1, Diagonal), (-1, 1, Diagonal), (1, -1, Diagonal), (-1, -1, Diagonal),
         };
 
-        public const byte TagWater = 2;   // MapGenerator: 1 steep slope, 2 water
+        public const byte TagWater = 2;   // MapGenerator collision byte: 1 steep slope, 2 water (not an engine collision tag)
+        // Engine collision tags (gc_collisiontag_* in prop/script data) and the path probes that read them:
+        // land path uses gc_top_PathPriority = 70 with ctpoGreater, so a cell passes iff tag < 70; water path uses
+        // ctpoEqual with 87; the topology zone build probe uses gc_top_TopologyPriority = 90.
+        public const int LandPathPriority = 70, TopologyPriority = 90;
+        public const int CollisionTagLand = 0, CollisionTagBridge = 10, CollisionTagBuilding = 80, CollisionTagStretchland = 85,
+            CollisionTagWater = 87, CollisionTagWall = 95, CollisionTagTerrain = 101, CollisionTagLandBorder = 109, CollisionTagWaterBorder = 110;
         private readonly bool[] _blocked;
-        private readonly int[] _extra;    // overlap counts of stamped buildings and trees
+        private readonly int[] _extra;    // overlap counts of dynamic obstacles: building masks (tag 80) and locally approximated tree/stone cells (no tag)
+        private readonly int[] _tagMax;   // highest engine collision tag stamped dynamically on each cell
+        private readonly Dictionary<int, List<(int Tag, int Count)>> _cellTags = new Dictionary<int, List<(int Tag, int Count)>>();
         private byte[]? _tags;
         private readonly Dictionary<int, PathGrid> _water = new Dictionary<int, PathGrid>();
         private readonly Dictionary<int, FieldSearch> _fields = new Dictionary<int, FieldSearch>();
@@ -30,8 +38,18 @@ namespace Hussars.Sim
         public PathGrid(int width, int height, bool[] blocked)
         {
             if (blocked.Length != width * height) throw new ArgumentException("blocked must have width * height cells", nameof(blocked));
-            Width = width; Height = height; _blocked = blocked; _extra = new int[blocked.Length];
+            Width = width; Height = height; _blocked = blocked; _extra = new int[blocked.Length]; _tagMax = new int[blocked.Length];
         }
+
+        /// <summary>Land path probe priority 70 (gc_top_PathPriority) with ctpoGreater: a cell passes iff its effective tag is below 70.</summary>
+        public static bool PassesLandPath(int collisionTag) => collisionTag < LandPathPriority;
+        /// <summary>Water path probe uses ctpoEqual with tag 87.</summary>
+        public static bool PassesWaterPath(int collisionTag) => collisionTag == CollisionTagWater;
+        /// <summary>Topology zone build probe priority 90 (gc_top_TopologyPriority) with ctpoGreater.</summary>
+        public static bool PassesTopology(int collisionTag) => collisionTag < TopologyPriority;
+        /// <summary>Maps the generated map's collision byte (0 land, 1 steep slope, 2 water) to its engine collision tag.</summary>
+        public static int CollisionTagOfMapCollision(byte collision) =>
+            collision == 0 ? CollisionTagLand : collision == TagWater ? CollisionTagWater : CollisionTagTerrain;
 
         /// <summary>A generated map's collision: water and steep slopes block (byte != 0).</summary>
         public static PathGrid FromCollision(int mapWidth, int mapHeight, byte[] collision)
@@ -58,7 +76,7 @@ namespace Hussars.Sim
                         {
                             if (dx * dx + dz * dz > clearance * clearance) continue;
                             int x = cx + dx, z = cz + dz;
-                            open = x >= 0 && z >= 0 && x < Width && z < Height && _tags![z * Width + x] == TagWater;
+                            open = x >= 0 && z >= 0 && x < Width && z < Height && PassesWaterPath(CollisionTagAt(z * Width + x));
                         }
                     blocked[cz * Width + cx] = !open;
                 }
@@ -77,18 +95,58 @@ namespace Hussars.Sim
         public (float X, float Z) CentreOf(int cell) =>
             ((cell % Width - Width / 2 + 0.5f) * CellSize, (cell / Width - Height / 2 + 0.5f) * CellSize);
 
-        /// <summary>Takes a dynamic block on <paramref name="cell"/>; several obstacles may share a cell, each removes its own.</summary>
-        public void AddBlock(int cell)
+        /// <summary>
+        /// Takes a dynamic block on <paramref name="cell"/>; several obstacles may share a cell, each removes its own.
+        /// <paramref name="collisionTag"/> is the engine tag the obstacle writes (buildings 80); tree/stone locality blocks pass none.
+        /// </summary>
+        public void AddBlock(int cell, int collisionTag = CollisionTagLand)
         {
             if (cell < 0 || cell >= _extra.Length) return;
             if (_extra[cell]++ == 0) _fields.Clear();
+            if (collisionTag <= 0) return;
+            if (!_cellTags.TryGetValue(cell, out var layers)) _cellTags[cell] = layers = new List<(int Tag, int Count)>();
+            for (var i = 0; i < layers.Count; i++)
+                if (layers[i].Tag == collisionTag)
+                {
+                    layers[i] = (collisionTag, layers[i].Count + 1);
+                    if (collisionTag > _tagMax[cell]) _tagMax[cell] = collisionTag;
+                    return;
+                }
+            layers.Add((collisionTag, 1));
+            if (collisionTag > _tagMax[cell]) _tagMax[cell] = collisionTag;
         }
 
         /// <summary>Releases one dynamic block from <paramref name="cell"/>; terrain blocks are unaffected.</summary>
-        public void RemoveBlock(int cell)
+        public void RemoveBlock(int cell, int collisionTag = CollisionTagLand)
         {
             if (cell < 0 || cell >= _extra.Length || _extra[cell] == 0) return;
             if (--_extra[cell] == 0) _fields.Clear();
+            if (collisionTag <= 0 || !_cellTags.TryGetValue(cell, out var layers)) return;
+            for (var i = 0; i < layers.Count; i++)
+            {
+                if (layers[i].Tag != collisionTag) continue;
+                if (layers[i].Count > 1) layers[i] = (collisionTag, layers[i].Count - 1);
+                else layers.RemoveAt(i);
+                break;
+            }
+            if (layers.Count == 0) { _cellTags.Remove(cell); _tagMax[cell] = 0; return; }
+            var max = 0;
+            foreach (var layer in layers) if (layer.Tag > max) max = layer.Tag;
+            _tagMax[cell] = max;
+        }
+
+        /// <summary>Engine collision tag of a cell: base terrain/water tag plus the highest stamped layer (GetMapCollisionTag, layers included); 0 out of bounds.</summary>
+        public int CollisionTagAt(int cell)
+        {
+            if (cell < 0 || cell >= _extra.Length) return CollisionTagLand;
+            var tag = _tags != null ? CollisionTagOfMapCollision(_tags[cell]) : (_blocked[cell] ? CollisionTagTerrain : CollisionTagLand);
+            return Math.Max(tag, _tagMax[cell]);
+        }
+
+        public int CollisionTagAt(float x, float z)
+        {
+            var cell = CellOf(x, z);
+            return cell < 0 ? CollisionTagLand : CollisionTagAt(cell);
         }
 
         private bool BlockedCell(int cell) => _blocked[cell] || _extra[cell] > 0;

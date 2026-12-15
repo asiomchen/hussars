@@ -79,6 +79,7 @@ namespace Hussars.Sim
         /// <summary>Which of the site's builder points this peasant stands at, -1 for none yet.</summary>
         internal int BuildSlot = -1;
         internal bool Stamped;   // its footprint is currently blocked in the path grid
+        internal float DeathAt;  // building death timer: game time when the footprint is un-stamped (OnDestroy equivalent)
         internal Job Job;
         internal ResourceNode? Node;
         internal Unit? Site;
@@ -192,16 +193,48 @@ namespace Hussars.Sim
             if (!b.Type.IsBuilding || b.Stamped || Grid == null) return;
             var cells = b.Type.MaskCells(b.X, b.Z);
             if (cells.Length == 0) return;
-            foreach (var (cx, cz) in cells) Grid.AddBlock(Grid.CellOf(cx, cz));
+            foreach (var (cx, cz) in cells) Grid.AddBlock(Grid.CellOf(cx, cz), PathGrid.CollisionTagBuilding);
             b.Stamped = true;
         }
 
+        /// <summary>
+        /// Called from Died: the engine keeps a building's mask stamped through both death visual stages and clears it only in
+        /// OnDestroy; here the footprint holds until the death timer expires in <see cref="StepDeadBuildings"/>.
+        /// </summary>
         private void UnstampBuilding(Unit b)
+        {
+            if (!b.Stamped) return;
+            if (b.Type.IsBuilding)
+            {
+                if (b.DeathAt <= 0) b.DeathAt = Time + BuildingDeathSeconds(b);
+                return;
+            }
+            ReleaseStamp(b);
+        }
+
+        private void ReleaseStamp(Unit b)
         {
             if (!b.Stamped) return;
             b.Stamped = false;
             if (Grid == null) return;
-            foreach (var (cx, cz) in b.Type.MaskCells(b.X, b.Z)) Grid.RemoveBlock(Grid.CellOf(cx, cz));
+            foreach (var (cx, cz) in b.Type.MaskCells(b.X, b.Z)) Grid.RemoveBlock(Grid.CellOf(cx, cz), PathGrid.CollisionTagBuilding);
+        }
+
+        // gc_building_deathtime_0/1 = 30 game seconds each: finished buildings hold the footprint 60 s (_death1 + _death2),
+        // mines double it (60 + 60 s); destroyed while under construction skips _death1 and holds 30 s (no mine doubling).
+        // gc_building_deathtime_* are game seconds because GameObjectDelayExecuteState passes ftime straight to the scheduler.
+        private static float BuildingDeathSeconds(Unit b) =>
+            !b.Built ? 30f : b.Type.Usage == 7 ? 120f : 60f;   // 7 = gc_obj_usage_mine
+
+        private void StepDeadBuildings()
+        {
+            // shortcut: only the footprint lifetime is modelled, not death-stage meshes or the walls/gates 4 s DelayDestroy
+            foreach (var u in _units)
+            {
+                if (!u.Dead || !u.Type.IsBuilding || u.DeathAt <= 0 || Time < u.DeathAt) continue;
+                u.DeathAt = 0;
+                ReleaseStamp(u);
+            }
         }
 
         /// <summary>Walk to (x, z). With <paramref name="attack"/> the unit fights what it meets on the way (move mode attack).</summary>
@@ -233,6 +266,7 @@ namespace Hussars.Sim
             FillBuckets();
             for (int i = 0, n = _units.Count; i < n; i++)   // units trained this tick start next tick
                 if (!_units[i].Dead) Update(_units[i]);
+            StepDeadBuildings();
             Separate();
             StepProjectiles();
             StepEconomy();

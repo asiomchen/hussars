@@ -277,10 +277,12 @@ namespace Hussars.Skirmish
         }
 
         /// <summary>
-        /// Checks a building placement against the original rules we can evaluate in the sim: snapped footprint mask cells, map
-        /// bounds, water/slope (PathGrid), slope delta 0.275 over the occupied cells, stone/food resource distances, body objects
-        /// within 0.26 of a cell centre, and an ore deposit within 1.5 tiles for mines. Wood inside the footprint is allowed and
-        /// cleared on Build. Engine-only details (radius collision tags, exact cell offset for even widths) stay shortcuts.
+        /// Checks a building placement against the original rules we can evaluate in the sim: snapped footprint mask cells
+        /// (<see cref="UnitType.MaskCells"/>, the engine/CanPlace formula including the -X/-Z bias for even widths), map bounds,
+        /// terrain tag via PathGrid (buildings also write tag 80 there until their death timer expires), slope delta 0.275 over
+        /// the occupied cells, stone/food resource distances, body objects within 0.26 of a cell centre, and an ore deposit within
+        /// 1.5 tiles for mines. Wood inside the footprint is allowed and cleared on Build. The clearance radius around buildings
+        /// (GetMapCollisionTagInRadius at colRad 1.0) stays a shortcut.
         /// </summary>
         public PlacementCheck CheckPlacement(UnitType type, float x, float z)
         {
@@ -324,20 +326,14 @@ namespace Hussars.Skirmish
             var nearUnits = new List<Unit>();
             foreach (var u in World.Units)
                 if (!u.Dead && u.X > x0 - 0.26f && u.X < x1 + 0.26f && u.Z > z0 - 0.26f && u.Z < z1 + 0.26f) nearUnits.Add(u);
-            // another building's footprint cells block the same cells of this one (the largest mask is about 3.5 tiles from its centre)
-            // shortcut: no clearance round buildings (the original rejects any collision tag within 1 tile, engine meaning still open in buildings.md)
-            var taken = new HashSet<(int, int)>();
-            foreach (var (cx, cz) in cells) taken.Add(((int)Math.Floor(cx * 2), (int)Math.Floor(cz * 2)));
-            foreach (var b in World.Units)
-            {
-                if (b.Dead || !b.Type.IsBuilding || b.X < x0 - 4.5f || b.X > x1 + 4.5f || b.Z < z0 - 4.5f || b.Z > z1 + 4.5f) continue;
-                foreach (var (bx, bz) in b.Type.MaskCells(b.X, b.Z))
-                    if (taken.Contains(((int)Math.Floor(bx * 2), (int)Math.Floor(bz * 2)))) return new PlacementCheck(false, sx, sz, "occupied by a unit or building");
-            }
             foreach (var (cx, cz) in cells)
             {
                 if (Math.Abs(cx) > halfW || Math.Abs(cz) > halfH) return new PlacementCheck(false, sx, sz, "outside the map");
                 if (grid != null && grid.TerrainBlocked(cx, cz)) return new PlacementCheck(false, sx, sz, "water or steep ground");
+                // another building's footprint (including a dead one still in its death timer) holds tag 80;
+                // shortcut: no clearance round buildings (the original rejects any collision tag within 1 tile of each cell)
+                if (grid != null && grid.CollisionTagAt(cx, cz) == PathGrid.CollisionTagBuilding)
+                    return new PlacementCheck(false, sx, sz, "occupied by a unit or building");
                 var h = terrain.HeightAt(cx, cz);
                 if (h < minH) minH = h;
                 if (h > maxH) maxH = h;

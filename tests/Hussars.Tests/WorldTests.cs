@@ -373,7 +373,7 @@ namespace Hussars.Tests
         }
 
         [Fact]
-        public void ABuildingBlocksItsFootprintUntilItDiesEvenBesideATree()
+        public void ABuildingBlocksItsFootprintThroughItsDeathTimerEvenBesideATree()
         {
             var grid = new PathGrid(60, 60, new bool[3600]);
             var world = new World(1, grid);
@@ -381,15 +381,25 @@ namespace Hussars.Tests
             var house = world.Spawn(MaskedHouse(), 0, 0, 0);
             Assert.True(grid.Blocked(0, 0));
             Assert.True(grid.Blocked(0.75f, 0.75f));   // footprint cell away from the tree
+            Assert.Equal(PathGrid.CollisionTagBuilding, grid.CollisionTagAt(0.75f, 0.75f));
             world.Kill(house);
             world.Kill(house);                         // a second kill must not release the footprint twice
-            Assert.True(grid.Blocked(0, 0));           // the tree still blocks its own cell
-            Assert.False(grid.Blocked(0.75f, 0.75f));
+            Assert.True(house.Dead);
+            // the dead building still exists and keeps its footprint stamped through the 30 s + 30 s death stages
+            Assert.True(grid.Blocked(0.75f, 0.75f));
+            Assert.Equal(PathGrid.CollisionTagBuilding, grid.CollisionTagAt(0.75f, 0.75f));
+            world.Run(60 * World.TicksPerSecond - 1);
+            Assert.True(grid.Blocked(0.75f, 0.75f));
+            world.Run(1);
+            Assert.False(grid.Blocked(0.75f, 0.75f));  // OnDestroy equivalent after the timers
+            Assert.Equal(PathGrid.CollisionTagLand, grid.CollisionTagAt(0.75f, 0.75f));
+            Assert.True(grid.Blocked(0, 0));           // the tree still blocks its own cell locally
+            Assert.Equal(PathGrid.CollisionTagLand, grid.CollisionTagAt(0, 0));   // ... but writes no collision tag
             world.ClearWood(new UnitType { Mask = new[] { "1" } }, 0, 0);
             Assert.True(tree.Gone);
             Assert.False(grid.Blocked(0, 0));
 
-            // two overlapping footprints share their cells by refcount
+            // two overlapping footprints share their cells by refcount and both hold until their timers expire
             var g2 = new PathGrid(60, 60, new bool[3600]);
             var w2 = new World(1, g2);
             var a = w2.Spawn(MaskedHouse(), 0, 0, 0);
@@ -397,7 +407,62 @@ namespace Hussars.Tests
             w2.Kill(a);
             Assert.True(g2.Blocked(0, 0));
             w2.Kill(b);
+            w2.Run(60 * World.TicksPerSecond - 1);
+            Assert.True(g2.Blocked(0, 0));
+            w2.Run(1);
             Assert.False(g2.Blocked(0, 0));
+        }
+
+        [Fact]
+        public void DeadBuildingFootprintStillBlocksPathingUntilTheDeathTimerExpires()
+        {
+            var grid = new PathGrid(20, 20, new bool[400]);
+            var world = new World(1, grid);
+            var house = world.Spawn(MaskedHouse(), 0, 0, 0);
+            world.Kill(house);
+            int from = grid.CellOf(-1.25f, 0.25f), goal = grid.CellOf(1.25f, 0.25f);
+            var around = grid.Field(goal, from)[from];
+            Assert.True(around > 5 * 5, $"expected a detour, cost {around}");   // 5 straight cells would cost 25
+            world.Run(60 * World.TicksPerSecond);
+            Assert.Equal(25, grid.Field(goal, from)[from]);   // after expiry the cached field was dropped and the straight line is open
+        }
+
+        [Fact]
+        public void BuildingDeathFootprintLifetimeUsesConstructionAndMineRules()
+        {
+            var grid = new PathGrid(60, 60, new bool[3600]);
+            var world = new World(1, grid);
+
+            // destroyed while under construction: 30 s (skips _death1, no mine doubling)
+            var site = world.Found(MaskedHouse(), 0, 10, 0)!;
+            Assert.False(site.Built);
+            Assert.True(grid.Blocked(10, 0));
+            world.Kill(site);
+            world.Run(30 * World.TicksPerSecond - 1);
+            Assert.True(grid.Blocked(10, 0));
+            world.Run(1);
+            Assert.False(grid.Blocked(10, 0));
+
+            // finished mine: 60 s + 60 s
+            var mineType = MaskedHouse();
+            mineType.Sid = "eurgol";
+            mineType.Usage = 7;   // gc_obj_usage_mine
+            var mine = world.Spawn(mineType, 0, -10, 0);
+            world.Kill(mine);
+            world.Run(120 * World.TicksPerSecond - 1);
+            Assert.True(grid.Blocked(-10, 0));
+            world.Run(1);
+            Assert.False(grid.Blocked(-10, 0));
+
+            // under-construction mine still uses the raw 30 s DeathStage2 delay
+            var mineSiteType = MaskedHouse();
+            mineSiteType.Usage = 7;
+            var mineSite = world.Found(mineSiteType, 0, 0, 10)!;
+            world.Kill(mineSite);
+            world.Run(30 * World.TicksPerSecond - 1);
+            Assert.True(grid.Blocked(0, 10));
+            world.Run(1);
+            Assert.False(grid.Blocked(0, 10));
         }
 
         [Fact]
