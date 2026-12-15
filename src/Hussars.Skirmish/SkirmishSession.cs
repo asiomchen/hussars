@@ -567,6 +567,14 @@ namespace Hussars.Skirmish
             return World.Research(building, upgradeId);
         }
 
+        /// <summary><c>WriteTrade</c>: a human trade through one of their built market buildings; returns the amount bought.</summary>
+        public int Trade(Unit market, int sellRes, int buyRes, int amount)
+        {
+            if (market.Player != Human || market.Dead || !market.Built || !market.Type.IsBuilding || !market.Type.BMarket) return 0;
+            Record('W', new[] { market }, sellRes + "|" + buyRes + "|" + amount);
+            return World.MarketTrade(Human, sellRes, buyRes, amount);
+        }
+
         /// <summary>Right-click with only buildings selected: each of yours gets this rally point (SelectedUnitsSetRallyPoint).</summary>
         public void SetRally(IEnumerable<Unit> buildings, float x, float z)
         {
@@ -618,6 +626,7 @@ namespace Hussars.Skirmish
                 case 'F': Fill(units); break;
                 case 'T': Train(units[0], f[3]); break;
                 case 'R': Research(units[0], f[3]); break;
+                case 'W': Trade(units[0], int.Parse(f[3]), int.Parse(f[4]), int.Parse(f[5])); break;
                 case 'S': Stop(units); break;
                 case 'P': SetRally(units, X(3), X(4)); break;
                 case 'X': Resign(Human); break;

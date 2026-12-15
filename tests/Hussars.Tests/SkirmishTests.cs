@@ -441,6 +441,47 @@ namespace Hussars.Tests
         }
 
         [SkirmishFact]
+        public void TheMarketBuildingIsImportedAndHumanTradesReplay()
+        {
+            var game = New();
+            var marketType = game.Types.Get("eurmar");
+            Assert.True(marketType.BMarket);
+            Assert.False(game.Types.Get("enghou").BMarket);
+            var peasants = game.World.Units.Where(u => u.Player == game.Human && u.Type.Usage == UnitType.UsagePeasant).ToList();
+            var (sx, sz) = game.Map.Starts[game.Human];
+            var (mx, mz) = FindValidSpot(game, marketType, sx, sz, 6);
+            var market = game.Build(marketType.Sid, mx, mz, peasants);
+            Assert.NotNull(market);
+            game.Advance(90);
+            Assert.True(market!.Built);
+
+            var pl = game.World.Player(game.Human);
+            var woodBefore = pl.Res[PlayerState.Wood];
+            var foodBefore = pl.Res[PlayerState.Food];
+            var logBefore = game.Log.Count;
+            Assert.Equal(120, game.Trade(market, PlayerState.Wood, PlayerState.Food, 100));   // floor(100 * 30 / 25)
+            Assert.Equal(woodBefore - 100, pl.Res[PlayerState.Wood]);
+            Assert.Equal(foodBefore + 120, pl.Res[PlayerState.Food]);
+            Assert.True(game.Log.Count > logBefore);
+
+            var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "hussars-market-test.hsav");
+            SkirmishSave.Of(game, "trade").Write(path);
+            var again = SkirmishSave.Read(path)!.Restore(InstallLocator.Find(null)!, Cache[1].Data, out var matches, game.Map);
+            System.IO.File.Delete(path);
+            Assert.True(matches);
+            Assert.Equal(game.World.Checksum(), again.World.Checksum());
+            Assert.Equal(game.World.MarketBuyCost(PlayerState.Food), again.World.MarketBuyCost(PlayerState.Food), 10);
+            Assert.Equal(game.World.MarketSellCost(PlayerState.Wood), again.World.MarketSellCost(PlayerState.Wood), 10);
+            Assert.Equal(game.Log, again.Log);
+
+            var foreign = again.World.Spawn(marketType, 1, sx + 10, sz);
+            var logAfter = again.Log.Count;
+            Assert.Equal(0, again.Trade(foreign, PlayerState.Wood, PlayerState.Food, 100));
+            Assert.Equal(0, again.Trade(peasants[0], PlayerState.Wood, PlayerState.Food, 100));
+            Assert.Equal(logAfter, again.Log.Count);
+        }
+
+        [SkirmishFact]
         public void CaptureFlagsAreImportedFromTheScripts()
         {
             var game = New();

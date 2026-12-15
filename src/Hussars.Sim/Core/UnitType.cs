@@ -104,6 +104,8 @@ namespace Hussars.Sim
         public bool BCanCapture { get; set; }
         /// <summary>TObjProp.bprotector: a non-building unit that keeps a friendly capturable target from being taken.</summary>
         public bool BProtector { get; set; }
+        /// <summary>TObjProp.bmarket: a built market opens the trade panel for its human owner.</summary>
+        public bool BMarket { get; set; }
         /// <summary>TObjProp.bslowdeath: a built building captured from the AI can be left at 1999 hp or less instead of changing owner.</summary>
         public bool BSlowDeath { get; set; }
         /// <summary>TObjProp.bartillery: artillery checks for capture every 0.475 s instead of 1.875 s.</summary>
@@ -259,6 +261,7 @@ namespace Hussars.Sim
                 Weapons = weapons,
                 IsBuilding = Bool(objProp, "bbuilding"),
                 BCapture = Bool(objProp, "bcapture"),
+                BMarket = Bool(objProp, "bmarket"),
                 BCanCapture = Bool(objProp, "bcancapture"),
                 BProtector = Bool(objProp, "bprotector"),
                 BSlowDeath = Bool(objProp, "bslowdeath"),

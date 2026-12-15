@@ -17,6 +17,9 @@ namespace Hussars.Sim
         public int[] Consume { get; } = new int[Count];
         /// <summary>Everything gathered and mined (stat.restotal).</summary>
         public int[] Gathered { get; } = new int[Count];
+        /// <summary>Market trade totals (stat.resbuy / stat.ressell).</summary>
+        public int[] MarketBought { get; } = new int[Count];
+        public int[] MarketSold { get; } = new int[Count];
         /// <summary>Field life upgrade in percent (gPlayer.fieldlife): 100 halves what each hit takes from a field.</summary>
         public int FieldLife { get; set; }
         /// <summary>Percent of a peasant's load that reaches the stock, by resource (gPlayer.resefficiency for the player's country); upgrades raise it.</summary>
