@@ -441,6 +441,22 @@ namespace Hussars.Tests
         }
 
         [SkirmishFact]
+        public void CaptureFlagsAreImportedFromTheScripts()
+        {
+            var game = New();
+            Assert.True(game.Types.Get("peaeng").BCapture);
+            Assert.True(game.Types.Get("cannon").BCapture);
+            Assert.True(game.Types.Get("cannon").BArtillery);
+            Assert.True(game.Types.Get("engcen").BCapture);
+            Assert.True(game.Types.Get("engcen").BSlowDeath);
+            var pike = game.Types.Get("pikeman");
+            Assert.False(pike.BCapture);
+            Assert.True(pike.BCanCapture);
+            Assert.True(pike.BProtector);
+            Assert.False(game.Types.Get("eurtow").BCapture);
+        }
+
+        [SkirmishFact]
         public void TheTowerShootsWithItsImportedCannon()
         {
             var game = New();

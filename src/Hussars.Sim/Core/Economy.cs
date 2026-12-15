@@ -37,6 +37,10 @@ namespace Hussars.Sim
         public bool Rebellion { get; internal set; }
         /// <summary>Training speed of a computer player by difficulty (doprogressorders.inc 224-229: 0.3, 0.5, 0.75, 1, 1.25); humans stay at 1.</summary>
         public float ProductionFactor { get; set; } = 1;
+        /// <summary>True for a computer player (TPlayer.bai); the capture die rolls and new-owner peasant rule use it.</summary>
+        public bool IsAi { get; set; }
+        /// <summary>Internal difficulty 0..4 (gc_player_difficulty_*); capture treats below 3 (VeryHard) as easy.</summary>
+        public int Difficulty { get; set; } = 4;
         internal readonly int[] IncomeRem = new int[Count], ConsumeRem = new int[Count];
 
         public bool CanPay(int[] cost)
@@ -327,6 +331,7 @@ namespace Hussars.Sim
         /// <summary>Building Nothing → DoProgressOrders: one queued unit at a time, while a living place is free; towers shoot on their own.</summary>
         private void StepBuilding(Unit b)
         {
+            if (b.Type.BCapture && CheckCapture(b)) return;
             if (!b.Built) return;
             StepDefend(b);
             StepResearch(b);

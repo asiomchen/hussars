@@ -15,7 +15,10 @@ namespace Hussars.AI
         {
             Player = player;
             Difficulty = difficulty;
-            world.Player(player).ProductionFactor = ProductionFactors[(int)difficulty];
+            var pl = world.Player(player);
+            pl.ProductionFactor = ProductionFactors[(int)difficulty];
+            pl.IsAi = true;
+            pl.Difficulty = (int)difficulty;
             _economy = new EconomyAi(world, player, start, nation, ores, difficulty);
             _war = new WarAi(world, player, start, nation);
         }

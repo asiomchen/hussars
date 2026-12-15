@@ -19,6 +19,7 @@ namespace Hussars.Tests
             new Dictionary<string, object?>
             {
                 ["radius"] = 0.1875, ["searchradius"] = 13.125, ["minattackradius"] = 0.65625, ["usage"] = 20L, ["material"] = 1L,
+                ["bcancapture"] = true, ["bprotector"] = true,
                 ["cankill"] = new List<object?> { false, true },
                 ["weapon"] = new List<object?> { new Dictionary<string, object?> { ["enabled"] = true, ["radiusmin"] = 0L, ["kind"] = 1L, ["detectradiusmax"] = 1875.0 } },
             },
@@ -38,7 +39,7 @@ namespace Hussars.Tests
 
         private static UnitType Dummy() => new UnitType { Sid = "dummy", MaxHp = 100000, Protection = new int[10] };
 
-        private static UnitType Gun() => new UnitType { Sid = "cannon", MaxHp = 9000, Mmask = 32, Material = 5, Protection = new int[10] };
+        private static UnitType Gun() => new UnitType { Sid = "cannon", MaxHp = 9000, Mmask = 32, Material = 5, Protection = new int[10], BCapture = true, BArtillery = true };
 
         [Fact]
         public void EnemySoldierWithinFourTilesCapturesAGun()
@@ -71,6 +72,70 @@ namespace Hussars.Tests
             w.Spawn(Dummy(), 1, 5, 0);   // too far (and not a soldier that walks)
             w.Run(3 * World.TicksPerSecond);
             Assert.Equal(0, gun.Player);
+        }
+
+        private static UnitType Capturer() => new UnitType { Sid = "capturer", MaxHp = 100, Speed = 1.2f, Material = 1, BCanCapture = true };
+
+        [Fact]
+        public void AnOrderedCapturerWalksUpToATownCentreAndTakesItWithItsFarm()
+        {
+            var w = new World(1);
+            var soldier = w.Spawn(Capturer(), 0, 10, 0);
+            var centre = w.Spawn(new UnitType { Sid = "engcen", MaxHp = 4000, IsBuilding = true, Material = 2, Farm = 100, BCapture = true, BSlowDeath = true }, 1, 0, 0);
+            Assert.Equal(100, w.Player(1).Farm);
+            w.Attack(soldier, centre);
+            w.Run(12 * World.TicksPerSecond);
+            Assert.Equal(0, centre.Player);
+            Assert.Equal(100, w.Player(0).Farm);
+            Assert.Equal(0, w.Player(1).Farm);
+
+            var w2 = new World(1);
+            var pike = w2.Spawn(Capturer(), 0, 3.5f, 0);
+            var guarded = w2.Spawn(new UnitType { Sid = "engcen", MaxHp = 4000, IsBuilding = true, Material = 2, Farm = 100, BCapture = true }, 1, 0, 0);
+            w2.Spawn(Pikeman().Unarmed(), 1, -3, 0);   // a protector inside 8 tiles
+            w2.Run(4 * World.TicksPerSecond);
+            Assert.Equal(1, guarded.Player);
+        }
+
+        [Fact]
+        public void APeasantChangesOwnerOrDiesWhenAnAiTakesItOnVeryHard()
+        {
+            var peasantType = new UnitType { Sid = "peasant", MaxHp = 50, Material = 1, Usage = UnitType.UsagePeasant, BCapture = true };
+            var w = new World(1);
+            w.Spawn(Capturer(), 0, 3.5f, 0);
+            var peasant = w.Spawn(peasantType, 1, 0, 0);
+            w.Run(3 * World.TicksPerSecond);
+            Assert.Equal(0, peasant.Player);
+            Assert.False(peasant.Dead);
+            Assert.Equal(2, w.Player(0).FarmUsed);   // capturer and the captured peasant
+            Assert.Equal(0, w.Player(1).FarmUsed);
+
+            var ai = new World(1);
+            ai.Player(1).IsAi = true;
+            ai.Player(1).Difficulty = 3;   // Very Hard: bEasy is below 3
+            ai.Spawn(Capturer(), 0, 3.5f, 0);
+            var victim = ai.Spawn(peasantType, 1, 0, 0);
+            ai.Run(3 * World.TicksPerSecond);
+            Assert.True(victim.Dead);
+        }
+
+        [Fact]
+        public void CapturingAMineTakesItsPeasantsAndIncome()
+        {
+            var w = new World(1);
+            var peasantType = new UnitType { Sid = "peasant", MaxHp = 50, Speed = 1.2f, Material = 1, Usage = UnitType.UsagePeasant, BCapture = true };
+            var mine = w.Spawn(new UnitType { Sid = "eurgol", MaxHp = 2500, IsBuilding = true, Material = 2, Usage = 7, PeasantAbsorber = 5, BCapture = true, Produce = new[] { 0, 0, 0, 0, 13 } }, 1, 0, 0);
+            var miner = w.Spawn(peasantType, 1, 1, 0);
+            w.Enter(miner, mine);
+            w.Run(3 * World.TicksPerSecond);
+            Assert.Equal(mine, miner.Inside);
+            Assert.Equal(13, w.Player(1).Income[PlayerState.Gold]);
+            w.Spawn(Capturer(), 0, 3.5f, 0);
+            w.Run(4 * World.TicksPerSecond);
+            Assert.Equal(0, mine.Player);
+            Assert.Equal(0, miner.Player);
+            Assert.Equal(13, w.Player(0).Income[PlayerState.Gold]);
+            Assert.Equal(0, w.Player(1).Income[PlayerState.Gold]);
         }
         [Fact]
         public void FromScriptReadsStatsAndAttackTiming()

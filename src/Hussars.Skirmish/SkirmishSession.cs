@@ -141,6 +141,12 @@ namespace Hussars.Skirmish
                 Array.Fill(world.Player(p).Res, StartAmounts[Math.Max(0, Math.Min(3, options.Resources))]);
                 if (p != session.Human) session._bots.Add(new Hussars.AI.ProgressAi(world, p, map.Starts[p], aiNation, ores, options.DifficultyOf(p)));
             }
+            // initmapgen.inc: every human inherits the strongest AI difficulty on the map
+            var maxDifficulty = 0;
+            var anyBot = false;
+            for (var p = 0; p < options.Players; p++)
+                if (p != session.Human) { maxDifficulty = Math.Max(maxDifficulty, (int)options.DifficultyOf(p)); anyBot = true; }
+            world.Player(session.Human).Difficulty = anyBot ? maxDifficulty : 4;
             return session;
         }
 

@@ -140,8 +140,9 @@ namespace Hussars.Sim
         // shortcut: the original's archers stand and shoot while pikemen close in (a third of them still between 18 and 24 s, ours almost none),
         // so they back off only after standing through a whole shot cycle. The script offers no such rule; measured on c_archer_pike.
         private const float ArcherRunAwayDelay = 3.0f;
-        private const float CaptureFirstCheck = 1.9f, CaptureCheckInterval = 0.5f;   // gc_unit_TimeCheckCapture, gc_unit_TimeCheckCaptureArt (the first check is random inside the first)
+        private const float CaptureCheckInterval = 1.875f, CaptureArtInterval = 0.475f;   // gc_unit_TimeCheckCapture, gc_unit_TimeCheckCaptureArt
         private const float CaptureRadius = 214 / 53.3333333f, CaptureBlockShotRadius = 160 / 53.3333333f, ProtectionRadius = 426 / 53.3333333f;   // gc_gameplay_*radius, pixels to tiles
+        private const int SlowDeathHp = 1999, SlowDeathRandom = 300;   // gc_BuildingSlowDeathHP, gc_BuildingSlowDeathRandom
         private const float EpsilonDistance = 0.25f;       // gc_objectEpsilonDist (the engine's stopping radius)
         // shortcut: the engine's epsilon angle (GetGameObjectEpsilonAngleByHandle) is not public; 5 degrees until measured
         private const float FacingEpsilon = (float)(5 * Math.PI / 180);
@@ -175,7 +176,7 @@ namespace Hussars.Sim
             var u = new Unit(_units.Count, TypeFor(type, player), player, x, z, (float)_rng.Next()) { Facing = facing };
             u.NextSearch = u.UniqRnd * 0.15f;   // spreads the first searches like the script's per-unit step
             if (u.Type.Water) u.TurnClock = -ShipTurnStartDelay;
-            u.NextCapture = u.UniqRnd * CaptureFirstCheck;
+            u.NextCapture = u.UniqRnd * (u.Type.BArtillery ? CaptureArtInterval : CaptureCheckInterval);
             _units.Add(u);
             Register(u, +1);
             return u;
@@ -242,6 +243,7 @@ namespace Hussars.Sim
                 if (_rng.Next() * 32768 < FamineChance) { u.Hp = 0; u.Target = null; Died(u); return; }
             }
             if (u.Type.IsBuilding) { StepBuilding(u); return; }
+            if (u.Type.BCapture && CheckCapture(u)) return;
             if (u.Job != Job.None) { Work(u); u.StandTime = 0; return; }
             if (u.AttackDelay > 0) u.AttackDelay = Math.Max(0, u.AttackDelay - Dt);
             if (u.Target != null && u.Target.Dead && u.Type.IsGun && u.Target.Player != u.Player)
@@ -252,7 +254,6 @@ namespace Hussars.Sim
             }
             else if (u.Target != null && (u.Target.Dead || (u.Type.IsHealer ? u.Target.Player != u.Player || u.Target.Hp >= u.Target.Type.MaxHp : u.Target.Player == u.Player)))
             { u.Target = null; u.Phase = Phase.None; }
-            if (u.Type.IsGun && CheckCapture(u)) return;
 
             if (u.HasGoal && !u.AttackMove) { WalkToGoal(u); u.StandTime = 0; return; }
             if (u.Running) { RunAway(u); u.StandTime = u.Walking ? 0 : u.StandTime + Dt; return; }   // the run-away order is first in line: no search, no shot; standing starts counting on arrival
@@ -276,47 +277,128 @@ namespace Hussars.Sim
         }
 
         /// <summary>
-        /// <c>_misc_CheckCapture</c>, run by guns every 0.5 s: soldiers of an enemy within 4 tiles capture the gun (it changes owner and
-        /// stops) unless one of its own soldiers stands within 8 tiles; enemies within 3 tiles keep it from firing for 100 frames.
-        /// Both searches look at one random fitting unit per scan cell, like <c>_unit_SearchCapturers</c> and <c>_unit_SearchProtectors</c>.
-        /// shortcut: peasants and buildings are not captured, there is no AI-only chance of the gun being destroyed instead.
+        /// <c>_misc_CheckCapture</c>: every capturable unit and building (peasants, guns, capturable buildings) checks every 1.875 s
+        /// (artillery 0.475 s). An enemy soldier with <c>bcancapture</c> within 4.0125 tiles takes it unless a friendly <c>bprotector</c>
+        /// unit is within 7.9875 tiles; enemy soldiers within 3 tiles block its shots for 100 frames. Hits from the AI use the script's
+        /// die rolls (AI-owned targets may die or stay as a 1999-hp slow-death building; captured peasants die for a VeryHard+ AI).
+        /// shortcut: one random fitting unit per scan cell as in the script, no teams/ally masks, no scanmode-2 idle auto-capture,
+        /// capture refunds queued production/research? not modelled (orders are cleared), no essential_birth rule for units leaving a building.
         /// </summary>
         private bool CheckCapture(Unit u)
         {
-            if (Time < u.NextCapture) return false;
-            u.NextCapture = Time + CaptureCheckInterval;
+            if (!u.Type.BCapture || Time < u.NextCapture) return false;
+            var interval = u.Type.BArtillery ? CaptureArtInterval : CaptureCheckInterval;
+            u.NextCapture = Time + u.UniqRnd + interval;
             int cx = (int)Math.Floor(u.X / ScanCell), cz = (int)Math.Floor(u.Z / ScanCell);
             Unit? capturer = null;
             var block = false;
+            var capturerCount = 0;
             int rx = (int)Math.Floor(CaptureRadius / ScanCell) + 1;
             for (var i = cx - rx; i <= cx + rx; i++)
                 for (var j = cz - rx; j <= cz + rx; j++)
                 {
-                    var t = PickInCell(i, j, c => c.Player != u.Player && c.Type.CanCapture);
+                    var t = PickInCell(i, j, c => c.Player != u.Player && !c.Type.IsBuilding && c.Type.BCanCapture);
                     if (t == null) continue;
                     float dx = t.X - u.X, dz = t.Z - u.Z, d2 = dx * dx + dz * dz;
                     if (d2 >= CaptureRadius * CaptureRadius) continue;
                     capturer = t;
+                    capturerCount++;
                     if (d2 < CaptureBlockShotRadius * CaptureBlockShotRadius) block = true;
                 }
             if (capturer == null) return false;
-            if (block) u.AttackDelay = Math.Max(u.AttackDelay, 100 * Dt);
+            if (u.Type.Usage != UnitType.UsagePeasant && block) u.AttackDelay = Math.Max(u.AttackDelay, 100 * Dt);
+            var captured = true;
+            var protectorsCount = 0;
             int rp = (int)Math.Floor(ProtectionRadius / ScanCell) + 1;
             for (var i = cx - rp; i <= cx + rp; i++)
                 for (var j = cz - rp; j <= cz + rp; j++)
                 {
-                    var p = PickInCell(i, j, c => c.Player == u.Player && c.Type.CanCapture);
+                    var p = PickInCell(i, j, c => c.Player == u.Player && !c.Type.IsBuilding && c.Type.BProtector);
                     if (p == null) continue;
                     float dx = p.X - u.X, dz = p.Z - u.Z;
-                    if (dx * dx + dz * dz < ProtectionRadius * ProtectionRadius) return false;
+                    if (dx * dx + dz * dz >= ProtectionRadius * ProtectionRadius) continue;
+                    captured = false;
+                    protectorsCount++;
                 }
-            // _misc_ChangePlayer: the gun joins the capturer's side and drops its orders
-            Register(u, -1);
-            u.Player = capturer.Player;
-            Register(u, +1);
-            LeaveSquad(u);
-            u.Target = null; u.HasGoal = false; u.AttackMove = false; u.Running = false; u.Phase = Phase.None; u.Stance = -1;
+            var oldPl = Player(u.Player);
+            var oldEasy = oldPl.Difficulty < 3;   // bEasy: below gc_player_difficulty_veryhard
+            if (oldPl.IsAi && u.Type.BArtillery && protectorsCount > 0 &&
+                ((capturerCount >= protectorsCount && protectorsCount == 1) || (capturerCount > 3 && protectorsCount == 2) ||
+                 (capturerCount > 7 && protectorsCount == 3) || (capturerCount > 10 && protectorsCount == 4)))
+            {
+                if (!oldEasy || _rng.Next() > 0.5) { Kill(u); return true; }
+            }
+            if (!captured) return false;
+            var die = false;
+            if (oldPl.IsAi)
+            {
+                if (u.Type.IsBuilding)
+                {
+                    if (_rng.Next() > 0.25)
+                    {
+                        if (u.Built && u.Type.BSlowDeath)
+                        {
+                            if (u.Hp > SlowDeathHp) u.Hp = SlowDeathHp - (int)Math.Floor(_rng.Next() * SlowDeathRandom);
+                            return false;
+                        }
+                        die = true;
+                    }
+                }
+                else if (u.Type.Usage == UnitType.UsagePeasant && !oldEasy) die = true;
+                else if (u.Type.Usage == 18) { if (_rng.Next() > 0.46875 * 1.25) die = true; }   // gc_obj_usage_supermortar
+                else if (u.Type.Usage == 10) { if (_rng.Next() > 0.3125 * 1.25) die = true; }    // gc_obj_usage_cannon
+                else if (u.Type.Usage == 9) { if (_rng.Next() > 0.125 * 1.125) die = true; }     // gc_obj_usage_mortar
+                else if (u.Type.Usage == UnitType.UsagePeasant) { if (_rng.Next() > 0.546875) die = true; }
+            }
+            else if (Player(capturer.Player).IsAi && u.Type.Usage == UnitType.UsagePeasant && !oldEasy) die = true;
+            if (die) { Kill(u); return true; }
+            ChangePlayer(u, capturer.Player);
             return true;
+        }
+
+        /// <summary>
+        /// <c>_misc_ChangePlayer</c>: move counters, farm, upkeep and mine income to the new owner, clear orders, queues and research;
+        /// a captured mine brings its peasants along; a captured unit leaves its squad and stops.
+        /// </summary>
+        private void ChangePlayer(Unit u, int newPlayer)
+        {
+            var oldPlayer = u.Player;
+            if (u.Type.IsBuilding) ReleaseResearch(u);   // old owner's busy flag is cleared before the building changes hands
+            var counted = !u.Type.IsBuilding || u.Built;
+            if (counted) Register(u, -1);
+            u.Player = newPlayer;
+            u.Type = TypeFor(u.Type, newPlayer);
+            if (counted) Register(u, +1);
+            if (u.Type.Usage == 7)   // captured mine: insiders change too and their mine income moves with them
+            {
+                var inside = new List<Unit>();
+                foreach (var v in _units) if (!v.Dead && v.Inside == u) inside.Add(v);
+                foreach (var v in inside)
+                {
+                    Register(v, -1);
+                    v.Player = newPlayer;
+                    v.Type = TypeFor(v.Type, newPlayer);
+                    Register(v, +1);
+                }
+                for (var i = 0; i < PlayerState.Count; i++)
+                {
+                    var amount = (i < u.Type.Produce.Length ? u.Type.Produce[i] : 0) * inside.Count;
+                    Player(oldPlayer).Income[i] -= amount;
+                    Player(newPlayer).Income[i] += amount;
+                }
+            }
+            if (u.Type.IsBuilding)
+            {
+                u.Queue = null; u.TrainProgress = 0;   // shortcut: queued units/research are cleared without refund
+                u.Research = null; u.ResearchProgress = 0; u.ResearchWait = 0;   // ReleaseResearch already cleared the old owner's busy entry
+                u.Target = null; u.AttackDelay = 0;
+            }
+            else
+            {
+                ClearJob(u);
+                LeaveSquad(u);
+                u.Running = false; u.AttackMove = false; u.Stance = -1;
+            }
         }
 
         /// <summary>One living unit of the scan cell that fits, starting at a random one in id order.</summary>
@@ -356,7 +438,16 @@ namespace Hussars.Sim
             }
 
             var w = u.Type.Kills(t.Type.Material) ? PickWeapon(u.Type, dist, t.Type.Mmask) : null;   // bCanTarget
-            if (w == null) { u.Target = null; return; }
+            if (w == null)
+            {
+                // an ordered capturer still walks up to a capturable target it cannot hurt (town centres, guns); the target's capture check takes it
+                if (t.Type.BCapture && u.Type.BCanCapture && !HoldsGround(u))
+                {
+                    if (dist > CaptureRadius * 0.9f) Walk(u, t.X, t.Z, dist - CaptureRadius * 0.9f);
+                    return;
+                }
+                u.Target = null; return;
+            }
             if (dist < w.RangeMin)
             {
                 // _unit_TryAttack, bDistanceTooClose: a unit that may move backs off 3.5 tiles (once it walks or has stood 1.3 s),

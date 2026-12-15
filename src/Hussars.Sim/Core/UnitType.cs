@@ -98,8 +98,18 @@ namespace Hussars.Sim
         public bool IsArcher => Weapons.Any(w => w.Kind == KindArrow);
         /// <summary>Heals wounded friends instead of attacking (priest, pope, mullah, padre).</summary>
         public bool IsHealer => Weapons.Any(w => w.Kind == KindHeal);
-        /// <summary>Soldiers can capture (TObjProp.bcancapture) and protect against capture (bprotector): not buildings, ships, guns or peasants.</summary>
-        public bool CanCapture => !IsBuilding && !Water && !IsGun && Usage != UsagePeasant;
+        /// <summary>TObjProp.bcapture: peasants, guns and most economy buildings can be taken by an enemy soldier (docs/behavior/combat.md "Capture").</summary>
+        public bool BCapture { get; set; }
+        /// <summary>TObjProp.bcancapture: a non-building unit that can capture an enemy target.</summary>
+        public bool BCanCapture { get; set; }
+        /// <summary>TObjProp.bprotector: a non-building unit that keeps a friendly capturable target from being taken.</summary>
+        public bool BProtector { get; set; }
+        /// <summary>TObjProp.bslowdeath: a built building captured from the AI can be left at 1999 hp or less instead of changing owner.</summary>
+        public bool BSlowDeath { get; set; }
+        /// <summary>TObjProp.bartillery: artillery checks for capture every 0.475 s instead of 1.875 s.</summary>
+        public bool BArtillery { get; set; }
+        /// <summary>Short alias for the old sim heuristic: whether this unit can capture.</summary>
+        public bool CanCapture => BCanCapture;
         /// <summary>Guns on the flanks (bshotdirection with bshotleftflank / bshotrightflank): it turns broadside to fire.</summary>
         public bool ShotFlanks { get; set; }
         /// <summary>TObjBase.price by gc_resource_type_*, and costpercent: each one the player has multiplies it by costpercent/100.</summary>
@@ -248,6 +258,11 @@ namespace Hussars.Sim
                 CanKill = List(objProp, "cankill").Cast<object?>().Select(o => o is bool v && v).ToArray(),
                 Weapons = weapons,
                 IsBuilding = Bool(objProp, "bbuilding"),
+                BCapture = Bool(objProp, "bcapture"),
+                BCanCapture = Bool(objProp, "bcancapture"),
+                BProtector = Bool(objProp, "bprotector"),
+                BSlowDeath = Bool(objProp, "bslowdeath"),
+                BArtillery = Bool(objProp, "bartillery"),
                 Water = (int)Num(objProp, "media") == 1,
                 ShotFlanks = Bool(objProp, "bshotdirection") && (Bool(objProp, "bshotleftflank") || Bool(objProp, "bshotrightflank")),
                 Price = Ints(objBase, "price"),
