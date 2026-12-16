@@ -31,7 +31,7 @@ namespace Hussars.Game.Rendering
             sun.type = LightType.Directional;
             sun.color = Sun * Env("HUSSARS_SUNI", 1.5f);   // the lower sun halves the ground's N.L (0.8 -> 0.5); x1.5 brings the ground back to the original's brightness (measured 2026-12-15)
             sun.shadows = LightShadows.Soft;   // the original's shadow edges are soft
-            sun.shadowStrength = Env("HUSSARS_SHADOWSTR", 1f);
+            sun.shadowStrength = Env("HUSSARS_SHADOWSTR", 0.7f);   // the original's shadows are lighter: grass and walls stay readable in them (reference-play-2026-12-16 frames 06, 10)
             sun.transform.rotation = Quaternion.LookRotation(-toward);
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
             RenderSettings.ambientLight = Ambient * Env("HUSSARS_AMBI", 0.85f);
@@ -45,7 +45,10 @@ namespace Hussars.Game.Rendering
         /// <summary>Global post-processing: bloom, contrast 0.95 and vignette as in posteffects.lib, plus a tone-mapper to keep lit textures from clipping.</summary>
         public static void AddPostProcessing(Camera camera, bool winter = false)
         {
-            camera.GetUniversalAdditionalCameraData().renderPostProcessing = true;
+            var data = camera.GetUniversalAdditionalCameraData();
+            data.renderPostProcessing = true;
+            data.antialiasing = AntialiasingMode.SubpixelMorphologicalAntiAliasing;   // smooths thin edges MSAA misses (pike shafts, branches, ring edges)
+            data.antialiasingQuality = AntialiasingQuality.High;
             QualitySettings.anisotropicFiltering = AnisotropicFiltering.ForceEnable;   // ground and walls seen at a grazing angle stay sharp
             var volume = new GameObject("Post-processing").AddComponent<Volume>();
             volume.isGlobal = true;

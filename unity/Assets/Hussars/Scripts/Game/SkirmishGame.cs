@@ -477,6 +477,7 @@ namespace Hussars.Game
                 material.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
                 material.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
                 material.SetFloat("_ZWrite", 0);
+                material.SetFloat("_AlphaToMask", 0);   // blended, not coverage
                 material.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
                 material.SetShaderPassEnabled("ShadowCaster", false);
                 material.SetColor("_GhostMul", valid ? new Color(0.8f, 0.8f, 0.8f) : new Color(0.9f, 0.25f, 0.15f));

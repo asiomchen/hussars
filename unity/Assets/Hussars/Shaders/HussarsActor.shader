@@ -26,6 +26,7 @@ Shader "Hussars/Actor"
         [HideInInspector] _SrcBlend("Src blend", Float) = 1
         [HideInInspector] _DstBlend("Dst blend", Float) = 0
         [HideInInspector] _ZWrite("ZWrite", Float) = 1
+        [HideInInspector] _AlphaToMask("Alpha to coverage (alpha-test materials, needs MSAA)", Float) = 0
     }
     SubShader
     {
@@ -110,6 +111,7 @@ Shader "Hussars/Actor"
             Cull [_Cull]
             Blend [_SrcBlend] [_DstBlend]
             ZWrite [_ZWrite]
+            AlphaToMask [_AlphaToMask]
 
             HLSLPROGRAM
             #pragma vertex vert
@@ -146,7 +148,10 @@ Shader "Hussars/Actor"
                 // Cut-out textures have black RGB under their transparent texels, so mip levels darken (the crops went black at
                 // distance) and lose coverage (sprites thin out). Undo the darkening and boost alpha as the mip level rises.
                 half lod = max(0, CALCULATE_TEXTURE2D_LOD(_BaseMap, sampler_BaseMap, i.uv));
-                clip(saturate(tex.a * (1 + 0.3h * lod)) - _Cutoff);
+                half cover = saturate(tex.a * (1 + 0.3h * lod));
+                // alpha to coverage: the cut-off edge sharpened to about one pixel wide, so MSAA smooths leaf edges instead of a hard stair-step
+                half edge = saturate((cover - _Cutoff) / max(fwidth(cover), 0.0001h) + 0.5h);
+                clip(edge - 0.004h);
                 half3 albedo = lerp(tex.rgb, saturate(tex.rgb / max(tex.a, 0.45h)), saturate(lod));   // floor 0.45, not 0.1: a smaller floor made soft alpha edges (ore plates) glow
             #else
                 half3 albedo = lerp(tex.rgb, tex.rgb * i.playerColor.rgb, tex.a * i.playerColor.a);
@@ -168,6 +173,8 @@ Shader "Hussars/Actor"
                 half pulse = 0.5h + 0.5h * sin(_Time.y * 6.2831853h / max(_GhostAlpha.z, 0.01h));
                 half4 ghost = HussarsFogApply(half4(albedo * light * _GhostMul.rgb + _GhostEmit.rgb, 1), i.posWS);
                 return half4(ghost.rgb, lerp(_GhostAlpha.x, _GhostAlpha.y, pulse));
+            #elif defined(_ALPHATEST_ON)
+                return half4(HussarsFogApply(half4(albedo * light, 1), i.posWS).rgb, edge);
             #else
                 return HussarsFogApply(half4(albedo * light, 1), i.posWS);
             #endif

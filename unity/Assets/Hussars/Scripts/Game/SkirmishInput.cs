@@ -525,7 +525,8 @@ namespace Hussars.Game
             const int segments = 28;
             foreach (var u in _selected)
             {
-                var radius = 0.5f;
+                // small, under the feet: rings of a selected block never overlap in the original (reference-play-2026-12-16 frames 05, 07)
+                var radius = u.Type.Radius + 0.12f;
                 var color = new Color(1, 0.85f, 0.1f, 0.95f);   // yellow in play (seen 2026-12-15), although refunit.prop says white
                 if (u.Type.IsBuilding)
                 {
@@ -535,20 +536,24 @@ namespace Hussars.Game
                     if (u.Type.Mask.Length == 0) foreach (var p in u.Type.BuilderPoints) radius = Mathf.Max(radius, Mathf.Sqrt(p.X * p.X + p.Z * p.Z) + 0.4f);
                     color.a = 0.85f;
                 }
-                const float half = 0.07f;   // SelectionWidth 0.1, a little more for our farther camera
+                // SelectionWidth 0.1: a solid core 0.04 wide with a soft fade of 0.03 each side, so the edge is smooth, not a hard line
+                // a building gets a wide soft band instead, closer to the original's yellow glow on the ground (reference-play-2026-12-15 frame 07)
+                float core = u.Type.IsBuilding ? 0.05f : 0.02f, fade = u.Type.IsBuilding ? 0.35f : 0.03f;
+                var clear = new Color(color.r, color.g, color.b, 0);
+                var radii = new[] { radius - core - fade, radius - core, radius + core, radius + core + fade };
                 var first = _ringVertices.Count;
                 for (var i = 0; i < segments; i++)
                 {
                     var a = i * Mathf.PI * 2 / segments;
                     float c = Mathf.Cos(a), s = Mathf.Sin(a);
-                    foreach (var r in new[] { radius - half, radius + half })
+                    for (var j = 0; j < 4; j++)
                     {
-                        float x = u.X + c * r, z = u.Z + s * r;
+                        float x = u.X + c * radii[j], z = u.Z + s * radii[j];
                         _ringVertices.Add(new Vector3(x, _map.HeightAt(x, z) + 0.06f, z));
-                        _ringColors.Add(color);
+                        _ringColors.Add(j == 0 || j == 3 ? clear : color);
                     }
-                    var k = first + i * 2; var next = first + (i + 1) % segments * 2;
-                    _ringTriangles.AddRange(new[] { k, k + 1, next, next, k + 1, next + 1 });
+                    var k = first + i * 4; var next = first + (i + 1) % segments * 4;
+                    for (var j = 0; j < 3; j++) _ringTriangles.AddRange(new[] { k + j, k + j + 1, next + j, next + j, k + j + 1, next + j + 1 });
                 }
             }
             _ringMesh!.Clear();
