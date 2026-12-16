@@ -40,6 +40,7 @@ __pycache__/
 # Local game data, caches, extracted assets: never commit
 /cache/
 /extracted/
+/tools/original_ai_mod/output/
 *.dds
 *.actor
 *.tlf

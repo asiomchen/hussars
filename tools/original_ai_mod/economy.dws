@@ -1,0 +1,36 @@
+function SkirmishAiSeaMap : Boolean;
+begin
+   case gMap.settings.gen.terraintype of
+      1, 2, 3, 4, 6: Result := true;
+      else Result := false;
+   end;
+end;
+
+function SkirmishAiOpenShore(x, z : Float) : Boolean;
+begin
+   Result := false;
+   var bearing : Integer;
+   for bearing := 0 to 7 do
+   begin
+      var dx : Float = 1;
+      var dy, dz : Float;
+      dz := 0;
+      dy := 0;
+      VectorRotateY(dx, dy, dz, bearing*45);
+      var outerX : Float = x + dx*28;
+      var outerZ : Float = z + dz*28;
+      if (Abs(outerX) < GetMapWidth/2-4) and (Abs(outerZ) < GetMapHeight/2-4) then
+      if (GetMapCollisionTagInRadius(x+dx*8, z+dz*8, 2, true) = gc_collisiontag_water)
+      and (GetMapCollisionTagInRadius(outerX, outerZ, 4, true) = gc_collisiontag_water) then
+      begin
+         var innerZone : Integer = TopologyGetZoneIndex(x+dx*8, z+dz*8);
+         var outerZone : Integer = TopologyGetZoneIndex(outerX, outerZ);
+         if (innerZone >= 0) and (outerZone >= 0) then
+         if (innerZone = outerZone) or (TopologyGetZonesGraphDist(innerZone, outerZone, 12) >= 0) then
+         begin
+            Result := true;
+            exit;
+         end;
+      end;
+   end;
+end;

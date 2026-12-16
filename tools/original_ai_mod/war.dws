@@ -1,0 +1,173 @@
+function SkirmishAiGuardRole(goHnd : Integer) : Integer;
+begin
+   Result := 0;
+   case _unit_GetUsage(goHnd) of
+      gc_obj_usage_lightinfantry: Result := 1;
+      gc_obj_usage_shooter, gc_obj_usage_archer: Result := 2;
+   end;
+end;
+
+procedure SkirmishAiRecruitGuards(plInd : Integer; station : Pointer; var candidates : TIntegerList; var melee, ranged : Integer);
+begin
+   var target : Integer = TAiProtectedBuilding(station).targetHnd;
+   var targetX : Float = GetGameObjectPositionXByHandle(target);
+   var targetZ : Float = GetGameObjectPositionZByHandle(target);
+   var homeIsland : Integer = _misc_GetIsland(targetX, targetZ);
+   var candidateIndex : Integer;
+   gIntegerList.Clear;
+   for candidateIndex := candidates.GetCount-1 downto 0 do
+   begin
+      if (melee >= 24) and (ranged >= 8) then
+      break;
+      var soldier : Integer = candidates.Get(candidateIndex);
+      if soldier <> 0 then
+      begin
+         var unitData : Pointer = _unit_GetTObj(soldier);
+         var role : Integer = SkirmishAiGuardRole(soldier);
+         if (unitData <> nil) and (((role = 1) and (melee < 24)) or ((role = 2) and (ranged < 8))) then
+         if TObj(unitData).bbuilt and (not TObj(unitData).bdead) and (TObj(unitData).squad < 0) then
+         begin
+            var x : Float = GetGameObjectPositionXByHandle(soldier);
+            var z : Float = GetGameObjectPositionZByHandle(soldier);
+            if (Sqr(x-targetX)+Sqr(z-targetZ) <= Sqr(38)) and (_misc_GetIsland(x, z) = homeIsland) then
+            begin
+               candidates.Delete(candidateIndex);
+               gPlayer[plInd].aiData.guards.Add(soldier);
+               TAiProtectedBuilding(station).defenders.Add(soldier);
+               gIntegerList.Add(soldier);
+               if role = 1 then
+               Inc(melee, 1)
+               else
+               Inc(ranged, 1);
+            end;
+         end;
+      end;
+   end;
+   if gIntegerList.GetCount > 0 then
+   _player_OrderUnitsToGuard(GetPlayerHandleByIndex(plInd), gIntegerList, target, true);
+end;
+
+procedure SkirmishAiKeepReserve(plInd : Integer);
+begin
+   var station : Pointer = nil;
+   var bestScore : Float = gc_MaxFloat;
+   var index : Integer;
+   for index := 0 to gPlayer[plInd].aiData.defbuildings.GetCount-1 do
+   begin
+      var building : Pointer = gPlayer[plInd].aiData.defbuildings.Get(index);
+      if building <> nil then
+      begin
+         var handle : Integer = TAiProtectedBuilding(building).targetHnd;
+         if handle <> 0 then
+         begin
+            var data : Pointer = _unit_GetTObj(handle);
+            if (data <> nil) and TObj(data).bbuilt and (not TObj(data).bdead) then
+            if _unit_GetUsage(handle) = gc_obj_usage_center then
+            begin
+               var dx : Float = GetGameObjectPositionXByHandle(handle)-gPlayer[plInd].aiData.centerX;
+               var dz : Float = GetGameObjectPositionZByHandle(handle)-gPlayer[plInd].aiData.centerZ;
+               // Keep the reserve's existing station when a new centre goes up.
+               var score : Float = Sqr(dx)+Sqr(dz);
+               if TAiProtectedBuilding(building).defenders.GetCount > 3 then
+               score := score-Sqr(48);
+               if score < bestScore then
+               begin
+                  bestScore := score;
+                  station := building;
+               end;
+            end;
+         end;
+      end;
+   end;
+   if station = nil then
+   exit;
+
+   var melee, ranged : Integer;
+   melee := 0;
+   ranged := 0;
+   for index := 0 to TAiProtectedBuilding(station).defenders.GetCount-1 do
+   begin
+      var guard : Integer = TAiProtectedBuilding(station).defenders.Get(index);
+      if guard <> 0 then
+      case SkirmishAiGuardRole(guard) of
+         1: Inc(melee, 1);
+         2: Inc(ranged, 1);
+      end;
+   end;
+   var beforeMelee : Integer = melee;
+   var beforeRanged : Integer = ranged;
+   SkirmishAiRecruitGuards(plInd, station, gPlayer[plInd].aiData.defenders, melee, ranged);
+   SkirmishAiRecruitGuards(plInd, station, gPlayer[plInd].aiData.freewarriors, melee, ranged);
+   SkirmishAiRecruitGuards(plInd, station, gPlayer[plInd].aiData.agressors, melee, ranged);
+   if ((beforeMelee < 12) and (melee >= 12)) or ((beforeMelee < 24) and (melee >= 24))
+   or ((beforeRanged < 8) and (ranged >= 8)) then
+   Log('SKIRMISH AI reserve player='+IntToStr(plInd)+' melee='+IntToStr(melee)+' ranged='+IntToStr(ranged));
+end;
+
+function SkirmishAiCanGroupShips(army, other : Pointer) : Boolean;
+begin
+   Result := (TArmy(army).fSpec = TArmy(other).fSpec);
+   if SkirmishAiEnabled then
+   Result := _ai_IsWaterArmy(other)
+      and (TArmy(army).fSpec <> gc_ai_armyspec_transport)
+      and (TArmy(other).fSpec <> gc_ai_armyspec_transport)
+      and (TArmy(army).fSquadList.GetCount + TArmy(other).fSquadList.GetCount <= 5);
+end;
+
+function SkirmishAiFleetStation(plInd, myZone : Integer) : Integer;
+begin
+   Result := -1;
+   if myZone < 0 then
+   exit;
+   var closest : Integer = gc_MaxInt;
+   var index : Integer;
+   for index := 0 to gPlayer[plInd].lists.ports.GetCount-1 do
+   begin
+      var port : Integer = gPlayer[plInd].lists.ports.Get(index);
+      if port <> 0 then
+      begin
+         var portData : Pointer = _unit_GetTObj(port);
+         if (portData <> nil) and TObj(portData).bbuilt and (not TObj(portData).bdead) then
+         begin
+            var launchX, launchZ : Float;
+            if _misc_GetPortResourcePoint(port, launchX, launchZ, true) then
+            begin
+               var launchZone : Integer = TopologyGetZoneIndex(launchX, launchZ);
+               if launchZone >= 0 then
+               begin
+                  var distance : Integer = 0;
+                  if launchZone <> myZone then
+                  distance := TopologyGetZonesGraphDist(myZone, launchZone, 48);
+                  if (distance >= 0) and (distance < closest) then
+                  begin
+                     var dx : Float = launchX-GetGameObjectPositionXByHandle(port);
+                     var dz : Float = launchZ-GetGameObjectPositionZByHandle(port);
+                     var length : Float = Sqrt(Sqr(dx)+Sqr(dz));
+                     if length > 0.1 then
+                     begin
+                        var reach : Integer;
+                        for reach := 3 downto 1 do
+                        begin
+                           var px : Float = launchX+dx/length*reach*10;
+                           var pz : Float = launchZ+dz/length*reach*10;
+                           if (Abs(px) < GetMapWidth/2-4) and (Abs(pz) < GetMapHeight/2-4) then
+                           if GetMapCollisionTagInRadius(px, pz, 4, true) = gc_collisiontag_water then
+                           begin
+                              var zone : Integer = TopologyGetZoneIndex(px, pz);
+                              if (zone >= 0) and (zone <> launchZone) then
+                              if TopologyGetZonesGraphDist(launchZone, zone, 12) >= 0 then
+                              begin
+                                 Result := zone;
+                                 closest := distance;
+                                 break;
+                              end;
+                           end;
+                        end;
+                     end;
+                  end;
+               end;
+            end;
+         end;
+      end;
+   end;
+end;
