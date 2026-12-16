@@ -15,9 +15,12 @@ namespace Hussars.Game
 {
     /// <summary>
     /// The player's hands in a skirmish (PLAN R1): click or drag a box to select your units and buildings; right-click to order: the ground is a move
-    /// (Ctrl: attack-move), an enemy is an attack, a tree, stone or field is gathering, an unfinished or damaged building of yours is help with building or repair, a mine of
-    /// yours is going in; with only buildings selected it sets their rally point. With peasants selected the panel lists the buildings to place; with a building selected it lists what it trains and researches.
-    /// S stops, Space pauses, + and - change the speed, Esc cancels placing, 0-9 are control groups (Ctrl sets, Shift adds), Ctrl+P or ` (or the button under the population) selects the idle peasants. A lone officer's panel forms a squad of nearby soldiers (with a drummer); J, K and L set line, column and square; clicking a squad member selects the squad and squads move as a block. Everything goes through <see cref="SkirmishSession"/>'s commands.
+    /// (Ctrl or armed A: attack-move), an enemy is an attack, a tree, stone or field is gathering, an unfinished or damaged building of yours is help with building or repair, a mine of
+    /// yours is going in; with only buildings selected it sets their rally point. Shift while ordering queues the order behind the current one.
+    /// A arms attack-move, R attack-ground (attack point), G guard (click a friendly unit), P patrol (click the ground); RMB cancels the mode and Esc clears modes and placing.
+    /// With peasants selected the panel lists the buildings to place; with a building selected it lists what it trains and researches.
+    /// S stands ground, C cancels it, Ctrl+S stops, Pause / Ctrl+Shift+P pauses, Space centres on the selection, + and - change the speed,
+    /// 0-9 are control groups (Ctrl sets, Shift adds), Ctrl+P or ` (or the button under the population) selects the idle peasants. A lone officer's panel forms a squad of nearby soldiers (with a drummer); J, K and L set line, column and square; clicking a squad member selects the squad and squads move as a block. Everything goes through <see cref="SkirmishSession"/>'s commands.
     /// </summary>
     public sealed class SkirmishInput : MonoBehaviour
     {
@@ -41,6 +44,10 @@ namespace Hussars.Game
         private Vector2 _dragStart;
         private bool _dragging;
         private UnitType? _placing;
+        private enum InputMode { None, AttackMove, AttackGround, Guard, Patrol }
+        private InputMode _mode;
+        /// <summary>True while an order mode is armed (A attack-move, R attack-ground, G guard, P patrol).</summary>
+        public bool HasOrderMode => _mode != InputMode.None;
         private Rect _panel;
         private Texture2D _white = null!;
         private GUIStyle _label = null!, _button = null!;
@@ -128,6 +135,8 @@ namespace Hussars.Game
         {
             if (overPanel || _dragging) { SetCursor("crDefault"); return; }
             if (_placing != null) { SetCursor(GhostOnMap && !GhostValid ? "crDefault" : "crConstruct"); return; }
+            if (_mode == InputMode.AttackMove || _mode == InputMode.AttackGround) { SetCursor("crAttack"); return; }
+            if (_mode != InputMode.None) { SetCursor("crDefault"); return; }
             var mobile = _selected.Where(u => !u.Type.IsBuilding).ToList();
             var peasants = mobile.Where(u => u.Type.Usage == UnitType.UsagePeasant).ToList();
             if (peasants.Count > 0 && Ground(mouse, out var gx, out var gz))
@@ -265,7 +274,7 @@ namespace Hussars.Game
             var shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
             var ctrl = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
 
-            if (Input.GetKeyDown(KeyCode.Escape)) _placing = null;
+            if (Input.GetKeyDown(KeyCode.Escape)) { _placing = null; _mode = InputMode.None; }
             if (_placing != null && !overPanel && Ground(mouse, out var gx0, out var gz0))
             {
                 _ghostCheck = _game.CheckPlacement(_placing, gx0, gz0);
@@ -275,7 +284,13 @@ namespace Hussars.Game
                 GhostReason = _ghostCheck.Reason;
             }
             else { GhostOnMap = false; GhostValid = false; GhostReason = ""; }
-            if (Input.GetKeyDown(KeyCode.Space)) _game.Paused = !_game.Paused;
+            // the original: Pause / Ctrl+Shift+P toggles pause, Space centres on the selection (docs/ui/input.md)
+            if (Input.GetKeyDown(KeyCode.Pause) || (ctrl && shift && Input.GetKeyDown(KeyCode.P))) _game.Paused = !_game.Paused;
+            if (Input.GetKeyDown(KeyCode.Space) && _selected.Count > 0)
+            {
+                var rig = GetComponent<RtsCameraController>();
+                if (rig != null) CentreOn(rig, _selected);
+            }
             if (Input.GetKeyDown(KeyCode.Equals) || Input.GetKeyDown(KeyCode.KeypadPlus)) _game.Speed = Mathf.Min(16, _game.Speed * 2);
             if (Input.GetKeyDown(KeyCode.Minus) || Input.GetKeyDown(KeyCode.KeypadMinus)) _game.Speed = Mathf.Max(0.25f, _game.Speed / 2);
             // the original: S stand ground, C cancel it, Ctrl+S stop, F fill squad (docs/ui/input.md)
@@ -290,23 +305,52 @@ namespace Hussars.Game
             if (!ctrl && Input.GetKeyDown(KeyCode.J)) ChooseFormation(0);
             if (!ctrl && Input.GetKeyDown(KeyCode.K)) ChooseFormation(1);
             if (!ctrl && Input.GetKeyDown(KeyCode.L)) ChooseFormation(2);
-            if ((ctrl && Input.GetKeyDown(KeyCode.P)) || (!ctrl && Input.GetKeyDown(KeyCode.BackQuote)) || (overIdle && Input.GetMouseButtonDown(0))) SelectIdlePeasants();
+            if ((ctrl && !shift && Input.GetKeyDown(KeyCode.P)) || (!ctrl && Input.GetKeyDown(KeyCode.BackQuote)) || (overIdle && Input.GetMouseButtonDown(0))) SelectIdlePeasants();
+            if (!ctrl && !alt)
+            {
+                // order modes: A attack-move, R attack-ground (attack point), P patrol, G guard; G again cancels guard
+                // shortcut: plain keys on any selection; no panel-mode gating or bartprepare check for R (any projectile unit fires at the point, others attack-move)
+                if (Input.GetKeyDown(KeyCode.A)) _mode = _mode == InputMode.AttackMove ? InputMode.None : InputMode.AttackMove;
+                else if (Input.GetKeyDown(KeyCode.R)) _mode = _mode == InputMode.AttackGround ? InputMode.None : InputMode.AttackGround;
+                else if (Input.GetKeyDown(KeyCode.P)) _mode = _mode == InputMode.Patrol ? InputMode.None : InputMode.Patrol;
+                else if (Input.GetKeyDown(KeyCode.G))
+                {
+                    if (_mode == InputMode.Guard) _mode = InputMode.None;
+                    else if (_selected.Any(u => u.IsGuarding)) { _mode = InputMode.None; _game.Stop(_selected); }
+                    else if (_selected.Any(u => !u.Type.IsBuilding)) _mode = InputMode.Guard;
+                }
+            }
 
             if (Input.GetMouseButtonDown(0) && !alt && !overPanel)
             {
                 if (_placing != null) { PlaceAt(mouse, shift); return; }
+                if (_mode == InputMode.AttackMove) _mode = InputMode.None;   // original: LMB down clears attack mode
                 _dragStart = mouse; _dragging = true;
             }
             if (_dragging && Input.GetMouseButtonUp(0))
             {
                 _dragging = false;
-                if ((mouse - _dragStart).magnitude < DragThreshold) Click(mouse, shift);
-                else Box(Rect.MinMaxRect(Mathf.Min(_dragStart.x, mouse.x), Mathf.Min(_dragStart.y, mouse.y), Mathf.Max(_dragStart.x, mouse.x), Mathf.Max(_dragStart.y, mouse.y)), shift);
+                if ((mouse - _dragStart).magnitude < DragThreshold)
+                {
+                    if (_mode != InputMode.None) ModeClick(mouse, shift);
+                    else Click(mouse, shift);
+                }
+                else
+                {
+                    Box(Rect.MinMaxRect(Mathf.Min(_dragStart.x, mouse.x), Mathf.Min(_dragStart.y, mouse.y), Mathf.Max(_dragStart.x, mouse.x), Mathf.Max(_dragStart.y, mouse.y)), shift);
+                    _mode = InputMode.None;
+                }
             }
             if (Input.GetMouseButtonDown(1) && !overPanel)
             {
                 if (_placing != null) _placing = null;
-                else Order(mouse, ctrl);
+                else if (_mode == InputMode.Guard || _mode == InputMode.Patrol || _mode == InputMode.AttackGround) _mode = InputMode.None;   // original RMB cancels these modes
+                else
+                {
+                    var attackMove = ctrl || _mode == InputMode.AttackMove;
+                    if (_mode == InputMode.AttackMove) _mode = InputMode.None;
+                    Order(mouse, attackMove, shift);
+                }
             }
             UpdateCursor(mouse, overPanel);
         }
@@ -429,7 +473,7 @@ namespace Hussars.Game
 
         // ---- orders ----
 
-        private void Order(Vector2 pixel, bool attackMove)
+        private void Order(Vector2 pixel, bool attackMove, bool queue)
         {
             var mobile = _selected.Where(u => !u.Type.IsBuilding).ToList();
             if (mobile.Count == 0)
@@ -441,12 +485,12 @@ namespace Hussars.Game
             }
             var peasants = mobile.Where(u => u.Type.Usage == UnitType.UsagePeasant).ToList();
             var enemy = Pick(pixel, u => u.Player >= 0 && !_game.World.AreAllies(u.Player, Human));
-            if (enemy != null) { _game.Attack(mobile, enemy); Audio?.PlayAck(mobile[0].Type); Marker(enemy.X, enemy.Z, true); return; }
+            if (enemy != null) { _game.Attack(mobile, enemy, queue); Audio?.PlayAck(mobile[0].Type); Marker(enemy.X, enemy.Z, true); return; }
             var own = Pick(pixel, u => u.Player == Human && u.Type.IsBuilding);
             if (own != null && peasants.Count > 0)
             {
-                if (!own.Built || own.Hp < own.Type.MaxHp) { _game.Help(peasants, own); return; }
-                if (own.Type.Usage == 7) { _game.Enter(peasants, own); return; }   // gc_obj_usage_mine
+                if (!own.Built || own.Hp < own.Type.MaxHp) { _game.Help(peasants, own, queue); return; }
+                if (own.Type.Usage == 7) { _game.Enter(peasants, own, queue); return; }   // gc_obj_usage_mine
             }
             if (!Ground(pixel, out var x, out var z)) return;
             if (peasants.Count > 0)
@@ -461,16 +505,37 @@ namespace Hussars.Game
                 }
                 if (node != null)
                 {
-                    _game.Gather(peasants, node);
+                    _game.Gather(peasants, node, queue);
                     Audio?.PlayAck(peasants[0].Type);
                     var rest = mobile.Except(peasants).ToList();
-                    if (rest.Count > 0) { _game.Move(rest, x, z, attackMove); Marker(x, z, attackMove); }
+                    if (rest.Count > 0) { _game.Move(rest, x, z, attackMove, queue); Marker(x, z, attackMove); }
                     return;
                 }
             }
-            _game.Move(mobile, x, z, attackMove);
+            _game.Move(mobile, x, z, attackMove, queue);
             Audio?.PlayAck(mobile[0].Type);
             Marker(x, z, attackMove);
+        }
+
+        /// <summary>Click of an armed order mode (guard on a friendly unit, patrol or attack-ground on the ground); the mode turns off.</summary>
+        private void ModeClick(Vector2 pixel, bool queue)
+        {
+            var mode = _mode;
+            _mode = InputMode.None;
+            var mobile = _selected.Where(u => !u.Type.IsBuilding && u.Player == Human && !u.Dead).ToList();
+            if (mobile.Count == 0) return;
+            if (mode == InputMode.Guard)
+            {
+                var target = Pick(pixel, u => u.Player >= 0 && _game.World.AreAllies(u.Player, Human) && !u.Type.IsBuilding);
+                if (target == null) return;
+                _game.Guard(mobile, target, queue);
+                Audio?.PlayAck(mobile[0].Type);
+                Marker(target.X, target.Z, false);
+                return;
+            }
+            if (!Ground(pixel, out var x, out var z)) return;
+            if (mode == InputMode.Patrol) { _game.Patrol(mobile, x, z, queue); Audio?.PlayAck(mobile[0].Type); Marker(x, z, false); }
+            else if (mode == InputMode.AttackGround) { _game.AttackGround(mobile, x, z, queue); Audio?.PlayAck(mobile[0].Type); Marker(x, z, true); }
         }
 
         private readonly List<(float X, float Z, bool Attack, float Start)> _markers = new List<(float, float, bool, float)>();

@@ -102,6 +102,8 @@ Detailed rules and coordinates are in `docs/ui/unitpanel.md`.
 
 ## Implementation impact
 
+Update 2026-12-16: `Rendering/Hud.cs` and new `Rendering/HudArt.cs` now draw the original `resourcepanel.background` (tex03 386,183 1159x58), baked medallions/text with the original serif13 atlas (`reffontserif.lib` / `font.serif.13.bmp`), `icons.nofarm` + sans12 population text, and `btn.menu.normal/hover/pressed` art with working click handling. They keep the worker counts and net `/m` income deltas. `EndGameScreen.cs` now draws the original end-game dialog/statistics flow, and `SkirmishGame` draws damaged health bars. Still IMGUI/flat: selection panel, event log, clock/speed text, idle-mine button, tooltips, exact DPI >2520 handling.
+
 Read: `unity/Assets/Hussars/Scripts/Game/SkirmishInput.cs` (`DrawPanel`, `DrawStats`, `OnGUI`, `Price`, `Text`), `Game/SkirmishGame.cs` (`UpdateHud`, `OnGUI`), `Rendering/Hud.cs` (`OnGUI`, `DrawSelectionPanel`), `Game/UiIcons.cs`.
 
 | Area | Present | Missing / wrong vs original |

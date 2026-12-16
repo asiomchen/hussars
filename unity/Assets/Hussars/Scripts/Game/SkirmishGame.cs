@@ -348,7 +348,7 @@ namespace Hussars.Game
             else
             {
                 if (!_menu && _game.State != SkirmishState.Playing && !_endDialogShown) { _endDialogShown = true; ShowEndDialog(); }
-                else if (Input.GetKeyDown(KeyCode.F10) || (Input.GetKeyDown(KeyCode.Escape) && (_menu || !_wasPlacing))) ToggleMenu();
+                else if (Input.GetKeyDown(KeyCode.F10) || (Input.GetKeyDown(KeyCode.Escape) && (_menu || (!_wasPlacing && !_wasMode)))) ToggleMenu();
             }
             if (!_menu && _game.State == SkirmishState.Playing && Input.GetKeyDown(KeyCode.F5)) QuickSave("quicksave");
             UpdateAutoSave();
@@ -684,11 +684,16 @@ namespace Hussars.Game
                 }
         }
 
-        private void LateUpdate() => _wasPlacing = _input != null && _input.Placing != null;
+        private void LateUpdate()
+        {
+            _wasPlacing = _input != null && _input.Placing != null;
+            _wasMode = _input != null && _input.HasOrderMode;
+        }
 
         // scripted runs: HUSSARS_AUTO="<seconds after the game started>:<op>;..." with op gather | move=<dx>,<dz> (all own peasants, from the start) | menu | savemenu | loadmenu | save=<name> | load | exit | surrender | build=<sid|cen|mill|house> | select=<sid|cen|mill|house> | shot=<file>
         // end screen debug: endstats (open Statistics, paused) | endspec (Backspace / Back to game: close the end screen to spectator) | score (log every player's score/population/stats)
         // scripted feedback checks: attack=<sid> (spawn an enemy near the start and attack it) | hurt (damage one own built building, spawning a house if none stands, and one own unit)
+        // order feedback: attackground=<dx>,<dz> (attack-ground mark at start+dx,dz) | patrol=<dx>,<dz> | guard (guard the first own mobile unit with the rest) | queuedmove=<dx>,<dz> (move 35% there, Shift-queued move to start+dx,dz, two marks); all take the current selection or every own mobile unit
         private static readonly HashSet<string> AutoDone = new HashSet<string>();   // each step runs once per process, also across scene reloads
         private string[]? _auto;
         private float _autoStart;
@@ -746,6 +751,36 @@ namespace Hussars.Game
                         var own = _game.World.Units.Where(u => u.Player == _game.Human && !u.Dead && !u.Type.IsBuilding).ToList();
                         _game.Attack(own, enemy);
                         _input.Marker(spawnAt.x, spawnAt.y, true);
+                    }
+                }
+                else if (op.StartsWith("attackground=", StringComparison.Ordinal) || op.StartsWith("patrol=", StringComparison.Ordinal) || op.StartsWith("queuedmove=", StringComparison.Ordinal))
+                {
+                    var d = op.Substring(op.IndexOf('=') + 1).Split(',');
+                    var (sx, sz) = _game.Map.Starts[_game.Human];
+                    float dx = float.Parse(d[0], System.Globalization.CultureInfo.InvariantCulture), dz = float.Parse(d[1], System.Globalization.CultureInfo.InvariantCulture);
+                    var own = AutoOrderUnits();
+                    if (own.Count > 0)
+                    {
+                        if (op.StartsWith("attackground=", StringComparison.Ordinal)) { _game.AttackGround(own, sx + dx, sz + dz); _input.Marker(sx + dx, sz + dz, true); }
+                        else if (op.StartsWith("patrol=", StringComparison.Ordinal)) { _game.Patrol(own, sx + dx, sz + dz); _input.Marker(sx + dx, sz + dz, false); }
+                        else
+                        {
+                            _game.Move(own, sx + dx * 0.35f, sz + dz * 0.35f);
+                            _game.Move(own, sx + dx, sz + dz, false, true);
+                            _input.Marker(sx + dx * 0.35f, sz + dz * 0.35f, false);
+                            _input.Marker(sx + dx, sz + dz, false);
+                        }
+                    }
+                }
+                else if (op == "guard")
+                {
+                    var own = AutoOrderUnits();
+                    var target = own.FirstOrDefault();
+                    if (target != null)
+                    {
+                        var guards = _game.World.Units.Where(u => u.Player == _game.Human && !u.Dead && !u.Type.IsBuilding && u != target).ToList();
+                        _game.Guard(guards, target);
+                        _input.Marker(target.X, target.Z, false);
                     }
                 }
                 else if (op == "hurt")
@@ -820,6 +855,14 @@ namespace Hussars.Game
             }
         }
 
+        /// <summary>Selected own mobile units if any, else every own mobile unit (HUSSARS_AUTO order ops).</summary>
+        private List<Unit> AutoOrderUnits()
+        {
+            var selected = _input.Selected.Where(u => u.Player == _game.Human && !u.Dead && !u.Type.IsBuilding).ToList();
+            if (selected.Count > 0) return selected;
+            return _game.World.Units.Where(u => u.Player == _game.Human && !u.Dead && !u.Type.IsBuilding).ToList();
+        }
+
         /// <summary>Scripted feedback checks only: force damage through the sim's internal Hp setter.</summary>
         private static void SetHp(Unit u, int hp)
         {
@@ -863,7 +906,7 @@ namespace Hussars.Game
 
         // ---- the game menu (docs/ui/screens.md): Esc or F10, pauses the game
 
-        private bool _menu, _pausedBefore, _wasPlacing, _confirmExit, _confirmSurrender, _confirmSave;
+        private bool _menu, _pausedBefore, _wasPlacing, _wasMode, _confirmExit, _confirmSurrender, _confirmSave;
         private int _menuPage;
         private string _saveName = "", _menuNote = "";
         private Vector2 _menuScroll;

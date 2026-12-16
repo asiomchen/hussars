@@ -44,6 +44,8 @@ namespace Hussars.AI
             Map(AiRole.Musketeer17, ShootInfantry); Map(AiRole.Musketeer18, ShootInfantry);
             Map(AiRole.Reitar, FastHorse); Map(AiRole.Hussar, FastHorse); Map(AiRole.Dragoon17, FastHorse); Map(AiRole.Dragoon18, FastHorse);
             Map(AiRole.Cuirassier, HardHorse); Map(AiRole.Grenadier, Grenadier); Map(AiRole.Archer, ArcherInfantry);
+            Map(AiRole.UniqInf17, LightInfantry); Map(AiRole.UniqInf18, ShootInfantry);
+            Map(AiRole.UniqCav17, FastHorse); Map(AiRole.UniqCav18, HardHorse);
             Map(AiRole.Cannon, Cannon); Map(AiRole.Howitzer, Cannon); Map(AiRole.Mortar, Mortar);
             void Pair(int officerRole, int drummerRole)
             {

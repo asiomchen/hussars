@@ -383,16 +383,18 @@ namespace Hussars.Skirmish
 
         private IEnumerable<Unit> Mine(IEnumerable<Unit> units) => units.Where(u => u.Player == Human && !u.Dead && !u.Type.IsBuilding);
 
-        public void Move(IEnumerable<Unit> units, float x, float z, bool attackMove = false)
+        public void Move(IEnumerable<Unit> units, float x, float z, bool attackMove = false, bool queue = false)
         {
             var list = Mine(units).ToList();
-            Record('M', list, F(x) + "|" + F(z) + "|" + (attackMove ? 1 : 0));
+            Record('M', list, F(x) + "|" + F(z) + "|" + (attackMove ? 1 : 0) + "|" + (queue ? 1 : 0));
             // a squad keeps its formation and turns to face the way it goes (WriteMove with the squad's slots).
             // shortcut: several squads sent together stack on the same point; the original's stretch brush lines them up side by side
             foreach (var sq in list.Where(u => u.Squad != null).Select(u => u.Squad!).Distinct().ToList())
             {
                 float dx = x - sq.X, dz = z - sq.Z;
-                World.MoveSquad(sq, x, z, dx * dx + dz * dz > 0.25f ? (float)Math.Atan2(dz, dx) : sq.Facing, attackMove);
+                var facing = dx * dx + dz * dz > 0.25f ? (float)Math.Atan2(dz, dx) : sq.Facing;
+                if (queue) World.QueueSquadMove(sq, x, z, facing, attackMove);
+                else World.MoveSquad(sq, x, z, facing, attackMove);
             }
             list = list.Where(u => u.Squad == null).ToList();
             for (var i = 0; i < list.Count; i++)
@@ -400,25 +402,25 @@ namespace Hussars.Skirmish
                 // a loose block around the click, so the men do not all aim at one point
                 var ring = (int)Math.Ceiling(Math.Sqrt(list.Count));
                 float ox = (i % ring - (ring - 1) / 2f) * 0.8f, oz = (i / ring - (ring - 1) / 2f) * 0.8f;
-                World.Order(list[i], x + ox, z + oz, attackMove);
+                World.OrderMove(list[i], x + ox, z + oz, attackMove, queue);
             }
         }
 
-        public void Attack(IEnumerable<Unit> units, Unit target)
+        public void Attack(IEnumerable<Unit> units, Unit target, bool queue = false)
         {
             if (target.Dead || World.AreAllies(target.Player, Human) || World.IsPeace) return;
             var list = Mine(units).ToList();
-            Record('A', list, target.Id.ToString());
-            foreach (var u in list) World.Attack(u, target);
+            Record('A', list, target.Id + "|" + (queue ? 1 : 0));
+            foreach (var u in list) World.OrderAttack(u, target, queue);
         }
 
-        public void Gather(IEnumerable<Unit> units, ResourceNode node)
+        public void Gather(IEnumerable<Unit> units, ResourceNode node, bool queue = false)
         {
             var list = Mine(units).Where(u => u.Type.Usage == UnitType.UsagePeasant).ToList();
             var at = 0;
             while (at < World.Resources.Count && World.Resources[at] != node) at++;
-            Record('G', list, at.ToString());
-            foreach (var u in list) World.Gather(u, node);
+            Record('G', list, at + "|" + (queue ? 1 : 0));
+            foreach (var u in list) World.OrderGather(u, node, queue);
         }
 
         // ---- building placement (docs/behavior/buildings.md "Placement constraints")
@@ -532,32 +534,32 @@ namespace Hussars.Skirmish
         }
 
         /// <summary>Marks a foundation where the click is (snapped and validated) and sends the selected peasants to build it; null when invalid or unaffordable.</summary>
-        public Unit? Build(string sid, float x, float z, IEnumerable<Unit> builders)
+        public Unit? Build(string sid, float x, float z, IEnumerable<Unit> builders, bool queue = false)
         {
             var type = Types.Get(sid);
             if (!type.IsBuilding) return null;
             var crew = Mine(builders).ToList();
-            Record('B', crew, sid + "|" + F(x) + "|" + F(z));
+            Record('B', crew, sid + "|" + F(x) + "|" + F(z) + "|" + (queue ? 1 : 0));
             builders = crew;
             var check = CheckPlacement(type, x, z);
             if (!check.Valid) return null;
             var site = World.Found(type, Human, check.X, check.Z);
             if (site == null) return null;
             World.ClearWood(type, check.X, check.Z);
-            foreach (var u in Mine(builders).Where(u => u.Type.Usage == UnitType.UsagePeasant)) World.Build(u, site);
+            foreach (var u in Mine(builders).Where(u => u.Type.Usage == UnitType.UsagePeasant)) World.OrderBuild(u, site, queue);
             return site;
         }
 
         /// <summary>Sends peasants to help finish a foundation or repair a finished, damaged building (right-click with peasants selected).</summary>
-        public void Help(IEnumerable<Unit> builders, Unit site)
+        public void Help(IEnumerable<Unit> builders, Unit site, bool queue = false)
         {
             if (site.Player != Human || site.Dead || (site.Built && site.Hp >= site.Type.MaxHp)) return;
             var crew = Mine(builders).Where(u => u.Type.Usage == UnitType.UsagePeasant).ToList();
-            Record('H', crew, site.Id.ToString());
+            Record('H', crew, site.Id + "|" + (queue ? 1 : 0));
             foreach (var u in crew)
             {
-                if (site.Built) World.Repair(u, site);
-                else World.Build(u, site);
+                if (site.Built) World.OrderRepair(u, site, queue);
+                else World.OrderBuild(u, site, queue);
             }
         }
 
@@ -713,12 +715,12 @@ namespace Hussars.Skirmish
         }
 
         /// <summary>Sends peasants into a built mine of yours (gotomine; gc_obj_usage_mine = 7).</summary>
-        public void Enter(IEnumerable<Unit> peasants, Unit mine)
+        public void Enter(IEnumerable<Unit> peasants, Unit mine, bool queue = false)
         {
             if (mine.Player != Human || mine.Dead || !mine.Built || mine.Type.Usage != 7) return;
             var crew = Mine(peasants).Where(u => u.Type.Usage == UnitType.UsagePeasant).ToList();
-            Record('E', crew, mine.Id.ToString());
-            foreach (var u in crew) World.Enter(u, mine);
+            Record('E', crew, mine.Id + "|" + (queue ? 1 : 0));
+            foreach (var u in crew) World.OrderEnter(u, mine, queue);
         }
 
         public bool Train(Unit building, string sid)
@@ -751,11 +753,39 @@ namespace Hussars.Skirmish
             foreach (var b in list) World.SetRally(b, x, z);
         }
 
+        /// <summary>Ctrl+S / _unit_Stop: clears orders, queue and target so the units stand idle where they are.</summary>
+        // shortcut: squads stop member by member without the script's re-form at their centre (player.script _player_StopSelectedUnits)
         public void Stop(IEnumerable<Unit> units)
         {
             var list = Mine(units).ToList();
             Record('S', list, "");
-            foreach (var u in list) World.Order(u, u.X, u.Z);
+            foreach (var u in list) World.Stop(u);
+        }
+
+        /// <summary>G then click a friendly unit (gc_MaxGuardOrderCount = 2): up to two nearest selected mobile units guard it.</summary>
+        public void Guard(IEnumerable<Unit> units, Unit target, bool queue = false)
+        {
+            if (target.Dead || target.Type.IsBuilding || !World.AreAllies(target.Player, Human)) return;
+            var list = Mine(units).Where(u => u != target).OrderBy(u => Dist2(u, target)).ThenBy(u => u.Id).Take(2).ToList();
+            if (list.Count == 0) return;
+            Record('Z', list, target.Id + "|" + (queue ? 1 : 0));
+            foreach (var u in list) World.OrderGuard(u, target, queue);
+        }
+
+        /// <summary>Patrol order (two-point patrol from where the unit stands to (x, z) and back).</summary>
+        public void Patrol(IEnumerable<Unit> units, float x, float z, bool queue = false)
+        {
+            var list = Mine(units).ToList();
+            Record('V', list, F(x) + "|" + F(z) + "|" + (queue ? 1 : 0));
+            foreach (var u in list) World.OrderPatrol(u, x, z, queue);
+        }
+
+        /// <summary>Attack-ground / attack-point: fire at a ground point, engaging enemies on the way (original unit|attackpoint).</summary>
+        public void AttackGround(IEnumerable<Unit> units, float x, float z, bool queue = false)
+        {
+            var list = Mine(units).ToList();
+            Record('N', list, F(x) + "|" + F(z) + "|" + (queue ? 1 : 0));
+            foreach (var u in list) World.OrderAttackGround(u, x, z, queue);
         }
 
         // ---- saving: every order of the human, with the tick it was given at (see SkirmishSave)
@@ -779,14 +809,18 @@ namespace Hussars.Skirmish
             if (int.Parse(f[0]) > tick) return false;
             var units = f[2].Length == 0 ? new List<Unit>() : f[2].Split(',').Select(i => World.Units[int.Parse(i)]).ToList();
             float X(int i) => float.Parse(f[i], System.Globalization.CultureInfo.InvariantCulture);
+            bool Q(int i) => f.Length > i && f[i] == "1";
             switch (f[1][0])
             {
-                case 'M': Move(units, X(3), X(4), f[5] == "1"); break;
-                case 'A': Attack(units, World.Units[int.Parse(f[3])]); break;
-                case 'G': Gather(units, World.Resources[int.Parse(f[3])]); break;
-                case 'B': Build(f[3], X(4), X(5), units); break;
-                case 'H': Help(units, World.Units[int.Parse(f[3])]); break;
-                case 'E': Enter(units, World.Units[int.Parse(f[3])]); break;
+                case 'M': Move(units, X(3), X(4), f[5] == "1", Q(6)); break;
+                case 'A': Attack(units, World.Units[int.Parse(f[3])], Q(4)); break;
+                case 'G': Gather(units, World.Resources[int.Parse(f[3])], Q(4)); break;
+                case 'B': Build(f[3], X(4), X(5), units, Q(6)); break;
+                case 'H': Help(units, World.Units[int.Parse(f[3])], Q(4)); break;
+                case 'E': Enter(units, World.Units[int.Parse(f[3])], Q(4)); break;
+                case 'Z': Guard(units, World.Units[int.Parse(f[3])], Q(4)); break;
+                case 'V': Patrol(units, X(3), X(4), Q(5)); break;
+                case 'N': AttackGround(units, X(3), X(4), Q(5)); break;
                 case 'Q': FormSquad(units[0], f[3], int.Parse(f[4]), int.Parse(f[5])); break;
                 case 'J': SetFormation(units, int.Parse(f[3])); break;
                 case 'D': StandGround(units, f[3] == "1"); break;

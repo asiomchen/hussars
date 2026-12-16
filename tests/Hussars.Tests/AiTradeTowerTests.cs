@@ -313,11 +313,12 @@ namespace Hussars.Tests
             Assert.Equal(200000, pl.MarketSold[PlayerState.Food]);
             Assert.True(pl.Res[PlayerState.Gold] > 1000);
 
-            // non-Ukraine only: Ukraine keeps its stone
+            // non-Ukraine reserve sale only; Ukraine still has its own upgrade trades (see AiEconomyDepthTests)
             (_, ai, pl) = TradeAi("ukr", 0);
             pl.Res[PlayerState.Stone] = 300000;
             pl.Res[PlayerState.Gold] = 1000;
             pl.Res[PlayerState.Food] = 10000;
+            pl.UpgradesDone.Add("ukrbla.3"); pl.UpgradesDone.Add("ukrbla.5");
             ai.Think();
             Assert.Equal(0, pl.MarketSold[PlayerState.Stone]);
         }

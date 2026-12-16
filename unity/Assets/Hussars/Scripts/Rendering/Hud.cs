@@ -1,5 +1,7 @@
 #nullable enable
+using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using Hussars.Game;
 using UnityEngine;
@@ -8,9 +10,8 @@ namespace Hussars.Game.Rendering
 {
     /// <summary>
     /// The in-game overlay, laid out like the original's: resource bar at the top centre, population at the top left, a menu button at
-    /// the top right, the selection panel at the bottom left, and match time above the minimap. Drawn with IMGUI and flat colours;
-    /// the original's art (<c>data/hud/textures/ui/*.bmp</c>) is atlases whose layout is not mapped yet.
-    /// The numbers are placeholders until the simulation exists: only the unit count and the selection come from the scene.
+    /// the top right, the selection panel at the bottom left, and match time above the minimap. Uses the original HUD art and bitmap
+    /// fonts when the install has them (docs/ui/hud.md, docs/ui/text.md) and falls back to flat IMGUI boxes and the default font.
     /// </summary>
     public sealed class Hud : MonoBehaviour
     {
@@ -46,25 +47,141 @@ namespace Hussars.Game.Rendering
         };
         private static readonly Color Panel = new Color(0.1f, 0.075f, 0.05f, 0.88f);
         private static readonly Color Edge = new Color(0.45f, 0.36f, 0.24f, 1);
+        // resource bar / population text colour: (255 * 0.921875 * 0.94, 255 * 0.75 * 0.98, 255 * 0.59375 * 0.98) (showresourcepanel.inc)
+        private static readonly Color Warm = new Color(0.921875f * 0.94f, 0.75f * 0.98f, 0.59375f * 0.98f);
+        private static readonly Color DarkGrey = new Color(112 / 255f, 112 / 255f, 112 / 255f);
+        private static readonly Color Red = new Color(1, 0, 0);
+        private static readonly Color DeltaUp = new Color32(140, 214, 122, 255);
+        private static readonly Color DeltaDown = new Color32(255, 90, 74, 255);
+        // resource text boxes, centres relative to the resource panel middle in the bar's order (showresourcepanel.inc)
+        private static readonly float[] ResourceBoxCentres = { -321, -159, 3, 164, 326, 488 };
         private GUIStyle _text = null!;
         private GUIStyle _small = null!;
+        private HudArt? _art;
+        private bool _artTried, _menuPressed;
+
+        /// <summary>docs/ui/hud.md: dpiscale is 1 below 2520 px viewer width, viewer / 1260 below 1260. shortcut: DPI scaling above 2520 px is not reproduced.</summary>
+        private static float HudScale(out float viewWidth, out float xoff)
+        {
+            var sc = Screen.width < 1260 ? Screen.width / 1260f : 1f;
+            viewWidth = Screen.width / sc;
+            xoff = Screen.width < 1280 ? Mathf.Round(-45 * sc) : Screen.width < 1440 ? -100 : 0;
+            return sc;
+        }
+
+        private static float RoundPx(float v) => Mathf.Floor(v + 0.5f);
+
+        private static Rect MenuRect(float sc, float viewWidth) =>
+            new Rect(RoundPx((viewWidth - 204 - 1) * sc), RoundPx(1 * sc), RoundPx(204 * sc), RoundPx(41 * sc));
+
+        private void EnsureArt()
+        {
+            if (_artTried) return;
+            _artTried = true;
+            try
+            {
+                var install = GameShell.Install();
+                if (install != null) _art = HudArt.Load(install);
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[Hussars] HUD art not loaded: " + e.Message);
+                _art = null;
+            }
+        }
 
         private void OnGUI()
         {
-            if (Event.current.type != EventType.Repaint) return;
+            var ev = Event.current;
+            var sc = HudScale(out var viewWidth, out var xoff);
+            var menuRect = MenuRect(sc, viewWidth);
+            if (ev.type == EventType.MouseDown && ev.button == 0) _menuPressed = menuRect.Contains(ev.mousePosition);
+            else if (ev.type == EventType.MouseUp && ev.button == 0)
+            {
+                var clicked = _menuPressed && menuRect.Contains(ev.mousePosition);
+                _menuPressed = false;
+                if (clicked)
+                {
+                    MenuClicked?.Invoke();
+                    ev.Use();
+                }
+            }
+            if (ev.type != EventType.Repaint) return;
+
+            EnsureArt();
             var s = Screen.height / 1080f;
             _text ??= new GUIStyle(GUI.skin.label) { richText = true, alignment = TextAnchor.MiddleLeft, normal = { textColor = new Color(0.93f, 0.9f, 0.82f) } };
             _small ??= new GUIStyle(_text) { alignment = TextAnchor.MiddleRight };
             _text.fontSize = Mathf.RoundToInt(15 * s);
             _small.fontSize = Mathf.RoundToInt(14 * s);
 
-            // Resource bar.
-            var bar = new Rect(Screen.width / 2f - 540 * s, 0, 1080 * s, 32 * s);
-            Box(bar);
-            var cell = bar.width / Resources.Length;
+            DrawResourceBar(s, sc, viewWidth, xoff);
+            DrawPopulation(s, sc);
+            DrawMenuButton(menuRect, sc);
+
+            // Match time, above the minimap.
+            var map = Minimap.ScreenRect;
+            var time = Mathf.FloorToInt(GameSeconds ?? Time.timeSinceLevelLoad);
+            GUI.Label(new Rect(map.x - 120, Screen.height - map.yMax - 28 * s, map.width + 120, 24 * s), $"Game time {time / 60}:{time % 60:00}", _small);
+
+            // event log, bottom left above the unit panel, newest at the bottom
+            _log.RemoveAll(l => l.Until < Time.unscaledTime);
+            for (var i = 0; i < _log.Count; i++)
+                GUI.Label(new Rect(8 * s, Screen.height - (151 + 34 + 22 * (_log.Count - 1 - i)) * s, 900 * s, 22 * s), _log[i].Text, _text);
+
+            DrawSelectionPanel(s);
+        }
+
+        private void DrawResourceBar(float s, float sc, float viewWidth, float xoff)
+        {
+            var art = _art;
+            if (art != null && art.Bar is { } barIcon)
+            {
+                var bar = new Rect(RoundPx((viewWidth * 0.5f - 579.5f + xoff) * sc), RoundPx(-7 * sc), RoundPx(1159 * sc), RoundPx(58 * sc));
+                UiIcons.Draw(bar, barIcon);
+                var font = art.Serif13;
+                for (var i = 0; i < Resources.Length; i++)
+                {
+                    var boxLeft = RoundPx((viewWidth * 0.5f + ResourceBoxCentres[i] + xoff - 81) * sc);
+                    var value = Resources[i] > 99999999 ? "9999999+" : Resources[i].ToString(CultureInfo.InvariantCulture);
+                    if (font != null)
+                    {
+                        var lineTop = RoundPx((-11 + (58 - font.CharHeight) / 2) * sc);
+                        var x = boxLeft;
+                        x = DrawSpan(font, x, lineTop, sc, value, Warm);
+                        // shortcut: no "-upkeep" term after the gold, iron and coal workers (hud.md "Income / upkeep")
+                        if (Workers != null) x = DrawSpan(font, x, lineTop, sc, "  (" + Workers[i].ToString(CultureInfo.InvariantCulture) + ")", DarkGrey);
+                        // Net income per game minute (gathering and mines minus upkeep), as sampled by SkirmishGame.UpdateHud.
+                        if (IncomeDelta != null)
+                        {
+                            var d = IncomeDelta[i];
+                            var colour = d > 0 ? DeltaUp : d < 0 ? DeltaDown : DarkGrey;
+                            DrawSpan(font, x, lineTop, sc, "  " + (d > 0 ? "+" : "") + d.ToString(CultureInfo.InvariantCulture) + "/m", colour);
+                        }
+                    }
+                    else
+                    {
+                        var workers = Workers == null ? "" : $"  <color=#707070>({Workers[i]})</color>";
+                        var delta = "";
+                        if (IncomeDelta != null)
+                        {
+                            var d = IncomeDelta[i];
+                            var colour = d > 0 ? "#8CD67A" : d < 0 ? "#FF5A4A" : "#707070";
+                            delta = $"  <size={Mathf.Max(9, Mathf.RoundToInt(11 * s))}><color={colour}>{(d > 0 ? "+" : "")}{d}/m</color></size>";
+                        }
+                        GUI.Label(new Rect(boxLeft, RoundPx(-11 * sc), RoundPx(162 * sc), RoundPx(58 * sc)), value + workers + delta, _text);
+                    }
+                }
+                return;
+            }
+
+            // Fallback when the install's art is missing: the flat bar.
+            var flat = new Rect(Screen.width / 2f - 540 * s, 0, 1080 * s, 32 * s);
+            Box(flat);
+            var cell = flat.width / Resources.Length;
             for (var i = 0; i < Resources.Length; i++)
             {
-                var x = bar.x + i * cell;
+                var x = flat.x + i * cell;
                 var icon = ResourceIcon?.Invoke(ResourceTypes[i]);
                 if (icon.HasValue) UiIcons.Draw(new Rect(x + 8 * s, 2 * s, 28 * s, 28 * s), icon.Value);
                 else Fill(new Rect(x + 14 * s, 7 * s, 18 * s, 18 * s), ResourceColours[i]);
@@ -78,32 +195,75 @@ namespace Hussars.Game.Rendering
                     var colour = d > 0 ? "#8CD67A" : d < 0 ? "#FF5A4A" : "#707070";
                     delta = $"  <size={Mathf.Max(9, Mathf.RoundToInt(11 * s))}><color={colour}>{(d > 0 ? "+" : "")}{d}/m</color></size>";
                 }
-                GUI.Label(new Rect(x + 40 * s, 0, cell - 44 * s, bar.height), Resources[i] + workers + delta, _text);
+                GUI.Label(new Rect(x + 40 * s, 0, cell - 44 * s, flat.height), Resources[i] + workers + delta, _text);
+            }
+        }
+
+        private static float DrawSpan(HudArt.BitmapFont font, float x, float top, float scale, string text, Color colour)
+        {
+            HudArt.Draw(font, x, top, text, colour, scale);
+            return x + HudArt.Width(font, text, scale);
+        }
+
+        private void DrawPopulation(float s, float sc)
+        {
+            var art = _art;
+            var atCap = Population >= PopulationCap;
+            var text = (atCap ? $"<color=#FF0000>{Population}</color>" : Population.ToString(CultureInfo.InvariantCulture)) + " out of " + PopulationCap.ToString(CultureInfo.InvariantCulture);
+            if (art != null && art.NoFarm is { } farmIcon)
+            {
+                // shortcut: the original fades the icon in and out over 0.85 s at the cap; approximated with an alpha pulse.
+                var alpha = atCap ? 0.4f + 0.6f * (0.5f + 0.5f * Mathf.Cos(Time.unscaledTime * (2f * Mathf.PI / 0.85f))) : 1f;
+                UiIcons.Draw(new Rect(0, RoundPx(8 * sc), RoundPx(53 * sc), RoundPx(52 * sc)), farmIcon, alpha);
+                var font = art.Sans12;
+                if (font != null)
+                {
+                    var top = RoundPx((5 + (58 - font.CharHeight) / 2) * sc);
+                    var x = RoundPx(64 * sc);
+                    if (atCap)
+                    {
+                        x = DrawSpan(font, x, top, sc, Population.ToString(CultureInfo.InvariantCulture), Red);
+                        DrawSpan(font, x, top, sc, " out of " + PopulationCap.ToString(CultureInfo.InvariantCulture), Warm);
+                    }
+                    else DrawSpan(font, x, top, sc, Population.ToString(CultureInfo.InvariantCulture) + " out of " + PopulationCap.ToString(CultureInfo.InvariantCulture), Warm);
+                }
+                else GUI.Label(new Rect(RoundPx(64 * sc), RoundPx(5 * sc), RoundPx(270 * sc), RoundPx(58 * sc)), text, _text);
+                return;
             }
 
-            // Population, top left.
+            // Fallback, top left: the flat box.
             var pop = new Rect(8 * s, 8 * s, 190 * s, 30 * s);
             Box(pop);
             Fill(new Rect(pop.x + 8 * s, pop.y + 6 * s, 18 * s, 18 * s), PlayerColour);
-            GUI.Label(new Rect(pop.x + 34 * s, pop.y, pop.width - 36 * s, pop.height), $"{(Population >= PopulationCap ? $"<color=#FF0000>{Population}</color>" : Population.ToString())} out of {PopulationCap}", _text);
+            GUI.Label(new Rect(pop.x + 34 * s, pop.y, pop.width - 36 * s, pop.height), text, _text);
+        }
 
-            // Menu button, top right.
-            var menu = new Rect(Screen.width - 190 * s, 0, 180 * s, 32 * s);
+        private void DrawMenuButton(Rect menu, float sc)
+        {
+            var art = _art;
+            var hover = menu.Contains(Event.current.mousePosition);
+            var pressed = _menuPressed && hover;
+            if (art != null && art.MenuNormal is { } normal)
+            {
+                var icon = pressed ? art.MenuPressed ?? normal : hover ? art.MenuHover ?? normal : normal;
+                UiIcons.Draw(menu, icon);
+                var font = art.Serif13;
+                if (font != null)
+                {
+                    const string label = "Game Menu";
+                    var w = HudArt.Width(font, label, sc);
+                    // text box at button + 4, button width, middle/middle (showresourcepanel.inc)
+                    var cx = menu.x + (4 + 102) * sc;
+                    var top = RoundPx(menu.y + ((41 - font.CharHeight) / 2) * sc);
+                    HudArt.Draw(font, RoundPx(cx - w * 0.5f), top, label, Warm, sc);
+                }
+                else GUI.Label(menu, "Game Menu", new GUIStyle(_text) { alignment = TextAnchor.MiddleCenter, fontSize = _text.fontSize });
+                return;
+            }
+
+            // Fallback, top right: the flat box.
             Box(menu);
             GUI.Label(menu, "Game Menu", new GUIStyle(_text) { alignment = TextAnchor.MiddleCenter, fontSize = _text.fontSize });
-            if (GUI.Button(menu, GUIContent.none, GUIStyle.none)) MenuClicked?.Invoke();
-
-            // Match time, above the minimap.
-            var map = Minimap.ScreenRect;
-            var time = Mathf.FloorToInt(GameSeconds ?? Time.timeSinceLevelLoad);
-            GUI.Label(new Rect(map.x - 120, Screen.height - map.yMax - 28 * s, map.width + 120, 24 * s), $"Game time {time / 60}:{time % 60:00}", _small);
-
-            // event log, bottom left above the unit panel, newest at the bottom
-            _log.RemoveAll(l => l.Until < Time.unscaledTime);
-            for (var i = 0; i < _log.Count; i++)
-                GUI.Label(new Rect(8 * s, Screen.height - (151 + 34 + 22 * (_log.Count - 1 - i)) * s, 900 * s, 22 * s), _log[i].Text, _text);
-
-            DrawSelectionPanel(s);
         }
 
         private void DrawSelectionPanel(float s)

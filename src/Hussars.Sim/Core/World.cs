@@ -61,6 +61,21 @@ namespace Hussars.Sim
         /// <summary>A run-away move order is in front of the unit's others (gc_obj_order_move_mode_runaway); it ends at (RunX, RunZ).</summary>
         internal bool Running;
         internal float RunX, RunZ;
+        // ---- Orders.cs: per-unit queue and persistent order modes ----
+        internal OrderMode Mode;
+        internal Unit? GuardTarget;
+        internal float OrderX, OrderZ, PatrolX, PatrolZ;
+        internal bool PatrolToEnd;
+        internal List<PendingOrder>? Pending;
+        internal int OrderPlayer;
+        /// <summary>True while guarding a living friendly unit (G).</summary>
+        public bool IsGuarding => Mode == OrderMode.Guard && GuardTarget is { Dead: false };
+        /// <summary>The unit this one guards, or null when it is not guarding.</summary>
+        public Unit? GuardedUnit => Mode == OrderMode.Guard ? GuardTarget : null;
+        public bool IsPatrolling => Mode == OrderMode.Patrol;
+        public bool IsAttackGroundOrder => Mode == OrderMode.AttackGround;
+        /// <summary>Shift-queued orders waiting behind the current one.</summary>
+        public int PendingOrders => Pending?.Count ?? 0;
 
         /// <summary>A building's rally point (brally, rallyx/y): where what it trains walks to; false until the player sets one.</summary>
         public bool HasRally { get; internal set; }
@@ -263,24 +278,10 @@ namespace Hussars.Sim
         }
 
         /// <summary>Walk to (x, z). With <paramref name="attack"/> the unit fights what it meets on the way (move mode attack).</summary>
-        public void Order(Unit u, float x, float z, bool attack = false)
-        {
-            u.StandGround = false;
-            if (u.Job != Job.None) ClearJob(u);
-            u.GoalX = x; u.GoalZ = z; u.HasGoal = true; u.AttackMove = attack;
-            if (!attack) { u.Target = null; u.Phase = Phase.None; }
-        }
+        public void Order(Unit u, float x, float z, bool attack = false) => OrderMove(u, x, z, attack, false);
 
         /// <summary>Attack this unit and nothing else: it turns, walks into range and fires (the engine's attack order, without the enemy search).</summary>
-        public void Attack(Unit u, Unit target)
-        {
-            if (IsPeace || target.Dead || AreAllies(u.Player, target.Player)) return;
-            u.StandGround = false;
-            if (u.Job != Job.None) ClearJob(u);
-            u.HasGoal = false;
-            u.Target = target;
-            u.Phase = Phase.None;
-        }
+        public void Attack(Unit u, Unit target) => OrderAttack(u, target, false);
 
         public void SetStandGround(Unit u, bool stand) => u.StandGround = stand;
 
@@ -363,6 +364,7 @@ namespace Hussars.Sim
             else if (u.Target != null && (u.Target.Dead || (u.Type.IsHealer ? !AreAllies(u.Player, u.Target.Player) || u.Target.Hp >= u.Target.Type.MaxHp : AreAllies(u.Player, u.Target.Player))))
             { u.Target = null; u.Phase = Phase.None; }
 
+            StepOrders(u);
             if (u.HasGoal && !u.AttackMove) { WalkToGoal(u); u.StandTime = 0; return; }
             if (u.Running) { RunAway(u); u.StandTime = u.Walking ? 0 : u.StandTime + Dt; return; }   // the run-away order is first in line: no search, no shot; standing starts counting on arrival
 

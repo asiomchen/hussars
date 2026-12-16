@@ -11,7 +11,8 @@ namespace Hussars.AI
     /// <c>_ai_ResourcesDistributionScript</c>), food from the fields round the mill (<c>_ai_SendFreePeasantsToGainFood</c>), and the
     /// build order of <c>_ai_BuildHouses</c> as a list of "have N of this role" ideas (<c>_ai_TryUnit</c>) that <c>_ai_ProcessIdeas</c>
     /// works through from the last to the first, at most 12 foundations at a time, with the per-nation food and wood/stone shares; tower production and
-    /// per-tower upgrades; the main market trades. Not yet: unit upgrades, ports and the other nations' build-order branches.
+    /// per-tower upgrades; the main market trades; the academy/mill/smith upgrade sequence and the nation-specific build, unit-choice and trade branches.
+    /// Not yet: unit upgrades, ports and the remaining nation-specific naval branches.
     /// </summary>
     // shortcut: foundations go on a golden-angle spiral round the start (the original searches random spots near the centre by topology zone; towers use _ai_GetTowerPos on a line to an enemy start, not this spiral); crews are the nearest idle or wood/stone peasants, 4 per site; no storehouse placement near resources
     public sealed class EconomyAi
@@ -35,13 +36,14 @@ namespace Hussars.AI
         private readonly AiDifficulty _difficulty;
         private readonly string _cid;          // the nation's sid prefix (eng, ukr, alg); peasants are shared (peatur is Turkey's and Algeria's), centres are not
         private readonly int _startResources;  // lobby "Starting Resources", 0 = Normal (ai_st_res_normal), 3 = Millions
+        private readonly bool _waterMap;       // bIsWaterMap
         private bool _tradeCoalOnce;           // gc_ai_flag_trade_coal_once: reset only at AI init
 
         public int Player => _player;
 
-        public EconomyAi(World world, int player, (float X, float Z) start, AiNation nation, IReadOnlyList<OreSpot> ores, AiDifficulty difficulty = AiDifficulty.VeryHard, int startResources = 0)
+        public EconomyAi(World world, int player, (float X, float Z) start, AiNation nation, IReadOnlyList<OreSpot> ores, AiDifficulty difficulty = AiDifficulty.VeryHard, int startResources = 0, bool waterMap = false)
         {
-            _world = world; _player = player; _start = start; _nation = nation; _ores = ores; _difficulty = difficulty; _startResources = startResources;
+            _world = world; _player = player; _start = start; _nation = nation; _ores = ores; _difficulty = difficulty; _startResources = startResources; _waterMap = waterMap;
             _peasant = nation.Role(AiRole.Peasant) ?? throw new ArgumentException("the nation has no peasant role");
             _cid = nation.Role(AiRole.Center)?.Sid.Substring(0, 3) ?? _peasant.Sid.Substring(3, 3);   // csid+'cen' (country.script)
             for (var role = 1; role <= 54; role++)
@@ -65,18 +67,28 @@ namespace Hussars.AI
             _ => 60,
         };
 
+        /// <summary><c>_ai_NationIsEurope</c>: everyone except Ukraine, Turkey, Algeria and Scotland.</summary>
+        public static bool NationIsEurope(string cid) => cid is not ("ukr" or "tur" or "alg" or "sco");
+
+        /// <summary><c>_ai_DoArmor</c>: Poland waits for its 18th-century barracks instead.</summary>
+        public static bool DoArmor(string cid) => NationIsEurope(cid) && cid != "pol";
+
+        /// <summary><c>_ai_BuildBarracks17</c>: the nations with the extra barracks-17 and stable-5 build block.</summary>
+        public static bool BuildBarracks17(string cid) => cid is "ukr" or "rus" or "tur" or "alg";
+
         public void Think()
         {
             var pl = _world.Player(_player);
             Enumerate();
             _ideas.Clear();
             BuildHouses(pl);
+            MakeUpgrades();
             ProcessIdeas();
             CrewSites();
-            MakeUpgrades();
             if (UpgradeDone("mil.1")) RequestUnitsProduction(pl);
             else if (Peasants().Count < 25 && TimeFromStart < 4) Produce(AiRole.Peasant, 1);   // the special boost for the start
             DoTrade(pl);
+            DoEarlyMillionsTrade(pl);
             GainResources(pl);
             FillMines();
             ProgressTowerUpgrades();
@@ -121,6 +133,7 @@ namespace Hussars.AI
 
         private void BuildHouses(PlayerState pl)
         {
+            if (_startResources == 3) Try(AiRole.Store, 1);
             var centres = Count(AiRole.Center);
             if (Count(AiRole.Mill) > 0) _woodEra = true;
             if (!_woodEra)
@@ -133,37 +146,67 @@ namespace Hussars.AI
             Try(AiRole.Center, centres == 0 ? 1 : 2);
             Try(AiRole.Market, 1);
             Try(AiRole.Mill, 1);
-            Try(AiRole.Smith, 1);
+            // Turkey/Algeria with Normal resources get an early house once the opening buildings stand.
+            if (_cid is "tur" or "alg" && _startResources == 0 && Count(AiRole.Smith) >= 1 && Count(AiRole.Store) >= 1 &&
+                Count(AiRole.Market) >= 1 && Count(AiRole.Barracks17) >= 1 && Count(AiRole.House) == 0)
+                Try(AiRole.House, 1);
             var peas = Peasants();
             int onFood = peas.Count(u => u.GatheringType == PlayerState.Food), onWood = peas.Count(u => u.GatheringType == PlayerState.Wood), onStone = peas.Count(u => u.GatheringType == PlayerState.Stone);
             var canMine = BuildMines(onFood, onWood, onStone);
-            if (onFood > 20 && centres >= 2 && canMine) { TryMine(AiRole.MineGold, 2); TryMine(AiRole.MineIron, 1); }
+            if (onFood > 20 && centres >= 2 && _cid != "ukr" && canMine) { TryMine(AiRole.MineGold, 2); TryMine(AiRole.MineIron, 1); }
             if (Count(AiRole.Barracks17) >= 1 && canMine)
             {
-                TryMine(AiRole.MineGold, 2);                       // the original's gold, iron and coal tests are always true
+                // the original's iron and coal tests are always true here; gold asks for two only for Europe with some gold in hand
+                TryMine(AiRole.MineGold, NationIsEurope(_cid) && pl.Res[PlayerState.Gold] >= 400 ? 2 : 1);
                 TryMine(AiRole.MineIron, 1);
                 if (Count(AiRole.MineIron) >= 1) TryMine(AiRole.MineCoal, 1); else TryMine(AiRole.MineIron, 1);
             }
+            if (_cid == "ukr" && onFood + onWood + onStone > 45 && canMine) { TryMine(AiRole.MineGold, 1); TryMine(AiRole.MineIron, 1); TryMine(AiRole.MineCoal, 1); }
+            Try(AiRole.Smith, 1);
             if (centres >= 3) Try(AiRole.Barracks17, 3);
             else if (centres >= 2) Try(AiRole.Barracks17, 2);
             else if (!pl.CanPay(_world.Cost(_nation.Role(AiRole.Center)!, _player))) Try(AiRole.Barracks17, 2);
             else Try(AiRole.Barracks17, 1);
             if (centres >= 2) Try(AiRole.Center, 5);
-            if (centres >= 2) Try(AiRole.Barracks17, 8);   // _ai_BuildBarracks17 holds for the European nations
-            if (Count(AiRole.Barracks18) >= 5) { Try(AiRole.Barracks17, 3); Try(AiRole.Center, 6); }
-            if (Count(AiRole.Barracks17) >= 2 && centres >= 2) Try(AiRole.Academy, 1);
+            if (BuildBarracks17(_cid) && centres >= 2)
+            {
+                if (_waterMap && Count(AiRole.Port) == 0) Try(AiRole.Barracks17, 3);
+                else if (_cid == "rus" && _startResources == 3) Try(AiRole.Barracks17, 6);
+                else Try(AiRole.Barracks17, 8);
+                if (_cid is "ukr" or "tur" or "alg" && Count(AiRole.Barracks17) >= 2) Try(AiRole.Stable, 5);
+            }
+            if (_cid is "ukr" or "alg" or "tur" && centres >= 2) Try(AiRole.Center, 5);
+            if (_cid == "sco")
+            {
+                if (Count(AiRole.Barracks18) >= 3 && _startResources != 3) Try(AiRole.Center, 6);
+                if (Count(AiRole.Barracks18) >= 2) Try(AiRole.Barracks17, 3);
+            }
+            else if (Count(AiRole.Barracks18) >= 5)
+            {
+                Try(AiRole.Barracks17, 3);
+                if (_startResources != 3) Try(AiRole.Center, 6);
+            }
+            if (Count(AiRole.Barracks17) >= 2 && centres >= 2 && _cid is not ("ukr" or "rus")) Try(AiRole.Academy, 1);
+            else if (Count(AiRole.Barracks17) >= 3 && _cid is "ukr" or "rus" && centres >= 2) Try(AiRole.Academy, 1);
+            if (_waterMap && Count(AiRole.Barracks17) >= 2 && centres >= 2 && Count(AiRole.Academy) > 0)
+            {
+                Try(AiRole.Stable, 1);
+                Try(AiRole.ArtDepot, 1);
+            }
             if (Count(AiRole.Barracks17) >= 2 && centres >= 2 && Count(AiRole.Academy) > 0)
             {
-                Try(AiRole.DipCenter, 1);
+                if (!_waterMap || Count(AiRole.Port) > 0) Try(AiRole.DipCenter, 1);
                 var dip = _nation.Role(AiRole.DipCenter);
                 if (Count(AiRole.DipCenter) > 0 || dip == null)
                 {
                     Try(AiRole.Stable, 1);
-                    Try(AiRole.Stable, 4);
+                    if (_cid != "rus" && NationIsEurope(_cid)) Try(AiRole.Stable, 4);
+                    else if (_cid == "rus") Try(AiRole.Stable, 3);
                     Try(AiRole.ArtDepot, 2);
-                    Try(AiRole.Temple, 1);
+                    if (!_waterMap || Count(AiRole.Port) > 0) Try(AiRole.Temple, 1);
                 }
             }
+            if (_cid is "ukr" or "tur" or "alg" && Count(AiRole.Barracks17) >= 2 && Count(AiRole.Stable) >= 2) Try(AiRole.ArtDepot, 2);
             var onWoodStone = Peasants().Count(u => u.GatheringType == PlayerState.Wood || u.GatheringType == PlayerState.Stone);
             var wantStores = Math.Min(25, onWoodStone / 25);
             if (wantStores > 0) { if (Count(AiRole.Store) < wantStores && _inProgress.GetValueOrDefault(AiRole.Store) == 0) Try(AiRole.Store, Count(AiRole.Store) + 1); }
@@ -185,7 +228,15 @@ namespace Hussars.AI
             }
             var iron = pl.Res[PlayerState.Iron];
             var depots = Count(AiRole.ArtDepot);
-            if (iron < 200000 && depots >= 7) Try(AiRole.ArtDepot, 8);
+            if (_cid == "ukr")
+            {
+                if (depots >= 2)
+                {
+                    if (iron <= 8200) Try(AiRole.ArtDepot, 3);
+                    if (iron <= 10000) Try(AiRole.ArtDepot, 4);
+                }
+            }
+            else if (iron < 200000 && depots >= 7) Try(AiRole.ArtDepot, 8);
             else if (iron < 150000 && depots >= 6) Try(AiRole.ArtDepot, 7);
             else if (iron < 100000 && depots >= 5) Try(AiRole.ArtDepot, 6);
             else if (iron < 50000 && depots >= 4) Try(AiRole.ArtDepot, 5);
@@ -219,28 +270,47 @@ namespace Hussars.AI
                 if (!_world.Train(producers[k % producers.Count], type)) break;
         }
 
-        /// <summary>_ai_RequestUnitsProduction for the 17th-century European nations: peasants, a priest, the infantry mix, reiters, artillery and officer/drummer demand. No upgrades, no mercenaries (the original's gold tests never hold).</summary>
+        // shortcut: the random _ai_SetupDevelopingStrategy flags (uniq_inf17/uniq_inf18/uniq_cav17/drag_cav17/hussar/cuirassiers) are not rolled, so the standard unit roles are used; Algeria's water-map uniq_inf17 is kept
+        private int Inf17Role() => _cid == "alg" && _waterMap && _nation.Role(AiRole.UniqInf17) != null ? AiRole.UniqInf17 : AiRole.Infantry17;
+
+        private int Cav17Role() => _nation.Role(AiRole.Reitar) != null ? AiRole.Reitar : AiRole.UniqCav17;
+
+        private int Inf18Role() => _nation.Role(AiRole.Musketeer18) != null || _cid != "pru" ? AiRole.Musketeer18 : AiRole.Hussar;
+
+        private int Cav18Role() => _cid == "pru" ? AiRole.Hussar : AiRole.Dragoon18;
+
+        /// <summary>_ai_RequestUnitsProduction: peasants, a priest, the 17th/18th-century infantry and cavalry lines, artillery and officer/drummer demand. No unit grade upgrades, no mercenaries.</summary>
         private void RequestUnitsProduction(PlayerState pl)
         {
-            var centres = Count(AiRole.Center);
-            if (Peasants().Count < 400) Produce(AiRole.Peasant, Math.Max(1, 1));
+            if (Peasants().Count < 400) Produce(AiRole.Peasant, 1);
             if (Count(AiRole.Temple) > 0) Produce(AiRole.Priest, Count(AiRole.Priest) < 1 ? 1 : 0);
-            var pikemen = Count(AiRole.Infantry17);
+            var pikeRole = Inf17Role();
+            var pikemen = Count(pikeRole);
             var barCount = Count(AiRole.Barracks17) * 2;
             if (_cid == "ukr") Produce(AiRole.Musketeer17, barCount);   // Ukrainian infantry: serdiuks only (its musk17 unit upgrades and quickshot1 are not ported)
             else if (_cid == "alg")
             {
-                // Algeria: its infantry17 (light infantry) and archers up to a third of the population; shortcut: land maps only (a fifth on water maps), and the uniq_inf17 strategy roll is not ported
-                Produce(AiRole.Infantry17, barCount);
-                if (Count(AiRole.Archer) < pl.FarmUsed / 3) Produce(AiRole.Archer, barCount);
+                // Algeria: its infantry17 and archers up to a third of the population on land, a fifth on water maps
+                Produce(pikeRole, barCount);
+                if (Count(AiRole.Archer) < pl.FarmUsed / (_waterMap ? 5 : 3)) Produce(AiRole.Archer, barCount);
             }
             else if (pikemen >= 36 * 4)
             {
-                if (pikemen <= 36 * 7 + 120) { Produce(AiRole.Musketeer17, 1); Produce(AiRole.Infantry17, barCount); }
+                if (pikemen <= 36 * 7 + 120) { Produce(AiRole.Musketeer17, 1); Produce(pikeRole, barCount); }
                 else Produce(AiRole.Musketeer17, barCount);
             }
-            else Produce(AiRole.Infantry17, barCount);
-            Produce(AiRole.Reitar, Count(AiRole.Stable) * 2);
+            else Produce(pikeRole, barCount);
+
+            var cav17 = Cav17Role();
+            if (!NationIsEurope(_cid) || !UpgradeDone("cen.1")) Produce(cav17, Count(AiRole.Stable) * 2);
+
+            var inf18 = Inf18Role();
+            if (_cid == "sco") Produce(inf18, Count(AiRole.Barracks18) * 2);
+            else if (UpgradeDone("cen.1"))
+            {
+                Produce(Cav18Role(), Count(AiRole.Stable) * 2);
+                Produce(inf18, Count(AiRole.Barracks18) * 2);
+            }
 
             var depots = Count(AiRole.ArtDepot);
             if (depots > 1)
@@ -275,11 +345,11 @@ namespace Hussars.AI
         }
 
 
-        // ---- _ai_TryUpgrade / _ai_MakeUpgrades (the ungated economy upgrades) ----
+        // ---- _ai_TryUpgrade / _ai_MakeUpgrades ----
 
         private string UpgradeId(string baseSid) => (baseSid.StartsWith("mil.", StringComparison.Ordinal) ? CommonName() : _cid) + baseSid;   // "@%com%mil.1" → eurmil.1, rusmil.1 or turmil.1; the rest take the nation's prefix (engcen → eng)
 
-        /// <summary><c>_ai_GetCommonNationName</c>: the prefix of the upgrades shared by a group of nations (the mill's food140).</summary>
+        /// <summary><c>_ai_GetCommonNationName</c>: the prefix of the upgrades shared by a group of nations (the mill's food140/food250).</summary>
         private string CommonName() => _cid switch { "rus" or "ukr" => "rus", "tur" or "alg" => "tur", _ => "eur" };
 
         private bool UpgradeDone(string baseSid) => _world.Player(_player).UpgradesDone.Contains(UpgradeId(baseSid));
@@ -294,19 +364,109 @@ namespace Hussars.AI
                 if (b.Player == _player && !b.Dead && b.Built && b.Type.Sid == place && _world.CanResearch(b, id)) { _world.Research(b, id); return; }
         }
 
+        private int MaxLevelAtt => _difficulty switch { AiDifficulty.Easy => 1, AiDifficulty.Normal => 2, _ => 7 };
+        private int MaxLevelDef => _difficulty switch { AiDifficulty.Easy => 2, AiDifficulty.Normal => 3, _ => 7 };
+
+        /// <summary><c>_ai_GetUnitCurrentUpgLevel</c>: highest done attack (node 1) or defence (node 2) grade in the nation's unit upgrade list.</summary>
+        private int UnitUpgradeLevel(int role, int node)
+        {
+            var type = _nation.Role(role);
+            if (type == null) return 0;
+            var place = role switch
+            {
+                AiRole.Reitar or AiRole.Cuirassier or AiRole.Dragoon18 or AiRole.UniqCav17 or AiRole.UniqCav18 or AiRole.Hussar or AiRole.Dragoon17 => "sta",
+                AiRole.Grenadier or AiRole.Musketeer18 or AiRole.UniqInf18 or AiRole.Pikeman18 => "ba2",
+                AiRole.Cannon or AiRole.Howitzer => "art",
+                AiRole.Archer => _cid == "sco" ? "ba2" : "bar",
+                _ => "bar",
+            };
+            var done = _world.Player(_player).UpgradesDone;
+            for (var level = 6; level >= 1; level--)
+                if (done.Contains(_cid + place + "." + type.Sid + "." + node + "." + level)) return level;
+            return 0;
+        }
+
+        /// <summary><c>_ai_TestPowderUpgradeCondition</c>: the nation's gunpowder trigger from its unit grades / 18th-century barracks.</summary>
+        private bool TestPowderUpgradeCondition()
+        {
+            if (_cid == "ukr") return UnitUpgradeLevel(AiRole.Musketeer17, 1) >= 5;
+            if (_cid is "tur" or "sco") return UnitUpgradeLevel(AiRole.Musketeer17, 1) >= 3 && Count(AiRole.Musketeer17) >= 50;
+            if (!NationIsEurope(_cid) || !UpgradeDone("cen.1")) return false;
+            var uniqInf = Inf18Role() == AiRole.UniqInf18;
+            var drag = Cav18Role() == AiRole.Dragoon18;
+            if (_cid is "pru" or "den") return Count(AiRole.Barracks18) >= 2;
+            if (uniqInf && drag) return UnitUpgradeLevel(AiRole.UniqInf18, 1) >= 6 && UnitUpgradeLevel(AiRole.Dragoon18, 1) >= 6;
+            if (!uniqInf && drag) return UnitUpgradeLevel(AiRole.Dragoon18, 1) >= 6;
+            if (uniqInf && !drag) return UnitUpgradeLevel(AiRole.UniqInf18, 1) >= 6;
+            return Count(AiRole.Barracks18) >= 3;
+        }
+
         private void MakeUpgrades()
         {
+            if (_startResources == 3) TryUpgrade("aca.10");   // builders
             TryUpgrade("mil.1");
             var done140 = UpgradeDone("mil.1");
             if (Count(AiRole.Barracks17) >= 1 && done140) TryUpgrade("bla.1");
             if (Count(AiRole.Academy) > 0)
             {
                 TryUpgrade("aca.1");
-                TryUpgrade(UpgradeDone("aca.2") ? "aca.3" : "aca.2");
-                if (_difficulty > AiDifficulty.Normal) TryUpgrade("aca.9");    // bricks1
-                TryUpgrade("bla.2");    // bricks2
-                if (_difficulty > AiDifficulty.Easy) TryUpgrade("aca.11");   // fort (the original also skips Ukraine; only England plays here)
-                // not yet: the ones gated by unit upgrade levels (fields, wood, horse, stone, armour, artillery)
+                var pikeRole = Inf17Role();
+                // shortcut: AI unit-grade research (_ai_TryUnitUpgrade/_ai_TryUnitUpgradeEx) is not ported, so non-Ukraine pike levels stay 0 and fields/wood/horse wait for unit grades to be researched
+                var pikeLevels = UnitUpgradeLevel(pikeRole, 1) >= Math.Min(3, MaxLevelAtt) && UnitUpgradeLevel(pikeRole, 2) >= Math.Min(3, MaxLevelAtt);
+                if (pikeLevels || _cid == "ukr") { TryUpgrade("aca.4"); TryUpgrade("aca.8"); TryUpgrade("bla.3"); }
+                if (UpgradeDone("bla.3"))
+                {
+                    if (_difficulty > AiDifficulty.Easy) TryUpgrade("bla.5");   // horse-swords
+                    if (Count(AiRole.Barracks17) >= 2) { TryUpgrade("aca.24"); TryUpgrade("aca.23"); }
+                }
+                else if (NationIsEurope(_cid) && Count(AiRole.Barracks17) >= 2) TryUpgrade("aca.23");
+                if (_cid != "ukr" || (_difficulty > AiDifficulty.Easy && UpgradeDone("bla.3")))
+                {
+                    if (_difficulty > AiDifficulty.Normal) TryUpgrade("aca.9");   // bricks1 (hard+)
+                    TryUpgrade("bla.2");   // bricks2
+                }
+                if (UpgradeDone("aca.2") && (NationIsEurope(_cid) || _cid == "ukr")) TryUpgrade("aca.3");
+                else TryUpgrade("aca.2");
+                if (_cid is "tur" or "alg")
+                {
+                    TryUpgrade("aca.2");
+                    if (Count(AiRole.DipCenter) > 0 && Count(AiRole.Center) >= 3) TryUpgrade("aca.3");
+                }
+                if (_difficulty > AiDifficulty.Easy && _cid != "ukr") TryUpgrade("aca.11");   // fort
+                if ((UnitUpgradeLevel(AiRole.Musketeer18, 1) >= 6 || UnitUpgradeLevel(AiRole.Grenadier, 1) >= 6) && Count(AiRole.Barracks18) > 4) TryUpgrade("aca.36");
+                if (_difficulty > AiDifficulty.Easy && UpgradeDone("bla.3") && DoArmor(_cid)) TryUpgrade("aca.34");
+                if (_difficulty > AiDifficulty.Easy && _cid == "pol" && Count(AiRole.Barracks18) >= 1) TryUpgrade("aca.34");
+                if (_difficulty > AiDifficulty.Easy && Count(AiRole.Cannon) + Count(AiRole.Howitzer) >= 5)
+                {
+                    TryUpgrade("aca.20");
+                    TryUpgrade("aca.18");
+                    if (UpgradeDone("cen.1") || _cid is "ukr" or "tur" or "alg")
+                    {
+                        if (UpgradeDone("aca.17")) TryUpgrade("aca.16"); else TryUpgrade("aca.17");
+                    }
+                }
+            }
+            if (_cid is "ukr" or "sco") TryUpgrade("mil.2");
+            // shortcut: the original repeats the AI fort try unconditionally after this block; kept behind the difficulty>Easy and non-Ukraine gate above so Easy and Ukraine do not get it
+            var centres = Count(AiRole.Center);
+            if ((UpgradeDone("cen.1") || _cid == "sco") && centres >= 2)
+            {
+                TryUpgrade("mil.2");
+                TryUpgrade("aca.32");
+                if (TimeFromStart > 25) { Try(AiRole.Barracks18, 10); Try(AiRole.Stable, 10); }
+                else if (_cid == "sco") { Try(AiRole.Barracks18, 4); Try(AiRole.Stable, 7); }
+                else { Try(AiRole.Barracks18, 5); Try(AiRole.Stable, 7); }
+                TryUpgrade("aca.10");
+                if (Count(AiRole.Barracks18) > 2) { TryUpgrade("bla.6"); TryUpgrade("aca.35"); }
+                TryUpgrade("bla.4");
+            }
+            if (centres >= 2) TryUpgrade("cen.1");
+            if (TestPowderUpgradeCondition())
+            {
+                if (UpgradeDone("aca.13")) TryUpgrade("aca.12");
+                if (UpgradeDone("aca.14")) TryUpgrade("aca.13");
+                if (UpgradeDone("aca.15")) TryUpgrade("aca.14");
+                TryUpgrade("aca.15");
             }
         }
 
@@ -337,13 +497,15 @@ namespace Hussars.AI
             }
         }
 
-        // ---- _ai_DoTrade: the main market rules; the regional and >15 min blocks are noted as not yet ----
+        // ---- _ai_DoTrade: the main market rules, the regional blocks and the late-game reserve trades ----
 
-        // shortcut: no Europe pre-century/water trades, no Ukraine/Turkey/Algeria upgrade trades, no >15 min reserve-target 5k trades or stone200k weighted trade, no early-millions 10 min block; only startResources 0 and 1 get the one-time trade
+        private bool HasMarket() => _world.Units.Any(u => u.Player == _player && !u.Dead && u.Built && u.Type.BMarket);
+
+        // shortcut: only one gold trade per resource per 1 s pass (the original runs every 2.4 s and can chain them); tariff/stock caps come from World.MarketTrade
         private void DoTrade(PlayerState pl)
         {
             if (_startResources == 3 && TimeFromStart < 30) return;   // millions waits 30 minutes
-            if (!_world.Units.Any(u => u.Player == _player && !u.Dead && u.Built && u.Type.BMarket)) return;
+            if (!HasMarket()) return;
 
             if (!_tradeCoalOnce && (_startResources == 0 || _startResources == 1))
             {
@@ -361,19 +523,98 @@ namespace Hussars.AI
                 if (sold > 0) _tradeCoalOnce = true;
             }
 
+            var soldStoneForGold = false;
+            var soldWoodForGold = false;
+            var soldFoodForGold = false;
+
             // reserve trades: sell only surplus above the reserve while gold is short
             if (_cid != "ukr" && pl.Res[PlayerState.Stone] > 220000 && pl.Res[PlayerState.Gold] < 100000)
-                _world.MarketTrade(_player, PlayerState.Stone, PlayerState.Gold, 220000);
-            if (pl.Res[PlayerState.Gold] < 50000)
             {
-                if (pl.Res[PlayerState.Wood] > 300000) _world.MarketTrade(_player, PlayerState.Wood, PlayerState.Gold, 200000);
-                if (pl.Res[PlayerState.Food] > 300000) _world.MarketTrade(_player, PlayerState.Food, PlayerState.Gold, 200000);
+                _world.MarketTrade(_player, PlayerState.Stone, PlayerState.Gold, 220000);
+                soldStoneForGold = true;
+            }
+            if (_cid != "ukr" && pl.Res[PlayerState.Gold] < 50000)
+            {
+                if (pl.Res[PlayerState.Wood] > 300000) { _world.MarketTrade(_player, PlayerState.Wood, PlayerState.Gold, 200000); soldWoodForGold = true; }
+                if (pl.Res[PlayerState.Food] > 300000) { _world.MarketTrade(_player, PlayerState.Food, PlayerState.Gold, 200000); soldFoodForGold = true; }
+            }
+            // Europe before the 18th century sells its surplus stone and wood for gold (water maps keep a larger stone reserve)
+            if (NationIsEurope(_cid) && !UpgradeDone("cen.1"))
+            {
+                var stoneAmount = _waterMap ? 65000 : 30000;
+                if (!soldStoneForGold && pl.Res[PlayerState.Stone] > stoneAmount) { _world.MarketTrade(_player, PlayerState.Stone, PlayerState.Gold, stoneAmount); soldStoneForGold = true; }
+                if (!soldWoodForGold && pl.Res[PlayerState.Wood] > 35000) { _world.MarketTrade(_player, PlayerState.Wood, PlayerState.Gold, 35000); soldWoodForGold = true; }
             }
             if (pl.Res[PlayerState.Food] < 5000)
             {
                 if (pl.Res[PlayerState.Wood] > 0) _world.MarketTrade(_player, PlayerState.Wood, PlayerState.Food, 5000);
                 if (pl.Res[PlayerState.Food] < 5000 && pl.Res[PlayerState.Stone] > 0)
                     _world.MarketTrade(_player, PlayerState.Stone, PlayerState.Food, 5000);
+            }
+
+            // Ukraine/Turkey/Algeria sell surplus gold, food and stone to fund their upgrades
+            var eastern = _cid is "ukr" or "tur" or "alg";
+            if (_cid == "ukr" && UnitUpgradeLevel(AiRole.Musketeer17, 1) == 5 && pl.Res[PlayerState.Gold] > 40000 && pl.Res[PlayerState.Coal] < 40000)
+                _world.MarketTrade(_player, PlayerState.Gold, PlayerState.Coal, 10000);
+            if (eastern && (UnitUpgradeLevel(AiRole.Musketeer17, 1) < 6 || UnitUpgradeLevel(AiRole.Reitar, 1) < 6) &&
+                pl.Res[PlayerState.Gold] > 40000 && pl.Res[PlayerState.Iron] < 20000)
+                _world.MarketTrade(_player, PlayerState.Gold, PlayerState.Iron, 10000);
+            if (eastern && pl.Res[PlayerState.Food] > 100000 && (!UpgradeDone("bla.3") || !UpgradeDone("bla.5")))
+            {
+                _world.MarketTrade(_player, PlayerState.Food, PlayerState.Gold, 20000);
+                _world.MarketTrade(_player, PlayerState.Food, PlayerState.Iron, 30000);
+                _world.MarketTrade(_player, PlayerState.Food, PlayerState.Coal, 50000);
+            }
+            if (eastern && pl.Res[PlayerState.Stone] > 100000 && (!UpgradeDone("bla.3") || !UpgradeDone("bla.5")))
+            {
+                _world.MarketTrade(_player, PlayerState.Stone, PlayerState.Gold, 25000);
+                _world.MarketTrade(_player, PlayerState.Stone, PlayerState.Iron, 30000);
+                _world.MarketTrade(_player, PlayerState.Stone, PlayerState.Coal, 45000);
+            }
+            if (pl.Res[PlayerState.Food] > 150000 && !soldFoodForGold) { _world.MarketTrade(_player, PlayerState.Food, PlayerState.Gold, 100000); soldFoodForGold = true; }
+            if (NationIsEurope(_cid))
+            {
+                if (!soldStoneForGold && pl.Res[PlayerState.Stone] > 500000) { _world.MarketTrade(_player, PlayerState.Stone, PlayerState.Gold, 400000); soldStoneForGold = true; }
+                if (!soldWoodForGold && pl.Res[PlayerState.Wood] > 200000 && Count(AiRole.Barracks18) < 3) { _world.MarketTrade(_player, PlayerState.Wood, PlayerState.Gold, 200000); soldWoodForGold = true; }
+            }
+
+            if (TimeFromStart > 15)
+            {
+                // thousands-resource Europe buys food/iron for the century with surplus gold
+                if (_startResources == 1 && NationIsEurope(_cid) && pl.Res[PlayerState.Gold] > 20000 && !UpgradeDone("cen.1"))
+                {
+                    if (pl.Res[PlayerState.Food] < 60000) _world.MarketTrade(_player, PlayerState.Gold, PlayerState.Food, 5000);
+                    if (_cid == "eng" && pl.Res[PlayerState.Iron] < 19000) _world.MarketTrade(_player, PlayerState.Gold, PlayerState.Iron, 5000);
+                }
+                var req = TimeFromStart / 10 * 1000 + 1000;
+                if (pl.Res[PlayerState.Gold] < req)
+                {
+                    if (pl.Res[PlayerState.Stone] > 10000) _world.MarketTrade(_player, PlayerState.Stone, PlayerState.Gold, 5000);
+                    else if (pl.Res[PlayerState.Wood] > 10000) _world.MarketTrade(_player, PlayerState.Wood, PlayerState.Gold, 5000);
+                }
+                if (pl.Res[PlayerState.Iron] < req)
+                {
+                    if (pl.Res[PlayerState.Stone] > 10000) _world.MarketTrade(_player, PlayerState.Stone, PlayerState.Iron, 5000);
+                    else if (pl.Res[PlayerState.Wood] > 10000) _world.MarketTrade(_player, PlayerState.Wood, PlayerState.Iron, 5000);
+                }
+                if (pl.Res[PlayerState.Coal] < req)
+                {
+                    if (pl.Res[PlayerState.Stone] > 10000) _world.MarketTrade(_player, PlayerState.Stone, PlayerState.Coal, 5000);
+                    else if (pl.Res[PlayerState.Wood] > 10000) _world.MarketTrade(_player, PlayerState.Wood, PlayerState.Coal, 5000);
+                }
+                // shortcut: deterministic largest weighted deficit replaces the original's RandomExt weighted draw; sells 150k stone for the missing gold/iron/coal target (gold weighted double)
+                if (pl.Res[PlayerState.Stone] > 200000)
+                {
+                    var req5 = Math.Min(65000, 5 * req);
+                    var dGold = Math.Max(0, req5 - pl.Res[PlayerState.Gold]);
+                    var dIron = Math.Max(0, req5 - pl.Res[PlayerState.Iron]);
+                    var dCoal = Math.Max(0, req5 - pl.Res[PlayerState.Coal]);
+                    if (dGold + dIron + dCoal > 0)
+                    {
+                        var target = dGold * 2 >= dIron && dGold * 2 >= dCoal ? PlayerState.Gold : dIron >= dCoal ? PlayerState.Iron : PlayerState.Coal;
+                        _world.MarketTrade(_player, PlayerState.Stone, target, 150000);
+                    }
+                }
             }
             if (pl.Res[PlayerState.Food] < 100)
             {
@@ -383,6 +624,15 @@ namespace Hussars.AI
                     if (pl.Res[r] > best) { best = pl.Res[r]; bestRes = r; }
                 if (bestRes != 0) _world.MarketTrade(_player, bestRes, PlayerState.Food, best / 3);
             }
+        }
+
+        // shortcut: the original's non-Europe branches inside the early-millions block are unreachable behind its Europe check, so only the European trades are kept
+        private void DoEarlyMillionsTrade(PlayerState pl)
+        {
+            if (_startResources != 3 || TimeFromStart >= 10 || !NationIsEurope(_cid) || !HasMarket()) return;
+            if (pl.Res[PlayerState.Iron] > 900000) _world.MarketTrade(_player, PlayerState.Iron, PlayerState.Gold, 600000);
+            if (pl.Res[PlayerState.Coal] > 900000) _world.MarketTrade(_player, PlayerState.Coal, PlayerState.Gold, 600000);
+            if (TimeFromStart < 7 && pl.Res[PlayerState.Stone] > 500000) _world.MarketTrade(_player, PlayerState.Stone, PlayerState.Gold, 400000);
         }
 
         // ---- _ai_TryMine / _ai_FillMines ----

@@ -28,8 +28,10 @@ namespace Hussars.AI
     {
         public const int None = 0, Peasant = 1, Boat = 2, Center = 3, Mill = 4, Barracks17 = 5, Barracks18 = 6, Store = 7, Academy = 8, Stable = 9,
             DipCenter = 10, ArtDepot = 11, Market = 12, Tower = 13, Smith = 14, Temple = 15, Port = 16, House = 17,
-            MineGold = 18, MineIron = 19, MineCoal = 20, Officer17 = 21, Drummer17 = 22, Infantry17 = 23, Musketeer17 = 25, Reitar = 26, Cuirassier = 27, Grenadier = 28, Musketeer18 = 29,
-            Cannon = 30, Howitzer = 31, Mortar = 32, Archer = 34, Priest = 36, Officer18 = 50, Drummer18 = 51, Pikeman18 = 54, Hussar = 48, Dragoon17 = 49, Dragoon18 = 38;
+            MineGold = 18, MineIron = 19, MineCoal = 20, Officer17 = 21, Drummer17 = 22, Infantry17 = 23, GrenDip = 24, Musketeer17 = 25, Reitar = 26, Cuirassier = 27, Grenadier = 28, Musketeer18 = 29,
+            Cannon = 30, Howitzer = 31, Mortar = 32, CossackDip = 33, Archer = 34, DragunDip = 35, Priest = 36, MBarrel = 37, Dragoon18 = 38,
+            Frigate = 39, Galley = 40, Yacht = 41, Lineship = 42, Ferry = 43, UniqInf17 = 44, UniqInf18 = 45, UniqCav17 = 46, UniqCav18 = 47,
+            Hussar = 48, Dragoon17 = 49, Officer18 = 50, Drummer18 = 51, LightDip = 52, RoundDip = 53, Pikeman18 = 54;
     }
 
     /// <summary>An ore deposit on the map (the generator's minegold, mineiron and minecoal objects): a mine is built on it.</summary>
