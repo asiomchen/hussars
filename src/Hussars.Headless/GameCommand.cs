@@ -137,7 +137,8 @@ namespace Hussars.Headless
                 world.SetUpgrades(p, upgrades, sid => cat.Has(sid) ? cat.Get(sid) : null);
                 world.Player(p).UnitLimit = unitLimit;
             }
-            var bots = Enumerable.Range(0, players).Select(p => new Hussars.AI.ProgressAi(world, p, map.Starts[p], aiNations[nations[p]], ores)).ToList();
+            var formations = Formation.Load(install.Root);
+            var bots = Enumerable.Range(0, players).Select(p => new Hussars.AI.ProgressAi(world, p, map.Starts[p], aiNations[nations[p]], ores, formations: formations)).ToList();
             for (var p = 0; p < players; p++) Array.Fill(world.Player(p).Res, 1000);   // gMap.settings.gen.resourcestart 0
             var setup = sw.Elapsed.TotalSeconds;
 

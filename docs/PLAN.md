@@ -163,13 +163,13 @@ One person, part-time, with AI coding help. Each phase has an exit check.
 | P5 Simulation core | Done, and grown since: towers fire, repair, priests heal, capture, market with price drift, artillery direct hits on buildings, buildings and trees block paths, population cap, peace time, teams. Missing: walls and gates, fire, garrisons, mercenaries, ports, ferries, fishing |
 | P6 Parity on Windows | `parity-run`: 64 rows inside tolerance, 1 outside (`c_pike_mirror` hp of side B: ours 2693, original 502, over 10 seeds; the 3-seed test passes); 4 combat/timing rows and all 14 map rows unmeasured. The long tail moves into the iteration loops below |
 | Rough skirmish (R1) | Every step built (bridge, input, HUD, victory, AI port) and a Windows player builds; the exit (a 20-minute game played to victory) has not been shown |
-| Make it a game (R2) | Mostly done, launcher included (`launcher-plan.md`); open: walls and gates, ports, **sound and music (none)**, health bars, order markers |
+| Make it a game (R2) | Mostly done, launcher included (`launcher-plan.md`); open: walls and gates, ports, missing order types, end-game statistics; sound, health bars, order markers and income deltas are in |
 | World feel (R3) | M2 fog and M3 placement mostly done; M1 visuals and M4 HUD art and fonts partial (checkboxes below) |
-| P7 | Mostly covered by R1/R2; open: sound, order types, end-game statistics, playing a game through |
-| P8 AI | `ProgressAi` port: economy and build order in, war AI reduced (no squads, towers, trade, defenders, zones, ships) |
+| P7 | Mostly covered by R1/R2; open: order types, end-game statistics, playing a game through; sound is in |
+| P8 AI | `ProgressAi` port: economy and build order in; war AI now refills armies, screens guns with infantry, forms officer squads and targets end-game buildings; still missing towers, trade, defenders, zones, ships |
 | P9, P10 | Not started |
 
-**Health (2026-12-16, after N0):** `dotnet test Hussars.slnx`: 234 pass, 1 skipped (map statistics), 0 fail. Headless, seeds 1 to 3 (no crash, checksums repeat):
+**Health (2026-12-16, after N0):** `dotnet test Hussars.slnx` was 234 pass, 1 skipped (map statistics), 0 fail at N0; after N2/N3 it is 246 pass, 1 skipped, 0 fail. The AI checksums below changed with N2. Headless, seeds 1 to 3 at N0 (no crash, checksums repeat):
 - `--ai 2 --minutes 20` (England): 12 to 17 buildings and 40 to 113 soldiers a bot; food gathered about 180k a bot by 20 minutes (still the overproduction question). Seed 1 checksum `9eb38adae040d7b4`, unchanged by N0.
 - `--ai 4 --nations eng,rus,fra,random --teams 1,1,2,2 --minutes 10`: `random` gives `rus`, `ukr`, `swi` on seeds 1 to 3; every bot trains 18 to 41 soldiers; no one is eliminated.
 - Every playable nation against England, 10 minutes: every nation trains soldiers. Weakest Spain (12 to 22) and England itself (18 to 36); Poland (142 to 152), Scotland (103 to 112) and Portugal (58 to 104) far ahead of the rest (40 to 90), a balance question for N2.
@@ -199,18 +199,18 @@ R1's parts are built but its exit was never shown, and the audit's blocker "a sk
 - Exit: one recorded win against the AI in the player, and the save/load round trip passing.
 
 **N2 — An AI that wins games (P8 core, about 2–3 weeks; `src/Hussars.AI`, `ai.md` backlog).**
-- [ ] Armies refill after losses and escort artillery with infantry (audit open item 1); target the buildings that end a player (`endgame.md` rule).
-- [ ] Officers, drummers and officer squads (backlog 10), through `World.FormSquad`.
+- [x] Armies refill after losses and escort artillery with infantry (audit open item 1); target the buildings that end a player (`endgame.md` rule). `WarAi` refills surviving armies (including below the minimum) to `armyMaxCount`, requires/refills an 8-infantry screen for gun armies and targets enemy peasants and finished town centres first; 8 tests in `AiWarTests`.
+- [x] Officers, drummers and officer squads (backlog 10), through `World.FormSquad`. Roles 21/22/50/51 imported; `EconomyAi` asks for drummer then officer after infantry; `WarAi` forms officer+drummer squads with the largest fitting formation from the session's `Formations` table (now passed by `SkirmishSession` and headless `GameCommand`).
 - [ ] Towers (backlog 9) and market trades (backlog 8): the sim parts exist now.
 - [ ] Food overproduction: compare the AI's peasant and field counts at 5, 10 and 20 minutes with the original (question for the next Windows visit), then fix the food target or the yield.
 - [ ] The 2.4 s think interval with a per-player stagger (backlog 1); this changes every checksum, so do it once and record a new baseline.
-- Exit: in 40-minute headless games, seeds 1 to 3, a bot eliminates the other in at least two of three, and no nation stalls.
+- Exit: in 40-minute headless games, seeds 1 to 3, a bot eliminates the other in at least two of three, and no nation stalls. Partial 2026-12-16 check: seed 1 eliminated player 0 by 20 min, seed 2 by 25 min; seed 3 had player 1 at 1 unit at 35 min. The 40-minute runs became very slow once armies grew past about 300 units, so the exit is not claimed yet.
 
 **N3 — Sound and feedback (about 2 weeks; `unity/Assets`, alongside N2).**
-- [ ] Sound: reverse the `sounds/*.snd` index (the `.ogg` files are standard), then unit acknowledgements, gunfire and cannon, construction, music.
-- [ ] Health bars on damaged units and buildings, move and attack order markers, income deltas on the resource bar.
+- [x] Sound: reverse the `sounds/*.snd` index (the `.ogg` files are standard), then unit acknowledgements, gunfire and cannon, construction, music. `.snd` is struct text; `SndReader` parses all 325 clips, `SkirmishAudio` plays nation music, selection/order acks, weapon shots, construction and build-complete clips (docs/formats/sound.md). Player log shows the index and music decoded with no warnings; real speakers were not listened to in the automated check.
+- [x] Health bars on damaged units and buildings, move and attack order markers, income deltas on the resource bar. Checked in scripted player shots under `build/references/hussars-feedback-2026-12-16/` (damaged house + peasant bars, green move ring/cross, red attack ring/X, red/green per-minute deltas).
 - [ ] Missing orders: attack-ground, guard, patrol, Shift order queue; the original's Pause and Ctrl+S keys.
-- [ ] Port, Wall and Gate build slots: disable them with a reason until the sim has the rules.
+- [x] Port, Wall and Gate build slots: disable them with a reason until the sim has the rules. Darkened cells in the peasant 6x3 grid with a hover reason; visual shot `05_panel_slots.png` shows the greyed cells (tooltip hover needs a real mouse).
 - [ ] End-game box with the original statistics and score (`ui/endgame.md`).
 - Exit: a game played in the player has sound and the original's in-world feedback.
 

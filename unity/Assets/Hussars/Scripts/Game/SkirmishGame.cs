@@ -77,6 +77,8 @@ namespace Hussars.Game
         private RtsCameraController _rig = null!;
         private Hud _hud = null!;
         private SkirmishInput _input = null!;
+        private SkirmishAudio _audio = null!;
+        private readonly Dictionary<Unit, int> _hitsSeen = new Dictionary<Unit, int>();
         private FogOfWar _fog = null!;
         private Minimap _minimap = null!;
         private float _fogNext;
@@ -165,6 +167,7 @@ namespace Hussars.Game
             { var (hx, hz) = _game.Map.Starts[_game.Human]; Debug.Log("[Hussars] mines: " + _game.Map.Objects.Count(o => o.Type.StartsWith("mine", StringComparison.OrdinalIgnoreCase) && !o.Type.EndsWith("s")) + " total, nearest to the start: " + string.Join(", ", _game.Map.Objects.Where(o => o.Type.StartsWith("mine", StringComparison.OrdinalIgnoreCase)).OrderBy(o => (o.X - hx) * (o.X - hx) + (o.Z - hz) * (o.Z - hz)).Take(6).Select(o => $"{o.Type}@{o.X - hx:0},{o.Z - hz:0}"))); }
             _hud.enabled = _input.enabled = _minimap.enabled = true;
             _ready = true;
+            _audio.PlayMusic(_game.Nations[_game.Human]);
             if (_loadWarning.Length > 0) _loadWarningUntil = Time.realtimeSinceStartup + 8;
         }
 
@@ -198,6 +201,9 @@ namespace Hussars.Game
             _input = go.AddComponent<SkirmishInput>();
             var icons = UiIcons.Load(_install);
             _input.Init(_game, cam, icons, _install);
+            _audio = gameObject.AddComponent<SkirmishAudio>();
+            _audio.Init(_install, transform);
+            _input.Audio = _audio;
             _hud.ResourceIcon = t => icons.Resource(t, out var ic) ? ic : (UiIcons.Icon?)null;
             _hud.MenuClicked = ToggleMenu;
             _hud.enabled = _input.enabled = false;   // off while loading, so the loading screen is not drawn over the HUD
@@ -318,6 +324,7 @@ namespace Hussars.Game
         {
             if (!_ready) return;
             _game.Advance(Time.deltaTime);
+            PlayCombatSounds();
             UpdateFog();
             SyncVisuals();
             SyncFields();
@@ -569,6 +576,10 @@ namespace Hussars.Game
             }
         }
 
+        private readonly int[] _gatheredLast = new int[6];
+        private readonly float[] _rate = new float[6];
+        private float _rateTime = -1;
+
         private void UpdateHud()
         {
             var pl = _game.World.Player(_game.Human);
@@ -585,6 +596,28 @@ namespace Hussars.Game
             foreach (var u in _game.World.Units) if (u.Player == _game.Human && !u.Dead) workers[u.GatheringType]++;
             _hud.Workers ??= new int[6];
             for (var i = 0; i < 6; i++) _hud.Workers[i] = workers[BarOrder[i]];
+            // Net income per game minute: observed gathering/mine deposits (Gathered) minus upkeep (Consume * 32 / 20000 per second,
+            // economy.md), smoothed over ~2.5 s. The first sample only seeds the baseline (after a load included), so it never flashes a fake jump.
+            var now = _game.World.Time;
+            if (_rateTime < 0)
+            {
+                for (var i = 0; i < 6; i++) { _gatheredLast[i] = pl.Gathered[BarOrder[i]]; _rate[i] = 0; }
+                _rateTime = now;
+            }
+            else if (now > _rateTime)
+            {
+                var dt = now - _rateTime;
+                for (var i = 0; i < 6; i++)
+                {
+                    var r = BarOrder[i];
+                    var net = (pl.Gathered[r] - _gatheredLast[i]) / dt * 60f - pl.Consume[r] * 32f / 20000f * 60f;
+                    _rate[i] = Mathf.Lerp(_rate[i], net, 1f - Mathf.Exp(-dt / 2.5f));
+                    _gatheredLast[i] = pl.Gathered[r];
+                }
+                _rateTime = now;
+            }
+            _hud.IncomeDelta ??= new int[6];
+            for (var i = 0; i < 6; i++) _hud.IncomeDelta[i] = Mathf.RoundToInt(_rate[i]);
             LogNews(pl);
             var alive = _game.World.Units.Count(u => u.Player == _game.Human && !u.Dead && !u.Type.IsBuilding);
             _status = $"{(int)(_game.World.Time / 60):00}:{(int)(_game.World.Time % 60):00}  x{_game.Speed:0.#}  {alive} units  {_game.State}";
@@ -603,15 +636,40 @@ namespace Hussars.Game
             _upgradesSeen ??= new HashSet<string>();
             foreach (var u in _game.World.Units)
                 if (u.Player == _game.Human && u.Type.IsBuilding && u.Built && !u.Dead && _builtSeen.Add(u.Id) && !first)
+                {
                     _hud.Log(_game.Types.Text("gui", "log.buildingbuilt", "%s1% has been constructed successfully.").Replace("%s1%", _game.Types.DisplayName(u.Type.Sid)));
+                    _audio?.PlayConstruction(true, u.Type.Sid);
+                }
             foreach (var id in pl.UpgradesDone)
                 if (_upgradesSeen.Add(id) && !first)
                     _hud.Log(_game.Types.Text("gui", "log.upgradedone", "Improvement complete: %s1%").Replace("%s1%", _game.Types.UpgradeName(id, pl.Upgrades?.Get(id)?.Value ?? 0)));
         }
 
+        /// <summary>Weapon sounds fire when a unit's Hits counter rises (one landed-shot event); human construction sites tick the hammer clip.</summary>
+        private void PlayCombatSounds()
+        {
+            if (_audio == null) return;
+            foreach (var u in _game.World.Units)
+            {
+                if (u.Dead) continue;
+                if (!_hitsSeen.TryGetValue(u, out var seen)) { _hitsSeen[u] = u.Hits; continue; }
+                if (u.Hits == seen) continue;
+                _hitsSeen[u] = u.Hits;
+                if (!_game.World.AreAllies(u.Player, _game.Human) && _fog != null && !_fog.IsVisibleAt(u.X, u.Z)) continue;
+                _audio.PlayWeapon(u.Type);
+            }
+            foreach (var u in _game.World.Units)
+                if (u.Player == _game.Human && !u.Dead && u.BuildSite != null && u.Activity == UnitActivity.Work)
+                {
+                    _audio.PlayConstruction(false);
+                    break;
+                }
+        }
+
         private void LateUpdate() => _wasPlacing = _input != null && _input.Placing != null;
 
         // scripted runs: HUSSARS_AUTO="<seconds after the game started>:<op>;..." with op gather | move=<dx>,<dz> (all own peasants, from the start) | menu | savemenu | loadmenu | save=<name> | load | exit | surrender | build=<sid|cen|mill|house> | select=<sid|cen|mill|house> | shot=<file>
+        // scripted feedback checks: attack=<sid> (spawn an enemy near the start and attack it) | hurt (damage one own built building, spawning a house if none stands, and one own unit)
         private static readonly HashSet<string> AutoDone = new HashSet<string>();   // each step runs once per process, also across scene reloads
         private string[]? _auto;
         private float _autoStart;
@@ -640,8 +698,56 @@ namespace Hussars.Game
                 {
                     var d = op.Substring(5).Split(',');
                     var (sx, sz) = _game.Map.Starts[_game.Human];
-                    _game.Move(_game.World.Units.Where(u => u.Player == _game.Human && !u.Dead && u.Type.Usage == UnitType.UsagePeasant).ToList(),
-                        sx + float.Parse(d[0], System.Globalization.CultureInfo.InvariantCulture), sz + float.Parse(d[1], System.Globalization.CultureInfo.InvariantCulture));
+                    float mx = sx + float.Parse(d[0], System.Globalization.CultureInfo.InvariantCulture), mz = sz + float.Parse(d[1], System.Globalization.CultureInfo.InvariantCulture);
+                    _game.Move(_game.World.Units.Where(u => u.Player == _game.Human && !u.Dead && u.Type.Usage == UnitType.UsagePeasant).ToList(), mx, mz);
+                    _input.Marker(mx, mz, false);
+                }
+                else if (op.StartsWith("attack=", StringComparison.Ordinal))
+                {
+                    var sid = op.Substring(7);
+                    var other = _game.Players > 1 ? 1 : _game.Human;
+                    for (var p = 0; p < _game.Players; p++) if (p != _game.Human && !_game.World.AreAllies(p, _game.Human)) { other = p; break; }
+                    var cat = _game.TypesFor(other);
+                    var type = cat.Has(sid) ? cat.Get(sid) : _game.Types.Has(sid) ? _game.Types.Get(sid) : null;
+                    if (type != null && !type.IsBuilding)
+                    {
+                        var (sx, sz) = _game.Map.Starts[_game.Human];
+                        var spawnAt = new Vector2(sx + 5, sz);
+                        for (var k = 0; k < 200; k++)
+                        {
+                            var angle = k * 2.4;
+                            var r = 4.5 + 0.7 * Math.Sqrt(k);
+                            var cx = sx + (float)(r * Math.Cos(angle)); var cz = sz + (float)(r * Math.Sin(angle));
+                            if (_game.World.Grid != null && _game.World.Grid.Blocked(cx, cz)) continue;
+                            if (_game.World.Units.Any(u => !u.Dead && (u.X - cx) * (u.X - cx) + (u.Z - cz) * (u.Z - cz) < 0.8f)) continue;
+                            spawnAt = new Vector2(cx, cz);
+                            break;
+                        }
+                        var enemy = _game.World.Spawn(type, other, spawnAt.x, spawnAt.y);
+                        var own = _game.World.Units.Where(u => u.Player == _game.Human && !u.Dead && !u.Type.IsBuilding).ToList();
+                        _game.Attack(own, enemy);
+                        _input.Marker(spawnAt.x, spawnAt.y, true);
+                    }
+                }
+                else if (op == "hurt")
+                {
+                    var own = _game.World.Units.Where(u => u.Player == _game.Human && !u.Dead).ToList();
+                    var building = own.FirstOrDefault(u => u.Type.IsBuilding && u.Built);
+                    if (building == null)
+                    {
+                        var type = _game.House;
+                        var (sx, sz) = _game.Map.Starts[_game.Human];
+                        for (var k = 0; k < 900 && building == null; k++)
+                        {
+                            var angle = k * 2.4;
+                            var r = 4 + 0.8 * Math.Sqrt(k);
+                            var check = _game.CheckPlacement(type, sx + (float)(r * Math.Cos(angle)), sz + (float)(r * Math.Sin(angle)));
+                            if (check.Valid) building = _game.World.Spawn(type, _game.Human, check.X, check.Z);
+                        }
+                    }
+                    if (building != null) SetHp(building, building.Type.MaxHp * 30 / 100);
+                    var unit = own.FirstOrDefault(u => !u.Type.IsBuilding && u.Inside == null);
+                    if (unit != null) SetHp(unit, unit.Type.MaxHp / 2);
                 }
                 else if (op == "menu") ToggleMenu();
                 else if (op == "savemenu") { if (!_menu) ToggleMenu(); _menuPage = 1; }
@@ -683,6 +789,15 @@ namespace Hussars.Game
                 else if (op.StartsWith("shot=", StringComparison.Ordinal)) ScreenCapture.CaptureScreenshot(op.Substring(5));
                 return;
             }
+        }
+
+        /// <summary>Scripted feedback checks only: force damage through the sim's internal Hp setter.</summary>
+        private static void SetHp(Unit u, int hp)
+        {
+            // shortcut: Unit.Hp has an internal setter; reflection keeps this debug hook out of the sim assembly. Drop if the sim exposes damage.
+            var setter = typeof(Unit).GetProperty(nameof(Unit.Hp))?.GetSetMethod(true);
+            if (setter == null) { Debug.LogWarning("[Hussars] auto: Unit.Hp is not writable"); return; }
+            setter.Invoke(u, new object[] { Mathf.Clamp(hp, 1, Math.Max(1, u.Type.MaxHp)) });
         }
 
         private void QuickSave(string name)
@@ -842,6 +957,7 @@ namespace Hussars.Game
                 GUI.Label(new Rect(Screen.width / 2f - 420, 24, 840, 34), _loadWarning, warn);
             }
             if (_menu) { MenuGui(); return; }
+            if (Event.current.type == EventType.Repaint) DrawWorldHealthBars();
             GUI.Label(new Rect(Screen.width - 330, Screen.height - 28, 320, 24), _status);
             if (_game == null || _game.State == SkirmishState.Playing) return;
             var box = new Rect(Screen.width / 2f - 160, Screen.height / 2f - 70, 320, 140);
@@ -851,6 +967,52 @@ namespace Hussars.Game
             if (GUI.Button(new Rect(box.x + 60, box.y + 85, 200, 36), "Main Menu")) GameShell.ToMenu();
         }
 
+
+        /// <summary>
+        /// World health bars over damaged built buildings and damaged units (docs/ui/hud.md "World HUD / ShowHUD": original shows only damaged built
+        /// buildings, red/green fill with a dark border). Hidden for dead objects, unfinished foundations and enemies under fog, like their visuals.
+        /// </summary>
+        private void DrawWorldHealthBars()
+        {
+            var cam = Camera.main;
+            if (cam == null || _game == null) return;
+            var s = Screen.height / 1080f;
+            var border = Mathf.Max(1, Mathf.RoundToInt(1.5f * s));
+            var height = Mathf.Max(5, Mathf.RoundToInt(8 * s));
+            foreach (var u in _game.World.Units)
+            {
+                if (u.Dead || u.Type.MaxHp <= 0 || u.Hp >= u.Type.MaxHp || u.Inside != null) continue;
+                if (u.Type.IsBuilding && !u.Built) continue;
+                if (!_game.World.AreAllies(u.Player, _game.Human) && _fog != null && !_fog.IsVisibleAt(u.X, u.Z)) continue;
+                var y = _game.Map.Terrain.HeightAt(u.X, u.Z);
+                float top = 2.2f;
+                if (u.Type.IsBuilding)
+                {
+                    var r = 0f;
+                    foreach (var (px, pz) in u.Type.BuilderPoints) r = Mathf.Max(r, Mathf.Sqrt(px * px + pz * pz));
+                    top = 2.5f * (r > 0 ? r : 1.5f);
+                }
+                var p = cam.WorldToScreenPoint(new Vector3(u.X, y + top, u.Z));
+                if (p.z <= 0 || p.x < -100 || p.x > Screen.width + 100 || p.y < -50 || p.y > Screen.height + 100) continue;
+                var width = Mathf.Max(24, Mathf.RoundToInt((u.Type.IsBuilding ? 70 : 34) * s));
+                var left = p.x - width * 0.5f;
+                var bottom = Screen.height - p.y - 6f * s;   // IMGUI y grows downward
+                FillRect(new Rect(left - border, bottom - height - border, width + 2 * border, height + 2 * border), new Color(0.05f, 0.05f, 0.05f, 0.95f));
+                FillRect(new Rect(left, bottom - height, width, height), new Color(0.16f, 0.13f, 0.1f, 0.9f));
+                var frac = Mathf.Clamp01(u.Hp / (float)u.Type.MaxHp);
+                var perc = frac * 1.2f - 0.2f;
+                var fill = perc >= 0.66f ? new Color(Mathf.Lerp(1, 0, (perc - 0.5f) * 2), 1, 0) : new Color(1, Mathf.Lerp(0, 1, perc * 2), 0);
+                FillRect(new Rect(left, bottom - height, Mathf.Max(1, width * frac), height), fill);
+            }
+        }
+
+        private static void FillRect(Rect r, Color c)
+        {
+            var old = GUI.color;
+            GUI.color = c;
+            GUI.DrawTexture(r, Texture2D.whiteTexture);
+            GUI.color = old;
+        }
 
         private System.Collections.IEnumerator Shoot(string path)
         {

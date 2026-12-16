@@ -264,8 +264,9 @@ namespace Hussars.Formats
                 _problems?.Add($"structtext: {Path.GetFileName(path)}: unresolved ref {url} {refkey}");
                 return new Flat();
             }
-            // same-file ref without refurl: the section being built, as it stands so far (as structtext.py does)
-            var flat = target == path && !hasUrl ? current ?? new Flat() : Resolve(target, idx);
+            // same-file ref inside a block uses the section as built so far; at section level (no current) it resolves the named section
+            var sameFilePartial = target == path && !hasUrl;
+            var flat = sameFilePartial && current != null ? current : Resolve(target, idx);
             if (sub.Length == 0) return flat.Clone();
             var outFlat = new Flat();
             foreach (var k in flat.Order)

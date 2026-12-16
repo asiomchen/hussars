@@ -274,13 +274,14 @@ namespace Hussars.Skirmish
             world.PeaceUntil = Math.Max(0, rules.PeaceMinutes) * 60f;
             world.SetTeams(teams);
             var humanTypes = catalogs[0];
+            var formations = Formation.Load(install.Root);
             var session = new SkirmishSession(world, map, catalogs, nations, teams, colours, options)
             {
                 Peasant = peasants[0],
                 Centre = humanTypes.First(o => o.IsBuilding && TypeCatalog.UsageOf(o) == 3),
                 House = humanTypes.First(o => o.IsBuilding && TypeCatalog.UsageOf(o) == 2),
                 Mill = humanTypes.First(o => o.IsBuilding && TypeCatalog.UsageOf(o) == 1),
-                Formations = Formation.Load(install.Root),
+                Formations = formations,
                 Speed = rules.GameSpeed == 0 ? 0.7f : rules.GameSpeed == 2 ? 1.4f : 1f,
             };
             var ores = Hussars.AI.OreSpots.From(map.Objects.Select(o => (o.Type, o.X, o.Z)));
@@ -307,7 +308,7 @@ namespace Hussars.Skirmish
                 if (p != session.Human)
                 {
                     var difficulty = (Hussars.AI.AiDifficulty)Math.Clamp(slots[p].Difficulty, 0, 4);
-                    session._bots.Add(new Hussars.AI.ProgressAi(world, p, map.Starts[p], aiNations[nations[p]], ores, difficulty, options.Resources));
+                    session._bots.Add(new Hussars.AI.ProgressAi(world, p, map.Starts[p], aiNations[nations[p]], ores, difficulty, options.Resources, formations));
                 }
             }
             // initmapgen.inc: every human inherits the strongest AI difficulty on the map

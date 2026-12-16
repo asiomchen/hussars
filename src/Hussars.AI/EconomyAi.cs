@@ -210,7 +210,7 @@ namespace Hussars.AI
                 if (!_world.Train(producers[k % producers.Count], type)) break;
         }
 
-        /// <summary>_ai_RequestUnitsProduction for the 17th-century European nations: peasants, a priest, the infantry mix, reiters and artillery. No officers or drummers yet (they need squads), no upgrades, no mercenaries (the original's gold tests never hold).</summary>
+        /// <summary>_ai_RequestUnitsProduction for the 17th-century European nations: peasants, a priest, the infantry mix, reiters, artillery and officer/drummer demand. No upgrades, no mercenaries (the original's gold tests never hold).</summary>
         private void RequestUnitsProduction(PlayerState pl)
         {
             var centres = Count(AiRole.Center);
@@ -245,6 +245,24 @@ namespace Hussars.AI
                 if (Count(AiRole.Cannon) < cannonWanted) Produce(AiRole.Cannon, Math.Max(Math.Min(depots * 2, cannonWanted - Count(AiRole.Cannon)), 0));
                 if (Count(AiRole.Howitzer) < howitzerWanted) Produce(AiRole.Howitzer, Math.Max(Math.Min(2, howitzerWanted - Count(AiRole.Howitzer)), 0));
             }
+
+            // shortcut: the original's gold gate on officer production is not ported; running after the fighting units keeps officers from starving them
+            if (_cid != "ukr" && Count(AiRole.Academy) > 0)
+            {
+                var pikemen17 = Count(AiRole.Infantry17);
+                var want17 = pikemen17 / 36;
+                if (want17 == 0 && pikemen17 > 28) want17 = 1;
+                RequestOfficers(want17, AiRole.Drummer17, AiRole.Officer17);
+                RequestOfficers(Count(AiRole.Pikeman18) / 36, AiRole.Drummer18, AiRole.Officer18);
+            }
+        }
+
+        /// <summary>drummer then officer up to the demand (_ai_RequestUnitsProduction 2104-2135), only where the nation has both roles.</summary>
+        private void RequestOfficers(int want, int drummerRole, int officerRole)
+        {
+            if (want <= 0 || _nation.Role(drummerRole) == null || _nation.Role(officerRole) == null) return;
+            if (Count(drummerRole) < want) Produce(drummerRole, want - Count(drummerRole));
+            if (Count(officerRole) < want) Produce(officerRole, want - Count(officerRole));
         }
 
 

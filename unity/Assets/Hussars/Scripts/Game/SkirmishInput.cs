@@ -23,12 +23,13 @@ namespace Hussars.Game
     {
         private const float UnitRadius = 20, BuildingRadius = 48, DragThreshold = 6;
         // The peasant's 6x3 build grid, row by row, 0 = empty. shortcut: the original's slot order is not in the data files; row 1 and the centre's slot are as seen
-        // in play, the rest is a guess. Mine, wall and gate have no role here (mines go on ore, walls need a line tool), so their slots stay empty.
+        // in play, the rest is a guess. The mine slot stays empty; Port, Wall and Gate are drawn disabled with a reason until the sim has their rules.
+        private const int WallSlot = -1, GateSlot = -2;
         private static readonly int[] BuildSlots =
         {
             AiRole.House, AiRole.Mill, AiRole.Store, 0, AiRole.Temple, AiRole.Port,
             AiRole.Smith, AiRole.Barracks17, AiRole.Stable, AiRole.Market, AiRole.Academy, AiRole.ArtDepot,
-            AiRole.DipCenter, AiRole.Tower, 0, AiRole.Center, 0, 0,
+            AiRole.DipCenter, AiRole.Tower, GateSlot, AiRole.Center, WallSlot, 0,
         };
         private static readonly string[] ResourceLetters = { "", "F", "W", "S", "G", "I", "C" };
 
@@ -55,6 +56,8 @@ namespace Hussars.Game
         private PlacementCheck _ghostCheck;
 
         private UiIcons _icons = null!;
+
+        public SkirmishAudio? Audio;
 
         private readonly Dictionary<string, Texture2D> _cursorTextures = new Dictionary<string, Texture2D>();
         private string _cursorName = "";
@@ -176,6 +179,7 @@ namespace Hussars.Game
         {
             _selected.Clear();
             _selected.AddRange(_game.World.Units.Where(u => u.Player == Human && !u.Dead && u.Type.Sid == sid));
+            if (_selected.Count > 0) Audio?.PlayAck(_selected[0].Type);
         }
 
         private int Human => _game.Human;
@@ -315,6 +319,7 @@ namespace Hussars.Game
             // a squad member selects its whole squad (TSquad.fSelected)
             foreach (var u in hit.Squad?.Members ?? new List<Unit> { hit })
                 if (!u.Dead && !_selected.Contains(u)) _selected.Add(u);
+            Audio?.PlayAck(hit.Type);
         }
 
         // ---- squads and formations (docs/ui/input.md "Formations", docs/ui/unitpanel.md "Squad and formation buttons") ----
@@ -348,6 +353,7 @@ namespace Hussars.Game
             if (inside.Count == 0) return;
             if (!add) _selected.Clear();
             foreach (var u in inside) if (!_selected.Contains(u)) _selected.Add(u);
+            Audio?.PlayAck(inside[0].Type);
         }
 
         // ---- control groups (docs/ui/input.md "Control groups", onshortcut.inc 668-806) ----
@@ -371,6 +377,7 @@ namespace Hussars.Game
                 {
                     _selected.Clear();
                     _selected.AddRange(group);
+                    if (group.Count > 0) Audio?.PlayAck(group[0].Type);
                     // shortcut: "double" is two presses within 0.4 s; the original uses the system double-click time
                     var rig = GetComponent<RtsCameraController>();
                     if (n == _lastGroup && Time.unscaledTime - _lastGroupTime < 0.4f && group.Count > 0 && rig != null) CentreOn(rig, group);
@@ -400,6 +407,7 @@ namespace Hussars.Game
             if (idle.Count == 0) return;
             _selected.Clear();
             _selected.AddRange(idle);
+            Audio?.PlayAck(idle[0].Type);
         }
 
         private void DrawIdleButton()
@@ -433,7 +441,7 @@ namespace Hussars.Game
             }
             var peasants = mobile.Where(u => u.Type.Usage == UnitType.UsagePeasant).ToList();
             var enemy = Pick(pixel, u => u.Player >= 0 && !_game.World.AreAllies(u.Player, Human));
-            if (enemy != null) { _game.Attack(mobile, enemy); return; }
+            if (enemy != null) { _game.Attack(mobile, enemy); Audio?.PlayAck(mobile[0].Type); Marker(enemy.X, enemy.Z, true); return; }
             var own = Pick(pixel, u => u.Player == Human && u.Type.IsBuilding);
             if (own != null && peasants.Count > 0)
             {
@@ -454,12 +462,25 @@ namespace Hussars.Game
                 if (node != null)
                 {
                     _game.Gather(peasants, node);
+                    Audio?.PlayAck(peasants[0].Type);
                     var rest = mobile.Except(peasants).ToList();
-                    if (rest.Count > 0) _game.Move(rest, x, z, attackMove);
+                    if (rest.Count > 0) { _game.Move(rest, x, z, attackMove); Marker(x, z, attackMove); }
                     return;
                 }
             }
             _game.Move(mobile, x, z, attackMove);
+            Audio?.PlayAck(mobile[0].Type);
+            Marker(x, z, attackMove);
+        }
+
+        private readonly List<(float X, float Z, bool Attack, float Start)> _markers = new List<(float, float, bool, float)>();
+        private const float MarkerSeconds = 0.8f;
+
+        /// <summary>An order marker on the ground at (x, z): move = yellow-green ring with a cross, attack = red ring with an X. Fades over <see cref="MarkerSeconds"/>.</summary>
+        public void Marker(float x, float z, bool attack)
+        {
+            _markers.Add((x, z, attack, Time.unscaledTime));
+            if (_markers.Count > 16) _markers.RemoveAt(0);
         }
 
         private void PlaceAt(Vector2 pixel, bool keep)
@@ -469,6 +490,7 @@ namespace Hussars.Game
             if (!check.Valid) return;
             var peasants = _selected.Where(u => u.Type.Usage == UnitType.UsagePeasant).ToList();
             var site = _game.Build(_placing.Sid, check.X, check.Z, peasants);
+            if (site != null) Audio?.PlayAck(peasants.Count > 0 ? peasants[0].Type : site.Type);
             if (site != null && !keep) _placing = null;
         }
 
@@ -591,6 +613,56 @@ namespace Hussars.Game
             GL.PopMatrix();
         }
 
+        /// <summary>Short-lived move and attack markers projected on the ground; drawn with GL lines like the rally crosses above.</summary>
+        private void DrawMarkers()
+        {
+            if (_markers.Count == 0) return;
+            _lineMaterial ??= Shader.Find("Hidden/Internal-Colored") is Shader lineShader ? new Material(lineShader) { hideFlags = HideFlags.HideAndDontSave } : null;
+            if (_lineMaterial == null) return;
+            var now = Time.unscaledTime;
+            _markers.RemoveAll(m => now - m.Start >= MarkerSeconds);
+            if (_markers.Count == 0) return;
+            _lineMaterial.SetPass(0);
+            GL.PushMatrix();
+            GL.LoadPixelMatrix(0, Screen.width, Screen.height, 0);
+            var flip = Screen.height;
+            void Line(float x1, float z1, float x2, float z2)
+            {
+                var a = _camera.WorldToScreenPoint(new Vector3(x1, _map.HeightAt(x1, z1) + 0.06f, z1));
+                var b = _camera.WorldToScreenPoint(new Vector3(x2, _map.HeightAt(x2, z2) + 0.06f, z2));
+                if (a.z <= 0 || b.z <= 0) return;
+                for (var w = -1; w <= 1; w++) { GL.Vertex3(a.x + w, flip - a.y, 0); GL.Vertex3(b.x + w, flip - b.y, 0); }
+            }
+            GL.Begin(GL.LINES);
+            foreach (var m in _markers)
+            {
+                var t = Mathf.Clamp01((now - m.Start) / MarkerSeconds);
+                GL.Color(m.Attack ? new Color(1f, 0.15f, 0.1f, 1f - t) : new Color(0.65f, 1f, 0.2f, 1f - t));
+                var radius = m.Attack ? 0.75f : 0.7f;
+                const int segments = 24;
+                for (var i = 0; i < segments; i++)
+                {
+                    var a = i * Mathf.PI * 2 / segments;
+                    var b = (i + 1) * Mathf.PI * 2 / segments;
+                    Line(m.X + Mathf.Cos(a) * radius, m.Z + Mathf.Sin(a) * radius, m.X + Mathf.Cos(b) * radius, m.Z + Mathf.Sin(b) * radius);
+                }
+                if (m.Attack)
+                {
+                    var d = radius * 0.7f;
+                    Line(m.X - d, m.Z - d, m.X + d, m.Z + d);
+                    Line(m.X - d, m.Z + d, m.X + d, m.Z - d);
+                }
+                else
+                {
+                    const float d = 0.22f;
+                    Line(m.X - d, m.Z, m.X + d, m.Z);
+                    Line(m.X, m.Z - d, m.X, m.Z + d);
+                }
+            }
+            GL.End();
+            GL.PopMatrix();
+        }
+
         private void OnGUI()
         {
             if (_game == null) return;
@@ -600,6 +672,7 @@ namespace Hussars.Game
             if (Event.current.type == EventType.Repaint)
             {
                 DrawRings();
+                DrawMarkers();
                 DrawIdleButton();
                 if (_dragging)
                 {
@@ -850,8 +923,21 @@ namespace Hussars.Game
                 var slots = new (string Text, float Alpha, bool Dark, System.Action Click, UiIcons.Icon? Icon, string Corner, float Progress, string Tip)[18];
                 for (var s = 0; s < BuildSlots.Length; s++)
                 {
-                    var type = BuildSlots[s] == 0 ? null : _nation.Role(BuildSlots[s]);
+                    var role = BuildSlots[s];
                     var index = (s % 6) * 3 + s / 6;
+                    if (role == AiRole.Port || role == WallSlot || role == GateSlot)
+                    {
+                        // not in the sim yet: grey out with a reason instead of placing a building without rules
+                        var title = role == AiRole.Port ? "Port" : role == WallSlot ? "Wall" : "Gate";
+                        var reason = role == AiRole.Port ? "ports and ships are not simulated yet" : role == WallSlot ? "walls are not simulated yet" : "gates are not simulated yet";
+                        UiIcons.Icon? icon = null;
+                        if (role == AiRole.Port) { var port = _nation.Role(AiRole.Port); if (port != null && _icons.Building(port.Sid, out var portIcon)) icon = portIcon; }
+                        else if (role == WallSlot) { if (_icons.Building("eurswa", out var wIcon)) icon = wIcon; }
+                        else if (_icons.Building("eursga", out var gIcon)) icon = gIcon;
+                        slots[index] = (title, 1f, true, () => { }, icon, "", 0, $"<color=#FFFFFF>{title}</color>\n<color=#FF8080>Not available: {reason}.</color>");
+                        continue;
+                    }
+                    var type = role == 0 ? null : _nation.Role(role);
                     if (type == null || !type.IsBuilding) { slots[index] = ("", 0, false, () => { }, null, "", 0, ""); continue; }
                     var reqs = _nation.Requires(type.Sid).All(r => _game.World.BuiltCount(Human, r) > 0);
                     var pay = pl.CanPay(_game.World.Cost(type, Human));
@@ -918,7 +1004,7 @@ namespace Hussars.Game
                 if (r.Contains(Event.current.mousePosition))
                 {
                     tip = buttons[i].Tip;
-                    if (Event.current.type == EventType.MouseDown && Event.current.button == 0) { click(); Event.current.Use(); }
+                    if (Event.current.type == EventType.MouseDown && Event.current.button == 0) { Audio?.PlayUi("btnclick"); click(); Event.current.Use(); }
                 }
             }
             if (tip.Length > 0)

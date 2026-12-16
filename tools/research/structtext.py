@@ -131,10 +131,10 @@ class Game:
         if idx is None or idx >= len(secs):    # dangling ref (exists in the shipped data): treated as an empty base
             self.warnings.append(f"{path.name}: unresolved {attrs}")
             return {}
-        if target == path and "refurl" not in attrs and secs[idx].name == name:
-            flat = current or {}               # same-file ref to the section being built: use its state so far
+        if target == path and "refurl" not in attrs and current is not None:
+            flat = current                        # same-file ref inside a block: the section as built so far
         else:
-            flat = self._resolve(target, idx)
+            flat = self._resolve(target, idx)     # section-level same-file ref (or refurl): the named section
         return dict(_subtree(flat, sub)) if sub else dict(flat)
 
     @staticmethod

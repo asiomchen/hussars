@@ -11,7 +11,7 @@ namespace Hussars.AI
 
         /// <param name="difficulty">The original's internal level; the lobby's Normal..Impossible are Easy..VeryHard (docs/ai.md "Difficulty levels").</param>
         public ProgressAi(Hussars.Sim.World world, int player, (float X, float Z) start, AiNation nation, System.Collections.Generic.IReadOnlyList<OreSpot> ores,
-            AiDifficulty difficulty = AiDifficulty.VeryHard, int startResources = 0)
+            AiDifficulty difficulty = AiDifficulty.VeryHard, int startResources = 0, System.Collections.Generic.IReadOnlyDictionary<string, Hussars.Sim.Formation>? formations = null)
         {
             Player = player;
             Difficulty = difficulty;
@@ -20,7 +20,7 @@ namespace Hussars.AI
             pl.IsAi = true;
             pl.Difficulty = (int)difficulty;
             _economy = new EconomyAi(world, player, start, nation, ores, difficulty, startResources);
-            _war = new WarAi(world, player, start, nation);
+            _war = new WarAi(world, player, start, nation, formations);
         }
 
         public int Player { get; }
