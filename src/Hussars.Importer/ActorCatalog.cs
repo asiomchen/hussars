@@ -24,6 +24,13 @@ namespace Hussars.Importer
         public bool AlphaTest { get; internal set; }
         /// <summary>Draw both faces (<c>FaceCulling = fcNoCull</c>).</summary>
         public bool DoubleSided { get; internal set; }
+        /// <summary>Front emission (red, green, blue); with <see cref="EmissionOnly"/> it is the colour the texture is multiplied by.</summary>
+        public float[] Emission { get; internal set; } = new float[3];
+        /// <summary>Diffuse 0 and an emission (the field materials in env.mat): the sun does not light it, the texture is just multiplied by the emission.</summary>
+        public bool EmissionOnly { get; internal set; }
+        /// <summary>Front <c>Ambient</c> and <c>Diffuse</c> (red channel; the data keeps them grey): the original lights a surface as ambient x Ambient + sun x Diffuse x N.L. Buildings 0.157 / 0.643, units and trees 0.25 / 0.78; 1 when a material has none.</summary>
+        public float Ambient { get; internal set; } = 1;
+        public float Diffuse { get; internal set; } = 1;
     }
 
     /// <summary>One LOD of a mesh entry: LOD index and the .osm/.oss file.</summary>
@@ -182,6 +189,8 @@ namespace Hussars.Importer
                             // Contains, not equals: the data has one 'w bmAlphaTest50' typo.
                             var blending = s.Get("Material.BlendingMode") ?? "";
                             var alphaTest = blending.Contains("bmAlphaTest");
+                            float Prop(string key, float fallback = 0) => float.TryParse(s.Get("Material.FrontProperties." + key), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v) ? v : fallback;
+                            var emission = new[] { Prop("Emission.Red"), Prop("Emission.Green"), Prop("Emission.Blue") };
                             table[s.Get("Material.Name") ?? ""] = new MaterialRef // last wins, like structtext.py
                             {
                                 Name = s.Get("Material.Name") ?? "",
@@ -189,6 +198,11 @@ namespace Hussars.Importer
                                 AlphaTest = alphaTest,
                                 PlayerColorMask = !alphaTest && blending.Contains("bmOpaque") && s.Get("Material.Texture.textureformat") == "tfRGBA",
                                 DoubleSided = s.Get("Material.FaceCulling") == "fcNoCull",
+                                Emission = emission,
+                                Ambient = Prop("Ambient.Red", 1),
+                                Diffuse = Prop("Diffuse.Red", 1),
+                                // only a written Diffuse.Red = 0 counts: a material without one inherits refbase's 0.78
+                                EmissionOnly = s.Get("Material.FrontProperties.Diffuse.Red") != null && Prop("Diffuse.Red") <= 0 && emission.Any(e => e > 0),
                             };
                         }
                     else problems?.Add($"catalog: no material library '{lib}'");

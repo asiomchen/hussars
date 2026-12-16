@@ -46,6 +46,9 @@ namespace Hussars.Game.Rendering
             return root;
         }
 
+        // Tiles whose texture has dark brown cracks; the original shows those places as pale dry-grass streaks (docs/rendering-comparison-2026-12-15.md).
+        private static readonly HashSet<string> DirtBlocks = new HashSet<string> { "grass5", "rock9", "grass_ground1", "grass_ground2", "grass_ground3" };
+
         private static Texture2DArray TileTextures(GameInstall install, SortedSet<byte> ids, int[] layerOf, string season)
         {
             var text = new StructText(install.Root);
@@ -57,14 +60,16 @@ namespace Hussars.Game.Rendering
             var array = new Texture2DArray(TextureSize, TextureSize, ids.Count, TextureFormat.DXT1, true, false)
             {
                 name = season + " terrain tiles", filterMode = FilterMode.Trilinear, wrapMode = TextureWrapMode.Repeat,
-                anisoLevel = 4,
+                anisoLevel = 16,
             };
             var layer = 0;
+            var dirt = new float[128];
             foreach (var id in ids)
             {
                 var block = summer.Get($"Blocks[{id}].TileBlock")
                     ?? throw new InvalidDataException($"{season} terrain has no tile {id}");
                 if (!materials.TryGetValue(block, out var mat)) throw new InvalidDataException($"No terrain material for {block}");
+                if (layer < dirt.Length && DirtBlocks.Contains(block)) dirt[layer] = 1;
                 var gamePath = mat.Get("Material.Texture.image")
                     ?? throw new InvalidDataException($"No terrain texture for {block}");
                 var path = text.MapPath(gamePath)
@@ -98,6 +103,7 @@ namespace Hussars.Game.Rendering
                 layerOf[id] = layer++;
             }
             array.Apply(false, true);
+            Shader.SetGlobalFloatArray("_TileDirt", dirt);
             return array;
         }
 

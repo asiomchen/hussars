@@ -15,6 +15,10 @@ Shader "Hussars/Actor"
         _BoneTex("Bone texture (_GPUSKIN)", 2D) = "black" {}
         _Anim("Clip: first frame, frame count, phase, speed (_GPUSKIN)", Vector) = (0, 1, 0, 1)
         [Enum(UnityEngine.Rendering.CullMode)] _Cull("Cull (Back = fcCull, Off = fcNoCull)", Float) = 2
+        // emission-only material (.mat Diffuse 0 + Emission, the fields): a > 0 draws albedo * rgb with no sun, ambient or shadow
+        _Emission("Emission (rgb), a = 1 for unlit", Color) = (0, 0, 0, 0)
+        // x = the materials Ambient (buildings 0.157, units and trees 0.25 in the data): light = ambient x x + sun x N.L. The data Diffuse (0.643 / 0.78) is not applied: measured on the Poland hall, the originals lit white walls reach ~0.8 of their albedo, i.e. an unscaled sun (with Diffuse they came out at ~0.5 and flat).
+        _LightMul("Ambient, Diffuse factors", Vector) = (1, 1, 0, 0)
         // placement ghost (_GHOST): the building drawn translucent, its alpha pulsing between x and y every z seconds; rgb = colour multiplier, emission added (original: miscext2/unit.script blink modes)
         _GhostMul("Ghost colour multiplier", Color) = (0.8, 0.8, 0.8, 1)
         _GhostEmit("Ghost emission", Color) = (0, 0, 0, 0)
@@ -42,6 +46,8 @@ Shader "Hussars/Actor"
         CBUFFER_START(UnityPerMaterial)
             float4 _BaseMap_ST;
             float4 _PlayerColor;
+            float4 _Emission;
+            float4 _LightMul;
             float4 _Anim; // _GPUSKIN: x = clip first frame, y = frame count, z = phase (frames), w = speed multiplier
             float _Cutoff;
             float4 _GhostMul;
@@ -109,6 +115,7 @@ Shader "Hussars/Actor"
             #pragma vertex vert
             #pragma fragment frag
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "HussarsFog.hlsl"
 
@@ -140,14 +147,21 @@ Shader "Hussars/Actor"
                 // distance) and lose coverage (sprites thin out). Undo the darkening and boost alpha as the mip level rises.
                 half lod = max(0, CALCULATE_TEXTURE2D_LOD(_BaseMap, sampler_BaseMap, i.uv));
                 clip(saturate(tex.a * (1 + 0.3h * lod)) - _Cutoff);
-                half3 albedo = lerp(tex.rgb, saturate(tex.rgb / max(tex.a, 0.1h)), saturate(lod));
+                half3 albedo = lerp(tex.rgb, saturate(tex.rgb / max(tex.a, 0.45h)), saturate(lod));   // floor 0.45, not 0.1: a smaller floor made soft alpha edges (ore plates) glow
             #else
                 half3 albedo = lerp(tex.rgb, tex.rgb * i.playerColor.rgb, tex.a * i.playerColor.a);
             #endif
                 half3 n = normalize(i.nrmWS);
                 Light l = GetMainLight(TransformWorldToShadowCoord(i.posWS));
                 // unity_AmbientSky, not SampleSH: SH was ~black for runtime-set ambient. Values: see GameLook.cs.
-                half3 light = l.color * (saturate(dot(n, l.direction)) * l.shadowAttenuation) + unity_AmbientSky.rgb;
+            #ifdef _ALPHATEST_ON
+                // Leaf cards are thin and lit from both sides: blend towards |N.L| so the card seen from behind is not black (the original shows even muted foliage).
+                half ndl = lerp(saturate(dot(n, l.direction)), abs(dot(n, l.direction)), 0.7h);
+            #else
+                half ndl = saturate(dot(n, l.direction));
+            #endif
+                half3 light = l.color * (ndl * l.shadowAttenuation) + unity_AmbientSky.rgb * _LightMul.x;
+                if (_Emission.a > 0) light = _Emission.rgb;
                 // Scenery and units deep under the cloud bank are hidden, so no silhouettes show through thick fog.
                 clip(HussarsFogVisibility(i.posWS) - 0.30h);
             #ifdef _GHOST

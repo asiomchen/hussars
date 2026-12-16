@@ -527,5 +527,17 @@ namespace Hussars.Tests
             Assert.Equal(SkirmishState.Won, game.State);
             Assert.True(pikeman.Dead);     // an eliminated player's remaining units are killed
         }
+
+        /// <summary>The panel places buttons at the country records' x,y cells (original: the town hall's peasant at column 0, its century upgrade in row 2).</summary>
+        [SkirmishFact]
+        public void ProduceAndUpgradeButtonsKeepTheirRecordCells()
+        {
+            var game = New();
+            var nation = Hussars.AI.AiNation.FromScript(game.Types.NationData.Country, sid => game.Types.Has(sid) ? game.Types.Get(sid) : null);
+            Assert.Equal((0, 0), nation.CellOf("engcen", "peaeng"));
+            Assert.Equal((2, 0), nation.CellOf("engbar", "musketeer"));
+            var up = game.World.Player(game.Human).Upgrades!.Get("engcen.1")!;
+            Assert.Equal((2, 2), (up.X, up.Y));
+        }
     }
 }

@@ -20,6 +20,9 @@ namespace Hussars.Sim
         /// <summary>The building sid before the first dot.</summary>
         public string Place => Id.Contains('.') ? Id.Substring(0, Id.IndexOf('.')) : Id;
         public int Level { get; internal set; }
+        /// <summary>The control-grid cell (column, row) of its button in the building's panel.</summary>
+        public int X { get; internal set; }
+        public int Y { get; internal set; }
         public int Kind { get; internal set; }
         public double Value { get; internal set; }
         /// <summary>Weapon kinds (iarrparam1) for damage, protection and attack pause.</summary>
@@ -71,7 +74,7 @@ namespace Hussars.Sim
                 var sarr = List(d, "sarrparam2").Cast<object?>().Select(x => x as string ?? "").ToList();
                 var up = new UpgradeType
                 {
-                    Id = id, Level = (int)Num(d, "level"), Kind = kind, Value = Num(d, "value"),
+                    Id = id, Level = (int)Num(d, "level"), X = (int)Num(d, "x"), Y = (int)Num(d, "y"), Kind = kind, Value = Num(d, "value"),
                     Kinds = List(d, "iarrparam1").Cast<object?>().Select(x => (int)Convert.ToDouble(x ?? 0)).Where(k => k != 0).ToArray(),
                     Time = (float)Num(d, "time"),
                     Enabled = d.TryGetValue("enabled", out var en) && en is bool eb && eb,

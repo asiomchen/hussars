@@ -196,6 +196,9 @@ namespace Hussars.Game.Models
                 material.SetFloat("_AlphaTest", reference?.AlphaTest == true ? 1 : 0);
                 if (reference?.AlphaTest == true) material.EnableKeyword("_ALPHATEST_ON");
                 material.SetFloat("_Cull", reference?.DoubleSided == true ? (float)CullMode.Off : (float)CullMode.Back);
+                // not applied: scaling ambient by the data value (0.157 buildings, 0.25 units/trees) darkened trees to black and left the hall flat (2026-12-15); _LightMul stays at its default 1
+                // diffuse 0 + emission (the fields): unlit, texture x emission (alpha 1 switches the shader's lighting off)
+                if (reference?.EmissionOnly == true) material.SetColor("_Emission", new Color(reference.Emission[0], reference.Emission[1], reference.Emission[2], 1));
             }
             var texture = reference?.Texture != null ? Texture(reference.Texture) : null;
             if (texture != null)

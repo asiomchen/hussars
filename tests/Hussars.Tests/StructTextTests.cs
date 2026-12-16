@@ -295,6 +295,10 @@ section.begin {refurl=.\data\materials\ref\refunit.mat}
    Material.Texture.image = .\data\materials\units\texw.dds
    Material.BlendingMode = w bmAlphaTest50
    Material.FaceCulling = fcNoCull
+   Material.FrontProperties.Diffuse.Red = 0
+   Material.FrontProperties.Emission.Red = 0.5
+   Material.FrontProperties.Emission.Green = 0.25
+   Material.FrontProperties.Emission.Blue = 1
 section.end
 ");
             foreach (var f in new[] { "animations/aaf/archer.aaf", "actors/units/archer.tlf", "actors/units/archer.oss", "actors/units/archer_lo.oss",
@@ -331,6 +335,11 @@ section.end
             Assert.True(m0.Material.PlayerColorMask);                 // inherited tfRGBA + bmOpaque
             var winter = m0.WinterMaterials.Single();
             Assert.True(winter.AlphaTest && winter.DoubleSided && !winter.PlayerColorMask); // typo'd blend mode still read
+            Assert.False(m0.Material.EmissionOnly);
+            Assert.True(winter.EmissionOnly);                          // diffuse 0 and an emission: drawn unlit (the fields)
+            Assert.Equal(new[] { 0.5f, 0.25f, 1f }, winter.Emission);
+            Assert.Equal((0f, 1f), (winter.Diffuse, winter.Ambient));      // written Diffuse 0, no Ambient: the lighting factors default to 1
+            Assert.Equal((1f, 1f), (m0.Material.Diffuse, m0.Material.Ambient));
             Assert.Equal(Path.Combine(_root, "data", "materials", "units", "tex.dds"), m0.Material.Texture);
             Assert.Equal(new[] { "tex" }, m0.SummerMaterials.Select(m => m.Name));
             Assert.Equal(Path.Combine(_root, "data", "materials", "units", "texw.dds"), m0.WinterMaterials.Single().Texture);

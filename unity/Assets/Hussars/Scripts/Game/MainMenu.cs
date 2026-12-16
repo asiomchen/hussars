@@ -47,11 +47,12 @@ namespace Hussars.Game
             "Netherlands", "Denmark", "Portugal", "Piedmont", "Saxony", "Bavaria", "Hungary", "Switzerland", "Scotland",
         };
 
-        private static readonly Color[] Slot =
+        // Same gKeyColor table as SkirmishGame.PlayerColours (docs/formats/materials.md).
+        private static readonly Color32[] Slot =
         {
-            new Color(0.2f, 0.4f, 0.95f), new Color(0.95f, 0.2f, 0.15f), new Color(0.2f, 0.8f, 0.3f), new Color(0.95f, 0.85f, 0.2f),
-            new Color(0.7f, 0.3f, 0.9f), new Color(0.2f, 0.85f, 0.85f), new Color(0.95f, 0.55f, 0.15f), new Color(0.85f, 0.85f, 0.85f),
-            new Color(0.95f, 0.45f, 0.65f), new Color(0.55f, 0.75f, 0.2f), new Color(0.6f, 0.4f, 0.25f), new Color(0.15f, 0.55f, 0.5f),
+            new Color32(206, 8, 7, 255), new Color32(31, 101, 203, 255), new Color32(58, 255, 160, 255), new Color32(146, 61, 216, 255),
+            new Color32(255, 106, 6, 255), new Color32(36, 180, 18, 255), new Color32(164, 255, 255, 255), new Color32(255, 80, 140, 255),
+            new Color32(255, 235, 0, 255), new Color32(0, 153, 167, 255), new Color32(140, 190, 80, 255), new Color32(140, 100, 80, 255),
         };
 
         private Page _page;

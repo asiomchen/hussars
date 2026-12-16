@@ -226,6 +226,7 @@ namespace Hussars.Game
         private void Update()
         {
             _selected.RemoveAll(u => u.Dead);
+            DrawWorldRings();
             var mouse = (Vector2)Input.mousePosition;
             var overIdle = IdleRect.Contains(new Vector2(mouse.x, Screen.height - mouse.y));
             var overPanel = overIdle || _panel.Contains(new Vector2(mouse.x, Screen.height - mouse.y));
@@ -470,6 +471,67 @@ namespace Hussars.Game
         // colour white), nothing else. shortcut: units get a ring of radius 0.5; buildings one that holds their footprint mask.
         private Material? _lineMaterial;
 
+
+        // Selection rings as flat bands on the terrain, depth-tested like the original's (SelectionWidth 0.1, TerrainCollide): units and buildings
+        // hide the far part of the ring, which gives the open arcs seen in play (2026-12-15).
+        private Material? _ringMaterial;
+        private Mesh? _ringMesh;
+        private readonly List<Vector3> _ringVertices = new List<Vector3>();
+        private readonly List<Color> _ringColors = new List<Color>();
+        private readonly List<int> _ringTriangles = new List<int>();
+
+        private void DrawWorldRings()
+        {
+            if (_selected.Count == 0 || _map == null) return;
+            if (_ringMaterial == null)
+            {
+                if (Shader.Find("Hidden/Internal-Colored") is not Shader shader) return;
+                _ringMaterial = new Material(shader) { hideFlags = HideFlags.HideAndDontSave, renderQueue = 3000 };
+                _ringMaterial.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+                _ringMaterial.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+                _ringMaterial.SetInt("_Cull", 0);
+                _ringMaterial.SetInt("_ZWrite", 0);
+                _ringMaterial.SetInt("_ZTest", (int)UnityEngine.Rendering.CompareFunction.LessEqual);
+                _ringMesh = new Mesh { name = "selection rings", indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
+            }
+            _ringVertices.Clear(); _ringColors.Clear(); _ringTriangles.Clear();
+            const int segments = 28;
+            foreach (var u in _selected)
+            {
+                var radius = 0.5f;
+                var color = new Color(1, 0.85f, 0.1f, 0.95f);   // yellow in play (seen 2026-12-15), although refunit.prop says white
+                if (u.Type.IsBuilding)
+                {
+                    radius = 1.5f;
+                    // the circle that holds the footprint: the farthest mask cell (a cell is 0.5 tiles) from the centre; without a mask, outside the builder points
+                    foreach (var (cx, cz) in u.Type.MaskCells(u.X, u.Z)) radius = Mathf.Max(radius, Mathf.Sqrt((cx - u.X) * (cx - u.X) + (cz - u.Z) * (cz - u.Z)) + 0.25f);
+                    if (u.Type.Mask.Length == 0) foreach (var p in u.Type.BuilderPoints) radius = Mathf.Max(radius, Mathf.Sqrt(p.X * p.X + p.Z * p.Z) + 0.4f);
+                    color.a = 0.85f;
+                }
+                const float half = 0.07f;   // SelectionWidth 0.1, a little more for our farther camera
+                var first = _ringVertices.Count;
+                for (var i = 0; i < segments; i++)
+                {
+                    var a = i * Mathf.PI * 2 / segments;
+                    float c = Mathf.Cos(a), s = Mathf.Sin(a);
+                    foreach (var r in new[] { radius - half, radius + half })
+                    {
+                        float x = u.X + c * r, z = u.Z + s * r;
+                        _ringVertices.Add(new Vector3(x, _map.HeightAt(x, z) + 0.06f, z));
+                        _ringColors.Add(color);
+                    }
+                    var k = first + i * 2; var next = first + (i + 1) % segments * 2;
+                    _ringTriangles.AddRange(new[] { k, k + 1, next, next, k + 1, next + 1 });
+                }
+            }
+            _ringMesh!.Clear();
+            _ringMesh.SetVertices(_ringVertices);
+            _ringMesh.SetColors(_ringColors);
+            _ringMesh.SetTriangles(_ringTriangles, 0);
+            _ringMesh.RecalculateBounds();
+            Graphics.DrawMesh(_ringMesh, Matrix4x4.identity, _ringMaterial, 0);
+        }
+
         private void DrawRings()
         {
             _lineMaterial ??= Shader.Find("Hidden/Internal-Colored") is Shader lineShader ? new Material(lineShader) { hideFlags = HideFlags.HideAndDontSave } : null;
@@ -479,31 +541,6 @@ namespace Hussars.Game
             GL.LoadPixelMatrix(0, Screen.width, Screen.height, 0);   // GUI space: origin top-left, so screen points need y flipped (h - y)
             var flip = Screen.height;
             GL.Begin(GL.LINES);
-            const int segments = 28;
-            foreach (var u in _selected)
-            {
-                var radius = 0.5f;
-                GL.Color(u.Type.IsBuilding ? new Color(1, 0.85f, 0.1f, 0.8f) : new Color(1, 0.85f, 0.1f, 0.9f));   // yellow in play (seen 2026-12-15), although refunit.prop says white
-                if (u.Type.IsBuilding)
-                {
-                    radius = 1.5f;
-                    // the circle that holds the footprint: the farthest mask cell (a cell is 0.5 tiles) from the centre; without a mask, outside the builder points
-                    foreach (var (cx, cz) in u.Type.MaskCells(u.X, u.Z)) radius = Mathf.Max(radius, Mathf.Sqrt((cx - u.X) * (cx - u.X) + (cz - u.Z) * (cz - u.Z)) + 0.25f);
-                    if (u.Type.Mask.Length == 0) foreach (var p in u.Type.BuilderPoints) radius = Mathf.Max(radius, Mathf.Sqrt(p.X * p.X + p.Z * p.Z) + 0.4f);
-                }
-                Vector3 previous = default;
-                for (var i = 0; i <= segments; i++)
-                {
-                    var a = i * Mathf.PI * 2 / segments;
-                    float x = u.X + Mathf.Cos(a) * radius, z = u.Z + Mathf.Sin(a) * radius;
-                    var s = _camera.WorldToScreenPoint(new Vector3(x, _map.HeightAt(x, z) + 0.05f, z));
-                    if (i > 0 && s.z > 0 && previous.z > 0)
-                    {
-                        GL.Vertex3(previous.x, flip - previous.y, 0); GL.Vertex3(s.x, flip - s.y, 0);
-                    }
-                    previous = s;
-                }
-            }
             // rally points of the selected buildings: a red cross on the ground, as the original draws it (showrallypoints.inc).
             // shortcut: two GL lines; the original's marker is a model, not looked up yet
             GL.Color(new Color(0.9f, 0.1f, 0.1f, 0.9f));
@@ -619,45 +656,17 @@ namespace Hussars.Game
             _tip ??= new GUIStyle(_name) { fontSize = 12, wordWrap = true, richText = true, alignment = TextAnchor.UpperLeft };
             var pl = _game.World.Player(Human);
 
-            // frame: params 209 x 142 at the bottom left, the control side to its right up to the minimap's width
-            float width = Screen.width - 289, top = Screen.height - 142f;
-            _panel = new Rect(0, top - 9, width, 151);
-            var controlLeft = 209f;
-            var controlWidth = width - 209 - 35;
-            Sprite("unitpanel.leftbackground", new Rect(0, top, 209, 142));
-            Sprite("unitpanel.rightbackground", new Rect(controlLeft, top, 1663, 142), controlWidth);
-            Sprite("unitpanel.topframe", new Rect(0, top - 9, 1872, 15), width - 35);
-            Sprite("unitpanel.bottomframe", new Rect(0, top + 136, 1872, 15), width - 35);
-            Sprite("unitpanel.rightframe", new Rect(width - 35, top - 9, 35, 160));
-
             // the first selected thing is shown; more than one type shows the list instead
             var types = _selected.GroupBy(u => u.Type.Sid).ToList();
             var single = types.Count == 1;
             var lead = _selected[0];
+            float top = Screen.height - 142f;
+            var controlLeft = 209f;
 
-            if (single)
-            {
-                Sprite("unitpanel.unitname.background", new Rect(-16, top - 48, 380, 39));
-                GUI.Label(new Rect(-16 + 27, top - 48 + 6, 340, 24), $"{_game.Types.DisplayName(lead.Type.Sid)} - {_game.Types.DisplayName(_game.Types.Nation)}", _name);
-                if (UiIconOf(lead, out var portrait)) UiIcons.Draw(new Rect(17, top + 10, 46, 46), portrait);
-                if (_selected.Count > 1) Text(new Rect(19, top + 10, 44, 24), _selected.Count.ToString(), _num);
-                if (lead.Type.MaxHp > 0)
-                {
-                    var frac = Mathf.Clamp01(lead.Hp / (float)lead.Type.MaxHp);
-                    var perc = frac * 1.2f - 0.2f;
-                    var colour = perc >= 0.66f ? new Color(Mathf.Lerp(1, 0, (perc - 0.5f) * 2), 1, 0) : new Color(1, Mathf.Lerp(0, 1, perc * 2), 0);
-                    var old = GUI.color;
-                    GUI.color = colour;
-                    GUI.DrawTexture(new Rect(17, top + 10 + 46 - 10, Mathf.Clamp(Mathf.Round(frac * 46), 2, 46), 4), _white);
-                    GUI.color = old;
-                    GUI.Label(new Rect(17, top + 10 + 48, 46, 20), lead.Hp.ToString(), _num);
-                }
-                if (!lead.Type.IsBuilding || lead.Built) DrawStats(lead, top);
-                else GUI.Label(new Rect(75, top + 14, 130, 24), $"Building {(int)(lead.BuildProgress * 100)}%", _name);
-            }
-
-            // the control side: icons in three rows, filled by column
+            // the control side: icons in three rows; without a cell of their own they fill by column. A button takes the cell its country record gives (original: x, y).
             var buttons = new List<(string Text, float Alpha, bool Dark, System.Action Click, UiIcons.Icon? Icon, string Corner, float Progress, string Tip)>();
+            var cells = new Dictionary<int, (int X, int Y)>();
+            void At(int x, int y) => cells[buttons.Count] = (x, y);
             var peasants = mobile.Where(u => u.Type.Usage == UnitType.UsagePeasant).ToList();
             var squads = SelectedSquads();
             var officer = single && mobile.Count == 1 && lead.Squad == null && (SkirmishSession.IsOfficer(lead.Type) || SkirmishSession.IsCavalryLeader(lead.Type) || SkirmishSession.IsArtilleryLeader(lead.Type)) ? lead : null;
@@ -777,6 +786,8 @@ namespace Hussars.Game
                         var s = sid;
                         var queued = b.Queued(sid);
                         var head = b.Training && b.Queued().First().Sid == sid;
+                        var (cx, cy) = _nation.CellOf(b.Type.Sid, sid);
+                        At(cx, cy);
                         buttons.Add(($"{_game.Types.DisplayName(sid)}   {Price(type)}", pay ? 1 : 0.4f, !reqs, () => { if (reqs) _game.Train(b, s); }, _icons.Unit(sid, out var ic) ? ic : (UiIcons.Icon?)null, queued > 0 ? queued.ToString() : "", head ? b.TrainFraction : 0, ProduceTip(type, pl, reqs)));
                     }
                     if (pl.Upgrades != null)
@@ -785,8 +796,20 @@ namespace Hussars.Game
                             var ok = _game.World.CanResearch(b, up.Id);
                             var id = up.Id;
                             var progress = b.ResearchHead == id ? b.ResearchFraction : 0;
+                            At(up.X, up.Y);
                             buttons.Add(($"{_game.Types.UpgradeName(id, up.Value)}   {PriceOf(up.Price)}", pl.CanPay(up.Price) ? 1 : 0.2f, !ok, () => { if (ok) _game.Research(b, id); }, _icons.Upgrade(id, out var ic) ? ic : (UiIcons.Icon?)null, "", progress, UpgradeTip(up, pl)));
                         }
+                    if (b.Type.Usage == 3)
+                    {
+                        // town hall: idle peasants at cell (2,0) and idle mines at (3,0) (showunitcontrol.inc 1744-1786); lit only when there are some. shortcut: no idle-mine count yet
+                        var idle = IdlePeasants().Count;
+                        var peasantHint = _game.Types.Text("gui", "control.btn.idlepeasants", "Select all idle peasants") + " (Ctrl+P)";
+                        var mineHint = _game.Types.Text("gui", "control.btn.idlemines", "Select all idle mines");
+                        At(2, 0);
+                        buttons.Add((peasantHint, idle > 0 ? 1 : 0.3f, false, () => SelectIdlePeasants(), ControlIcon("idlepeasants"), idle > 0 ? idle.ToString() : "", 0, "<color=#FFFFFF>" + peasantHint + "</color>"));
+                        At(3, 0);
+                        buttons.Add((mineHint, 0.3f, false, () => { }, ControlIcon("idlemines"), "", 0, "<color=#FFFFFF>" + mineHint + "</color>"));
+                    }
                 }
             }
             else if (peasants.Count > 0)
@@ -807,12 +830,49 @@ namespace Hussars.Game
             }
 
             var maxColumns = Mathf.Min(Mathf.FloorToInt((Screen.width - 270 - 220 - 2) / 46f), 35);
-            var tip = "";
-            for (var i = 0; i < buttons.Count && i / 3 < maxColumns; i++)
+            (int X, int Y) CellAt(int i) => cells.TryGetValue(i, out var c) ? c : (i / 3, i % 3);
+            var maxX = -1;
+            for (var i = 0; i < buttons.Count; i++) if (CellAt(i).X <= maxColumns) maxX = Mathf.Max(maxX, CellAt(i).X);
+
+            // frame: params 209 x 142 at the bottom left; the control side is as wide as its rightmost button column needs, (columns + 1) x 46 + 11 (showunitcontrol.inc 1996-2011)
+            var controlWidth = Mathf.Min((maxX + 1) * 46 + 11, 1663);
+            var width = controlLeft + controlWidth + 11;
+            _panel = new Rect(0, top - 9, width, 151);
+            Sprite("unitpanel.leftbackground", new Rect(0, top, 209, 142));
+            Sprite("unitpanel.rightbackground", new Rect(controlLeft, top, 1663, 142), controlWidth);
+            Sprite("unitpanel.topframe", new Rect(0, top - 9, 1872, 15), width - 35);
+            Sprite("unitpanel.bottomframe", new Rect(0, top + 136, 1872, 15), width - 35);
+            Sprite("unitpanel.rightframe", new Rect(width - 36, top - 9, 35, 160));
+
+            if (single)
             {
+                Sprite("unitpanel.unitname.background", new Rect(-16, top - 48, 380, 39));
+                GUI.Label(new Rect(-16 + 27, top - 48 + 6, 340, 24), $"{_game.Types.DisplayName(lead.Type.Sid)} - {_game.Types.DisplayName(_game.Types.Nation)}", _name);
+                if (UiIconOf(lead, out var portrait)) UiIcons.Draw(new Rect(17, top + 10, 46, 46), portrait);
+                if (_selected.Count > 1) Text(new Rect(19, top + 10, 44, 24), _selected.Count.ToString(), _num);
+                if (lead.Type.MaxHp > 0)
+                {
+                    var frac = Mathf.Clamp01(lead.Hp / (float)lead.Type.MaxHp);
+                    var perc = frac * 1.2f - 0.2f;
+                    var colour = perc >= 0.66f ? new Color(Mathf.Lerp(1, 0, (perc - 0.5f) * 2), 1, 0) : new Color(1, Mathf.Lerp(0, 1, perc * 2), 0);
+                    var old = GUI.color;
+                    GUI.color = colour;
+                    GUI.DrawTexture(new Rect(17, top + 10 + 46 - 10, Mathf.Clamp(Mathf.Round(frac * 46), 2, 46), 4), _white);
+                    GUI.color = old;
+                    GUI.Label(new Rect(17, top + 10 + 48, 46, 20), lead.Hp.ToString(), _num);
+                }
+                if (!lead.Type.IsBuilding || lead.Built) DrawStats(lead, top);
+                else GUI.Label(new Rect(75, top + 14, 130, 24), $"Building {(int)(lead.BuildProgress * 100)}%", _name);
+            }
+
+            var tip = "";
+            for (var i = 0; i < buttons.Count; i++)
+            {
+                var (cellX, cellY) = CellAt(i);
+                if (cellX > maxColumns || cellY > 2) continue;
                 var (text, alpha, dark, click, icon, corner, progress, _) = buttons[i];
                 if (text.Length == 0) continue;   // an empty build slot
-                var r = new Rect(controlLeft + 12 + (i / 3) * 46, top + 2 + (i % 3) * 47, 46, 46);
+                var r = new Rect(controlLeft + 12 + cellX * 46, top + 2 + cellY * 47, 46, 46);
                 if (icon.HasValue) UiIcons.Draw(r, icon.Value, alpha);
                 else Rectangle(r, Brown, 1);
                 if (dark) { var old = GUI.color; GUI.color = new Color(0, 0, 0, 0.75f); GUI.DrawTexture(r, _white); GUI.color = old; }

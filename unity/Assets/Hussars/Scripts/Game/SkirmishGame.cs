@@ -48,13 +48,14 @@ namespace Hussars.Game
         }
 
         private const float CorpseSeconds = 6;
+        private static readonly float MineLift = float.TryParse(Environment.GetEnvironmentVariable("HUSSARS_MINELIFT"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var ml) ? ml : 1f;
+        // gKeyColor table (docs/formats/materials.md): index 0 is red, so the human slot (colour = slot index) plays red.
         private static readonly float4[] PlayerColours =
         {
-            new float4(0.2f, 0.4f, 0.95f, 1), new float4(0.95f, 0.2f, 0.15f, 1), new float4(0.2f, 0.8f, 0.3f, 1), new float4(0.95f, 0.85f, 0.2f, 1),
-            new float4(0.7f, 0.3f, 0.9f, 1), new float4(0.2f, 0.85f, 0.85f, 1), new float4(0.95f, 0.55f, 0.15f, 1), new float4(0.85f, 0.85f, 0.85f, 1),
-            new float4(0.95f, 0.45f, 0.7f, 1), new float4(0.55f, 0.8f, 0.2f, 1), new float4(0.6f, 0.4f, 0.25f, 1), new float4(0.15f, 0.55f, 0.45f, 1),
+            new float4(206/255f, 8/255f, 7/255f, 1), new float4(31/255f, 101/255f, 203/255f, 1), new float4(58/255f, 255/255f, 160/255f, 1), new float4(146/255f, 61/255f, 216/255f, 1),
+            new float4(255/255f, 106/255f, 6/255f, 1), new float4(36/255f, 180/255f, 18/255f, 1), new float4(164/255f, 255/255f, 255/255f, 1), new float4(255/255f, 80/255f, 140/255f, 1),
+            new float4(255/255f, 235/255f, 0/255f, 1), new float4(0/255f, 153/255f, 167/255f, 1), new float4(140/255f, 190/255f, 80/255f, 1), new float4(140/255f, 100/255f, 80/255f, 1),
         };
-
         /// <summary>The player's lobby colour (docs/ui/lobby.md: 0..11) mapped into the renderer palette.</summary>
         private float4 ColourOf(int player)
         {
@@ -65,6 +66,7 @@ namespace Hussars.Game
         private GameInstall _install = null!;
         private SkirmishSession _game = null!;
         private ModelBuilder _builder = null!;
+        private BuildingDecals? _decals;
         private EntityManager _em;
         private readonly Dictionary<string, Prototype> _prototypes = new Dictionary<string, Prototype>();
         private readonly Dictionary<Unit, Visual> _visuals = new Dictionary<Unit, Visual>();
@@ -108,6 +110,12 @@ namespace Hussars.Game
                 Seed = spec.Length > 2 ? int.Parse(spec[2]) : 1,
             };
             if (GameShell.Options != null) options = GameShell.Options;   // from the menu; the environment only serves scripted runs
+            if (Environment.GetEnvironmentVariable("HUSSARS_NATION") is { Length: > 0 } nation)   // scripted runs: the human plays this nation sid (tur, pol, ...)
+            {
+                var slots = options.EffectiveSlots();
+                slots[0].Nation = nation;
+                options.Slots = slots;
+            }
             var watch = System.Diagnostics.Stopwatch.StartNew();
             var resume = GameShell.Load;
             _loading = resume != null ? "Reading the game data and rebuilding the saved game..." : "Reading the game data and generating the map...";
@@ -150,9 +158,11 @@ namespace Hussars.Game
             yield return null;
             DrawScenery();
             SyncFields();
+            _decals = new BuildingDecals(_install, map, _game.Options.Winter, _builder.Texture);
             _progress = 1f;
             _loading = "";
             Debug.Log($"[Hussars] skirmish drawn: {_scenery.Sum(s => s.Value.Count)} scenery entities");
+            { var (hx, hz) = _game.Map.Starts[_game.Human]; Debug.Log("[Hussars] mines: " + _game.Map.Objects.Count(o => o.Type.StartsWith("mine", StringComparison.OrdinalIgnoreCase) && !o.Type.EndsWith("s")) + " total, nearest to the start: " + string.Join(", ", _game.Map.Objects.Where(o => o.Type.StartsWith("mine", StringComparison.OrdinalIgnoreCase)).OrderBy(o => (o.X - hx) * (o.X - hx) + (o.Z - hz) * (o.Z - hz)).Take(6).Select(o => $"{o.Type}@{o.X - hx:0},{o.Z - hz:0}"))); }
             _hud.enabled = _input.enabled = _minimap.enabled = true;
             _ready = true;
             if (_loadWarning.Length > 0) _loadWarningUntil = Time.realtimeSinceStartup + 8;
@@ -174,7 +184,12 @@ namespace Hussars.Game
             _rig.Settings.MinZ = -map.Height * 0.5f; _rig.Settings.MaxZ = map.Height * 0.5f;
             var (sx, sz) = _game.Map.Starts[_shot == 0 ? _game.Human : Math.Min(1, _game.Players - 1)];
             _rig.StartFocus = new Vector2(sx, sz);
-            _rig.StartDistance = 60;
+            if (Environment.GetEnvironmentVariable("HUSSARS_FOCUSMINE") != null)   // debug: start the camera over the nearest ore deposit
+            {
+                var mine = _game.Map.Objects.Where(o => o.Type.StartsWith("mine", StringComparison.OrdinalIgnoreCase)).OrderBy(o => (o.X - sx) * (o.X - sx) + (o.Z - sz) * (o.Z - sz)).First();
+                _rig.StartFocus = new Vector2(mine.X, mine.Z);
+            }
+            _rig.StartDistance = Environment.GetEnvironmentVariable("HUSSARS_FOCUSMINE") != null ? 20 : 37;   // matches the original frame: hall tower plus plate 35% of frame height, plate 23% of its width (docs/rendering-comparison-2026-12-15.md)
             _rig.Init();
             GameLook.AddSun();
             GameLook.AddPostProcessing(cam, false);
@@ -205,7 +220,7 @@ namespace Hussars.Game
         private Dictionary<string, string>? _propPaths;
 
         /// <summary>Default scale and roll angle from the object's .prop (DefaultScale.X, DefaultRollAngle); units and trees keep 1 and 0 when it has none.</summary>
-        private (float Scale, float Yaw) ScaleAndYaw(string sid, bool building)
+        private (float Scale, float Yaw) ScaleAndYaw(string sid, bool building, bool rolled = false)
         {
             if (_propPaths == null)
             {
@@ -220,12 +235,19 @@ namespace Hussars.Game
             float Read(string pattern, float fallback) =>
                 float.TryParse(Regex.Match(text, pattern).Groups[1].Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v) ? v : fallback;
             // props write either DefaultScale.X = 0.5 or DefaultScale : struct.begin { X = 0.036 ... } (objects/env/field.prop)
-            var scale = Read(@"DefaultScale\s*\.X\s*=\s*(-?[\d.]+)", float.NaN);
-            if (float.IsNaN(scale))
-                scale = Read(@"DefaultScale\s*:\s*struct\.begin\s*\{?[^}]*?\bX\s*=\s*(-?[\d.]+)", building ? 0.5f : 1f);
+            float? ScaleIn(string t)
+            {
+                var m = Regex.Match(t, @"DefaultScale\s*\.X\s*=\s*(-?[\d.]+)");
+                if (!m.Success) m = Regex.Match(t, @"DefaultScale\s*:\s*struct\.begin\s*\{?[^}]*?\bX\s*=\s*(-?[\d.]+)");
+                return m.Success && float.TryParse(m.Groups[1].Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v) ? v : (float?)null;
+            }
+            // a prop without its own scale takes the base file named in its first line (refunit.prop 0.5 for most units, refbuilding.prop 0.375, refenv.prop 0.5)
+            var baseName = Regex.Match(text, @"^\s*\{refurl=\.\\data\\objects\\ref\\(\w+)\.prop\}").Groups[1].Value;
+            var inherited = baseName.Length > 0 && _propPaths.TryGetValue(baseName, out var basePath) ? ScaleIn(File.ReadAllText(basePath)) : null;
+            var scale = ScaleIn(text) ?? inherited ?? (building ? 0.5f : 1f);
             // The roll is counter-clockwise in the engine's Z-up frame; the (x, y, z) -> (x, z, y) mirror into Unity reverses rotations, so the yaw is its negative
             // (checked on the exit points: with +roll the Poland hall's tower lands beside the exit, with -roll behind it, as in the original).
-            return (scale, building ? 90 - Read(@"DefaultRollAngle\s*=\s*(-?[\d.]+)", 0) : 0);
+            return (scale, building || rolled ? 90 - Read(@"DefaultRollAngle\s*=\s*(-?[\d.]+)", 0) : 0);
         }
 
         private Entity[] Spawn(Prototype p, float3 position, float yawDegrees, float scale, float4 colour, float phase)
@@ -258,12 +280,14 @@ namespace Hussars.Game
                     var rotation = math.normalizesafe(new quaternion(0, item.RotationY, 0, item.RotationW));
                     var scale = math.max(0.01f, item.ScaleX);
                     var colour = item.Category == "env" ? new float4(1, 1, 1, 1) : ColourOf(OwnerPlayer(item.Owner));
+                    // The ore mesh is a plate with a pit: the rock pile lies about 1.0 mesh units below the plate, which our flat terrain would hide. Lift it by the pit depth.
+                    var lift = group.Key.StartsWith("mine", StringComparison.OrdinalIgnoreCase) ? MineLift * scale : 0f;
                     var entities = new List<Entity>();
                     for (var i = 0; i < p.Entities.Length; i++)
                     {
                         var mesh = i == 0 ? p.Actor : p.Actor.Attached[i - 1];
                         var e = _em.Instantiate(p.Entities[i]);
-                        _em.SetComponentData(e, new LocalToWorld { Value = float4x4.TRS(new float3(item.X, item.Y, item.Z), rotation, scale) });
+                        _em.SetComponentData(e, new LocalToWorld { Value = float4x4.TRS(new float3(item.X, item.Y + lift, item.Z), rotation, scale) });
                         _em.SetComponentData(e, new AnimParams { Value = UnitInstancing.Anim(mesh, "idle", rng.NextFloat(0, mesh.FrameCount)) });
                         colour.w = mesh.Material.GetColor("_PlayerColor").a;
                         _em.SetComponentData(e, new PlayerColorParam { Value = colour });
@@ -295,6 +319,7 @@ namespace Hussars.Game
             UpdateFog();
             SyncVisuals();
             SyncFields();
+            _decals?.Draw(_game.World.Units, sid => ScaleAndYaw(sid, true));
             HideGoneResources();
             Auto();
             if (Input.GetKeyDown(KeyCode.F10) || (Input.GetKeyDown(KeyCode.Escape) && (_menu || !_wasPlacing))) ToggleMenu();
@@ -498,7 +523,8 @@ namespace Hussars.Game
                 if (_fieldVisuals.TryGetValue(r, out var v) && v.Stage == stage && v.Entities.Length > 0) continue;
                 if (v.Entities != null) foreach (var e in v.Entities) _em.DestroyEntity(e);
                 var material = (stage switch { 1 => "field1", 2 => "field2", 3 => "field3", 4 => "field4", 5 => "field5", 6 => "field6", 7 => "field7", _ => "field" });
-                var proto = FieldPrototype(material);
+                // field.prop: RandomMeshName over field1..3.mesh; the pick is by position so a field keeps its shape across stages
+                var proto = FieldPrototype(material, "field" + (1 + (int)((uint)(Mathf.FloorToInt(r.X * 7.31f) * 31 + Mathf.FloorToInt(r.Z * 5.17f)) % 3)) + ".mesh");
                 var entities = proto.Actor != null
                     ? Spawn(proto, new float3(r.X, terrain.HeightAt(r.X, r.Z), r.Z), proto.BaseYaw, proto.Scale, new float4(1, 1, 1, 1), 0)
                     : Array.Empty<Entity>();
@@ -517,16 +543,17 @@ namespace Hussars.Game
 
         private readonly Dictionary<string, Prototype> _fieldPrototypes = new Dictionary<string, Prototype>();
 
-        private Prototype FieldPrototype(string material)
+        private Prototype FieldPrototype(string material, string mesh)
         {
-            if (_fieldPrototypes.TryGetValue(material, out var p)) return p;
+            var key = mesh + "/" + material;
+            if (_fieldPrototypes.TryGetValue(key, out var p)) return p;
             p = new Prototype();
-            var actor = _builder.BuildGpuWithMaterial("field", material);
-            if (actor == null) { if (_missing.Add("field")) Debug.LogWarning("[Hussars] no model for field"); _fieldPrototypes[material] = p; return p; }
+            var actor = _builder.BuildGpuWithMaterial("field", material, mesh);
+            if (actor == null) { if (_missing.Add("field")) Debug.LogWarning("[Hussars] no model for field"); _fieldPrototypes[key] = p; return p; }
             p.Actor = actor;
-            (p.Scale, p.BaseYaw) = ScaleAndYaw("field", false);
+            (p.Scale, p.BaseYaw) = ScaleAndYaw("field", false, rolled: true);   // field.prop DefaultRollAngle 45: the tiles turn with the sowing grid, so they meet edge to edge
             p.Entities = new[] { actor }.Concat(actor.Attached).Select(a => UnitInstancing.CreatePrototype(_em, a)).ToArray();
-            _fieldPrototypes[material] = p;
+            _fieldPrototypes[key] = p;
             return p;
         }
 
@@ -545,6 +572,8 @@ namespace Hussars.Game
             // the bar shows wood, food, stone, gold, iron, coal
             _hud.Resources[0] = pl.Res[PlayerState.Wood]; _hud.Resources[1] = pl.Res[PlayerState.Food]; _hud.Resources[2] = pl.Res[PlayerState.Stone];
             _hud.Resources[3] = pl.Res[PlayerState.Gold]; _hud.Resources[4] = pl.Res[PlayerState.Iron]; _hud.Resources[5] = pl.Res[PlayerState.Coal];
+            var pc = ColourOf(_game.Human);
+            _hud.PlayerColour = new Color(pc.x, pc.y, pc.z, 1);
             _hud.Population = pl.FarmUsed;
             _hud.PopulationCap = pl.UnitLimit > 0 ? Math.Min(pl.Farm, pl.UnitLimit) : pl.Farm;
             _hud.GameSeconds = _game.World.Time;

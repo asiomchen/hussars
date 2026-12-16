@@ -14,40 +14,55 @@ namespace Hussars.Game.Rendering
     {
         public static readonly Color Ambient = new Color(0.40f, 0.38f, 0.33f);   // GL global 0.2 + light ambient (0.196, 0.184, 0.129)
         public static readonly Color Sun = new Color(0.812f, 0.780f, 0.694f);    // light diffuse
-        public static readonly Vector3 TowardSun = new Vector3(-0.6f, 0.8f, -0.3f).normalized; // shadows fall right and toward the camera
+        // Shadows fall to the left, about as long as the building is wide (measured on the original's Poland town hall, 2026-12-15); the old (-0.6, 0.8, -0.3) cast short shadows to the right and lit the wrong walls.
+        public static readonly Vector3 TowardSun = new Vector3(1f, 0.55f, 0.12f).normalized;
 
+        private static float Env(string name, float fallback) =>
+            float.TryParse(System.Environment.GetEnvironmentVariable(name), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v) ? v : fallback;
+
+        /// <summary>Scripted tuning runs: HUSSARS_SUN=x,y,z (direction toward the sun), HUSSARS_SUNI and HUSSARS_AMBI (intensity multipliers), HUSSARS_SHADOWSTR (0..1).</summary>
         public static Light AddSun()
         {
+            var toward = TowardSun;
+            var parts = (System.Environment.GetEnvironmentVariable("HUSSARS_SUN") ?? "").Split(',');
+            if (parts.Length == 3)
+                toward = new Vector3(Env3(parts[0]), Env3(parts[1]), Env3(parts[2])).normalized;
             var sun = new GameObject("Sun").AddComponent<Light>();
             sun.type = LightType.Directional;
-            sun.color = Sun;
-            sun.shadows = LightShadows.Hard;
-            sun.transform.rotation = Quaternion.LookRotation(-TowardSun);
+            sun.color = Sun * Env("HUSSARS_SUNI", 1.5f);   // the lower sun halves the ground's N.L (0.8 -> 0.5); x1.5 brings the ground back to the original's brightness (measured 2026-12-15)
+            sun.shadows = LightShadows.Soft;   // the original's shadow edges are soft
+            sun.shadowStrength = Env("HUSSARS_SHADOWSTR", 1f);
+            sun.transform.rotation = Quaternion.LookRotation(-toward);
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
-            RenderSettings.ambientLight = Ambient;
+            RenderSettings.ambientLight = Ambient * Env("HUSSARS_AMBI", 0.85f);
+            Shader.SetGlobalFloat("_DirtSoft", Env("HUSSARS_DIRTSOFT", 0.65f));
+            Shader.SetGlobalFloat("_TerrainMipBias", Env("HUSSARS_TERRAINBIAS", 1f));
             return sun;
         }
+
+        private static float Env3(string s) => float.Parse(s, System.Globalization.CultureInfo.InvariantCulture);
 
         /// <summary>Global post-processing: bloom, contrast 0.95 and vignette as in posteffects.lib, plus a tone-mapper to keep lit textures from clipping.</summary>
         public static void AddPostProcessing(Camera camera, bool winter = false)
         {
             camera.GetUniversalAdditionalCameraData().renderPostProcessing = true;
+            QualitySettings.anisotropicFiltering = AnisotropicFiltering.ForceEnable;   // ground and walls seen at a grazing angle stay sharp
             var volume = new GameObject("Post-processing").AddComponent<Volume>();
             volume.isGlobal = true;
             var profile = ScriptableObject.CreateInstance<VolumeProfile>();
             var bloom = profile.Add<Bloom>();
-            bloom.intensity.Override(0.35f);
+            bloom.intensity.Override(Env("HUSSARS_BLOOM", 0.35f));
             bloom.threshold.Override(0.9f);
             var tone = profile.Add<Tonemapping>();
             tone.mode.Override(TonemappingMode.Neutral);
             var adjust = profile.Add<ColorAdjustments>();
-            adjust.contrast.Override(winter ? -20f : 5f); // game: 0.95 around mid-grey, 0.8 for the "winter" item
-            // Measured against the reference frames (ffmpeg signalstats of whole frames): ours was ~15% more saturated (19.5 vs 16.5)
-            // and its brightest tenth of pixels was lower (Y 92 vs 100 to 113); hue of the grass already matched.
-            adjust.saturation.Override(winter ? 0f : -9f);
-            adjust.postExposure.Override(0.9f);
+            adjust.contrast.Override(winter ? -20f : Env("HUSSARS_CONTRAST", 5f)); // game: 0.95 around mid-grey, 0.8 for the "winter" item
+            // posteffects.lib has ContrastSaturate 1 (no change), so 0; the earlier -9 was a fit to video frames, whose colours are shifted by the capture.
+            // Vignette: the original's inner 0.9 / outer 1.9 only touches the corners.
+            adjust.saturation.Override(winter ? 0f : Env("HUSSARS_SAT", 0f));
+            adjust.postExposure.Override(Env("HUSSARS_EXPO", 0.9f));
             var vignette = profile.Add<Vignette>();
-            vignette.intensity.Override(0.25f);
+            vignette.intensity.Override(Env("HUSSARS_VIGN", 0.12f));
             vignette.smoothness.Override(0.6f);
             volume.profile = profile;
         }

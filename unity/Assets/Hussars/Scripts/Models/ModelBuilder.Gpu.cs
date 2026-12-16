@@ -25,10 +25,11 @@ namespace Hussars.Game.Models
     public sealed partial class ModelBuilder
     {
         /// <summary>A GPU actor with a named seasonal material from its prop (fields: field1..field4 growing, field/field5/field6 ripe stages, field7 stubble).</summary>
-        public GpuActor? BuildGpuWithMaterial(string sid, string materialName)
+        public GpuActor? BuildGpuWithMaterial(string sid, string materialName, string? meshName = null)
         {
             if (!_catalog.TryGetValue(sid, out var visual) || visual.Meshes.Count == 0) return null;
-            var mesh = visual.Meshes.FirstOrDefault(m => string.Equals(m.Name, visual.DefaultMeshName, StringComparison.OrdinalIgnoreCase))
+            var mesh = (meshName == null ? null : visual.Meshes.FirstOrDefault(m => string.Equals(m.Name, meshName, StringComparison.OrdinalIgnoreCase)))
+                ?? visual.Meshes.FirstOrDefault(m => string.Equals(m.Name, visual.DefaultMeshName, StringComparison.OrdinalIgnoreCase))
                 ?? visual.Meshes.FirstOrDefault(m => m.Role == MeshRole.Finished) ?? visual.Meshes[0];
             MaterialRef? chosen = null;
             for (var i = 0; i < mesh.SummerMaterials.Count; i++)

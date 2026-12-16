@@ -47,6 +47,7 @@ namespace Hussars.AI
         private readonly Dictionary<int, UnitType> _byRole = new Dictionary<int, UnitType>();
         private readonly Dictionary<string, string[]> _requires = new Dictionary<string, string[]>();
         private readonly Dictionary<string, string> _producer = new Dictionary<string, string>();
+        private readonly Dictionary<(string Producer, string Made), (int X, int Y)> _cells = new Dictionary<(string, string), (int, int)>();
 
         public UnitType? Role(int role) => _byRole.TryGetValue(role, out var t) ? t : null;
 
@@ -56,6 +57,11 @@ namespace Hussars.AI
 
         /// <summary>The unit sids this building trains (fixedproduce).</summary>
         public IEnumerable<string> Produces(string producerSid) => _producer.Where(kv => kv.Value == producerSid).Select(kv => kv.Key);
+
+        /// <summary>The control-grid cell (column, row) of a unit or building in its producer's panel (the x and y of the fixedproduce record).</summary>
+        public (int X, int Y) CellOf(string producerSid, string sid) => _cells.TryGetValue((producerSid, sid), out var c) ? c : (0, 0);
+
+        private static int Cell(IDictionary<string, object?> d, string key) => d.TryGetValue(key, out var v) && v != null && !(v is string) && !(v is bool) ? Convert.ToInt32(v) : 0;
 
         public string[] Requires(string sid) => _requires.TryGetValue(sid, out var r) ? r : Array.Empty<string>();
 
@@ -75,7 +81,11 @@ namespace Hussars.AI
                 foreach (var o in fl)
                     if (o is IDictionary<string, object?> f && f.TryGetValue("id", out var pid) && pid is string producer && producer.Length > 0 && f.TryGetValue("build", out var bl) && bl is IList builds)
                         foreach (var b in builds)
-                            if (b is IDictionary<string, object?> bd && bd.TryGetValue("id", out var bid) && bid is string made && made.Length > 0) nation._producer[made] = producer;
+                            if (b is IDictionary<string, object?> bd && bd.TryGetValue("id", out var bid) && bid is string made && made.Length > 0)
+                            {
+                                nation._producer[made] = producer;
+                                nation._cells[(producer, made)] = (Cell(bd, "x"), Cell(bd, "y"));
+                            }
             if (country.TryGetValue("accesscontrol", out var ac) && ac is IList al)
                 foreach (var o in al)
                     if (o is IDictionary<string, object?> a && a.TryGetValue("id", out var id) && id is string sid && a.TryGetValue("req", out var req) && req is IList rq)

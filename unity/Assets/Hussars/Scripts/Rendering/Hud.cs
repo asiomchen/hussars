@@ -20,6 +20,7 @@ namespace Hussars.Game.Rendering
         public UnitSelection Selection = null!;
         /// <summary>Resource icons from the original atlas, by resource type (1 food ... 6 coal); null draws flat colours.</summary>
         public System.Func<int, UiIcons.Icon?>? ResourceIcon;
+        public Color PlayerColour = new Color(0.9f, 0.5f, 0.2f);
         public int Population;
         /// <summary>Peasants gathering each resource, in the bar's order (counter.workersonres); null hides the counts.</summary>
         public int[]? Workers;
@@ -71,7 +72,7 @@ namespace Hussars.Game.Rendering
             // Population, top left.
             var pop = new Rect(8 * s, 8 * s, 190 * s, 30 * s);
             Box(pop);
-            Fill(new Rect(pop.x + 8 * s, pop.y + 6 * s, 18 * s, 18 * s), new Color(0.9f, 0.5f, 0.2f));
+            Fill(new Rect(pop.x + 8 * s, pop.y + 6 * s, 18 * s, 18 * s), PlayerColour);
             GUI.Label(new Rect(pop.x + 34 * s, pop.y, pop.width - 36 * s, pop.height), $"{(Population >= PopulationCap ? $"<color=#FF0000>{Population}</color>" : Population.ToString())} out of {PopulationCap}", _text);
 
             // Menu button, top right.
