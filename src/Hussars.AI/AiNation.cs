@@ -75,7 +75,7 @@ namespace Hussars.AI
                 var role = Convert.ToInt32(roles[i] ?? 0);
                 if (role == AiRole.None || !(members[i] is string sid)) continue;
                 var type = typeOf(sid);
-                if (type != null && !nation._byRole.ContainsKey(role)) nation._byRole[role] = type;
+                if (type != null) nation._byRole[role] = type;   // the last member with a role wins, as in _ai_InitInitialLists (Spain's pikemanspa replaces its disabled pikeman)
             }
             if (country.TryGetValue("fixedproduce", out var fp) && fp is IList fl)
                 foreach (var o in fl)

@@ -22,6 +22,16 @@ namespace Hussars.Sim
             SetRandomKey(key);
         }
 
+        /// <summary>A generator for our lobby resolutions (random nation, random terrain) keyed by the game seed. The seed is mixed first: the LCG's
+        /// first draws for nearby keys differ by only 64525/2^32, so seeds 1, 2 and 3 would all pick the same nation. (The original resolves
+        /// these from fresh random keys, not from the map seed.)</summary>
+        public static SimRandom ForChoices(int seed, int salt = 0)
+        {
+            var h = unchecked((uint)seed * 0x9E3779B1u + (uint)salt);   // murmur3 fmix32
+            h ^= h >> 16; h = unchecked(h * 0x85EBCA6Bu); h ^= h >> 13; h = unchecked(h * 0xC2B2AE35u); h ^= h >> 16;
+            return new SimRandom((int)(h & 0x7FFFFFFFu));   // non-negative: a sign-extended key makes the LCG return negative draws
+        }
+
         /// <summary>Engine <c>SetRandomKey(int)</c>: sign-extends the key and makes it the reset state.</summary>
         public void SetRandomKey(int key)
         {

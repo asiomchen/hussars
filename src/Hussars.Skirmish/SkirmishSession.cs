@@ -226,7 +226,7 @@ namespace Hussars.Skirmish
             var playerCount = slots.Length;
             var objectsDir = System.IO.Path.Combine(install.DataDir, "objects");
             var playable = SkirmishOptions.PlayableNations(data);
-            var nationRng = new SimRandom(options.Seed);
+            var nationRng = SimRandom.ForChoices(options.Seed);
             var nations = new string[playerCount];
             for (var p = 0; p < playerCount; p++)
             {
@@ -244,7 +244,7 @@ namespace Hussars.Skirmish
             var named = Array.FindIndex(GeneratorData.TerrainTypeNames, x => x.Equals(options.Terrain, StringComparison.OrdinalIgnoreCase));
             if (named < 0 && !int.TryParse(options.Terrain, out _))
             {
-                var trng = new SimRandom(options.Seed + 17);
+                var trng = SimRandom.ForChoices(options.Seed, 17);
                 named = Math.Min(GeneratorData.TerrainTypeNames.Length - 1, (int)Math.Floor(trng.Next() * GeneratorData.TerrainTypeNames.Length));
             }
             var terrain = named >= 0 ? named.ToString() : options.Terrain;
@@ -307,7 +307,7 @@ namespace Hussars.Skirmish
                 if (p != session.Human)
                 {
                     var difficulty = (Hussars.AI.AiDifficulty)Math.Clamp(slots[p].Difficulty, 0, 4);
-                    session._bots.Add(new Hussars.AI.ProgressAi(world, p, map.Starts[p], aiNations[nations[p]], ores, difficulty));
+                    session._bots.Add(new Hussars.AI.ProgressAi(world, p, map.Starts[p], aiNations[nations[p]], ores, difficulty, options.Resources));
                 }
             }
             // initmapgen.inc: every human inherits the strongest AI difficulty on the map

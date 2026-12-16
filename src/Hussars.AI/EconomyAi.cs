@@ -10,8 +10,8 @@ namespace Hussars.AI
     /// per player like <c>ProgressAI</c>. Done: the peasant job split (<c>_ai_GainResourcesByPeasants</c> with the wood-era shares of
     /// <c>_ai_ResourcesDistributionScript</c>), food from the fields round the mill (<c>_ai_SendFreePeasantsToGainFood</c>), and the
     /// build order of <c>_ai_BuildHouses</c> as a list of "have N of this role" ideas (<c>_ai_TryUnit</c>) that <c>_ai_ProcessIdeas</c>
-    /// works through from the last to the first, at most 12 foundations at a time. Not yet: mines, trade, upgrades, military
-    /// production, towers, ports and the other nations' shares and special cases.
+    /// works through from the last to the first, at most 12 foundations at a time, with the per-nation food and wood/stone shares. Not yet: trade, unit upgrades,
+    /// towers, ports and the other nations' build-order branches.
     /// </summary>
     // shortcut: foundations go on a golden-angle spiral round the start (the original searches random spots near the centre by topology zone); crews are the nearest idle or wood/stone peasants, 4 per site; no storehouse placement near resources
     public sealed class EconomyAi
@@ -33,13 +33,16 @@ namespace Hussars.AI
         private int _next;
         private bool _woodEra;
         private readonly AiDifficulty _difficulty;
+        private readonly string _cid;          // the nation's sid prefix (eng, ukr, alg); peasants are shared (peatur is Turkey's and Algeria's), centres are not
+        private readonly int _startResources;  // lobby "Starting Resources", 0 = Normal (ai_st_res_normal), 3 = Millions
 
         public int Player => _player;
 
-        public EconomyAi(World world, int player, (float X, float Z) start, AiNation nation, IReadOnlyList<OreSpot> ores, AiDifficulty difficulty = AiDifficulty.VeryHard)
+        public EconomyAi(World world, int player, (float X, float Z) start, AiNation nation, IReadOnlyList<OreSpot> ores, AiDifficulty difficulty = AiDifficulty.VeryHard, int startResources = 0)
         {
-            _world = world; _player = player; _start = start; _nation = nation; _ores = ores; _difficulty = difficulty;
+            _world = world; _player = player; _start = start; _nation = nation; _ores = ores; _difficulty = difficulty; _startResources = startResources;
             _peasant = nation.Role(AiRole.Peasant) ?? throw new ArgumentException("the nation has no peasant role");
+            _cid = nation.Role(AiRole.Center)?.Sid.Substring(0, 3) ?? _peasant.Sid.Substring(3, 3);   // csid+'cen' (country.script)
             for (var role = 1; role <= 54; role++)
             {
                 var t = nation.Role(role);
@@ -47,8 +50,19 @@ namespace Hussars.AI
             }
         }
 
-        /// <summary>The number of peasants wanted on food (resbalance[food][0], an absolute count) from the peasant count: the wood-era table for the nations other than Russia and Poland, times 1.3 while the pikemen are not fully upgraded (upgrades are not ported, so always).</summary>
-        public static int FoodShare(int peasants) => (int)Math.Round((peasants < 30 ? 12 : peasants < 45 ? 21 : peasants < 85 ? 27 : peasants < 120 ? 36 : 45) * 1.3, MidpointRounding.AwayFromZero);
+        /// <summary>The number of peasants wanted on food (resbalance[food][0], an absolute count) from the peasant count: the wood-era table (Russia and Poland have their own), times 1.3 while the pikemen are not fully upgraded (unit upgrades are not ported, so always).</summary>
+        public static int FoodShare(int peasants, string cid = "eng") => (int)Math.Round((cid == "rus" || cid == "pol"
+            ? (peasants < 30 ? 16 : peasants < 45 ? 24 : peasants < 85 ? 31 : peasants < 120 ? 40 : 49)
+            : (peasants < 30 ? 12 : peasants < 45 ? 21 : peasants < 85 ? 27 : peasants < 120 ? 36 : 45)) * 1.3, MidpointRounding.AwayFromZero);
+
+        /// <summary>The wood era's wood share in percent (stone gets the rest), <c>_ai_ResourcesDistributionScript</c>.</summary>
+        public static int WoodShare(string cid, int startResources, int barracks17) => cid switch
+        {
+            "ukr" => 80,
+            "tur" or "alg" => startResources == 0 ? 50 : 75,
+            "rus" => barracks17 >= 4 && startResources != 3 ? 60 : 75,
+            _ => 60,
+        };
 
         public void Think()
         {
@@ -204,7 +218,14 @@ namespace Hussars.AI
             if (Count(AiRole.Temple) > 0) Produce(AiRole.Priest, Count(AiRole.Priest) < 1 ? 1 : 0);
             var pikemen = Count(AiRole.Infantry17);
             var barCount = Count(AiRole.Barracks17) * 2;
-            if (pikemen >= 36 * 4)
+            if (_cid == "ukr") Produce(AiRole.Musketeer17, barCount);   // Ukrainian infantry: serdiuks only (its musk17 unit upgrades and quickshot1 are not ported)
+            else if (_cid == "alg")
+            {
+                // Algeria: its infantry17 (light infantry) and archers up to a third of the population; shortcut: land maps only (a fifth on water maps), and the uniq_inf17 strategy roll is not ported
+                Produce(AiRole.Infantry17, barCount);
+                if (Count(AiRole.Archer) < pl.FarmUsed / 3) Produce(AiRole.Archer, barCount);
+            }
+            else if (pikemen >= 36 * 4)
             {
                 if (pikemen <= 36 * 7 + 120) { Produce(AiRole.Musketeer17, 1); Produce(AiRole.Infantry17, barCount); }
                 else Produce(AiRole.Musketeer17, barCount);
@@ -229,10 +250,10 @@ namespace Hussars.AI
 
         // ---- _ai_TryUpgrade / _ai_MakeUpgrades (the ungated economy upgrades) ----
 
-        private string UpgradeId(string baseSid) => (baseSid.StartsWith("mil.", StringComparison.Ordinal) ? CommonName() : _peasant.Sid.Substring(3, 3)) + baseSid;   // "@%com%mil.1" → eurmil.1, rusmil.1 or turmil.1; the rest take the nation's prefix (peaeng → eng)
+        private string UpgradeId(string baseSid) => (baseSid.StartsWith("mil.", StringComparison.Ordinal) ? CommonName() : _cid) + baseSid;   // "@%com%mil.1" → eurmil.1, rusmil.1 or turmil.1; the rest take the nation's prefix (engcen → eng)
 
         /// <summary><c>_ai_GetCommonNationName</c>: the prefix of the upgrades shared by a group of nations (the mill's food140).</summary>
-        private string CommonName() => _peasant.Sid.Substring(3, 3) switch { "rus" or "ukr" => "rus", "tur" or "alg" => "tur", _ => "eur" };
+        private string CommonName() => _cid switch { "rus" or "ukr" => "rus", "tur" or "alg" => "tur", _ => "eur" };
 
         private bool UpgradeDone(string baseSid) => _world.Player(_player).UpgradesDone.Contains(UpgradeId(baseSid));
 
@@ -394,7 +415,7 @@ namespace Hussars.AI
                 else if (u.GatheringType == PlayerState.Stone) onStone++;
             }
             var free = peasants.Where(u => u.Idle).ToList();
-            var requiredFood = FoodShare(peasants.Count) + pl.FarmUsed / 350 * 5;
+            var requiredFood = FoodShare(peasants.Count, _cid) + pl.FarmUsed / 350 * 5;
             var mill = _world.Units.FirstOrDefault(u => u.Player == _player && !u.Dead && u.Built && u.Type.Usage == 1);
             if (mill != null && (onFood < requiredFood || pl.Famine))
             {
@@ -416,7 +437,8 @@ namespace Hussars.AI
                 }
             }
             if (free.Count == 0) return;
-            const int woodShare = 60, stoneShare = 40;   // the wood era's balance for the nations that are not Ukraine, Russia, Algeria or Turkey
+            var woodShare = WoodShare(_cid, _startResources, Count(AiRole.Barracks17));
+            var stoneShare = 100 - woodShare;
             var total = onWood + onStone + free.Count;
             var newWood = total * woodShare / 100;
             var newStone = total * stoneShare / 100;

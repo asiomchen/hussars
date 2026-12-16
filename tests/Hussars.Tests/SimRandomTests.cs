@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.Linq;
 using Hussars.Sim;
 using Xunit;
 
@@ -25,6 +27,19 @@ namespace Hussars.Tests
             var rng = new SimRandom();
             rng.SetRandomExtKey64(unchecked((int)(previous >> 32)), unchecked((int)previous));
             return rng;
+        }
+
+        [Fact]
+        public void LobbyChoicesSpreadOverNearbySeeds()
+        {
+            // the raw LCG gives seeds 1..3 first draws within 0.0001 of each other, so random nations all came out the same
+            Assert.True(Math.Abs(new SimRandom(1).Next() - new SimRandom(3).Next()) < 0.0001);
+            var draws = Enumerable.Range(-50, 2000).Select(s => SimRandom.ForChoices(s).Next()).ToList();
+            Assert.All(draws, d => Assert.InRange(d, 0.0, 1.0));
+            var picks = Enumerable.Range(1, 24).Select(s => (int)(SimRandom.ForChoices(s).Next() * 22)).ToList();
+            Assert.True(picks.Distinct().Count() >= 10, string.Join(",", picks));
+            Assert.Equal(SimRandom.ForChoices(5).Next(), SimRandom.ForChoices(5).Next());
+            Assert.NotEqual(SimRandom.ForChoices(5).Next(), SimRandom.ForChoices(5, 17).Next());
         }
 
         [Fact]

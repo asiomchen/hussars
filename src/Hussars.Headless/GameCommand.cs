@@ -89,7 +89,7 @@ namespace Hussars.Headless
             var install = findInstall(folder);
             var data = GameImporter.Import(install);
             var playable = SkirmishOptions.PlayableNations(data);
-            var nationRng = new SimRandom(seed);
+            var nationRng = SimRandom.ForChoices(seed);
             var nations = new string[players];
             for (var p = 0; p < players; p++)
             {
@@ -99,7 +99,7 @@ namespace Hussars.Headless
                     if (playable.Count > 0) sid = playable[Math.Min(playable.Count - 1, (int)Math.Floor(nationRng.Next() * playable.Count))].Sid;
                     else sid = nation;
                 }
-                if (!data.Nations.Any(x => x.Sid == sid)) throw new ArgumentException($"no nation '{sid}'");
+                if (!playable.Any(x => x.Sid == sid)) throw new ArgumentException($"no playable nation '{sid}' (playable: {string.Join(",", playable.Select(x => x.Sid))})");
                 nations[p] = sid;
             }
             var catalogs = nations.Select(x => new TypeCatalog(data, x, Path.Combine(install.DataDir, "objects"))).ToArray();
