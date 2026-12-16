@@ -114,6 +114,23 @@ namespace Hussars.Tests
         }
 
         [Fact]
+        public void FieldsStayOffNeighbouringBuildings()
+        {
+            const int n = 200;
+            var world = new World(1, new PathGrid(n, n, new bool[n * n]));
+            var mask = new[] { "1111", "1111", "1111", "1111" };
+            var house = world.Spawn(new UnitType { Sid = "house", IsBuilding = true, Mask = mask }, 0, 4f, 0f, 0);
+            var mill = world.Spawn(new UnitType { Sid = "mill", IsBuilding = true, Usage = 1, MaxHp = 100, Mask = mask }, 0, 0, 0, 0);
+            var seeded = world.SeedFields(mill);
+            Assert.InRange(seeded, 1, 44);
+            foreach (var f in world.Resources.Where(r => r.IsField))
+                foreach (var b in new[] { house, mill })
+                    foreach (var (cx, cz) in b.Type.MaskCells(b.X, b.Z))
+                        Assert.True(System.Math.Abs(f.X - cx) + System.Math.Abs(f.Z - cz) > 0.5f, "field centre on a building cell");
+            Assert.Equal(seeded, world.SeedFields(mill) + seeded);   // a second sowing finds every spot taken
+        }
+
+        [Fact]
         public void MillSeedsFieldsThatGrowToRipe()
         {
             var world = new World(1);

@@ -566,12 +566,16 @@ namespace Hussars.Sim
 
         /// <summary>
         /// <c>_unit_DoSeedWheat</c>: a 7 x 7 grid of fields 1.6981 apart, turned 45 degrees, stands around the mill; the ones too near its
-        /// body are left out (45 of 49 on open ground in the original, four of them within 1.9 tiles of the middle).
+        /// body are left out (45 of 49 on open ground in the original, four of them within 1.9 tiles of the middle). A spot is also left out
+        /// when its 5 x 5 block of half-tile cells, turned 45 degrees, touches anything blocked on the grid (other buildings, trees, cliffs,
+        /// water, the map edge) or when another field is within <c>rad / 3</c> of it.
         /// </summary>
         public int SeedFields(Unit mill)
         {
-            // shortcut: the original skips a spot when its 5 x 5 collision block is blocked, which includes the mill's own footprint (not imported): spots closer than 1.9 tiles to the middle stand in for it, and trees and cliffs are ignored
-            const float size = 1.6981f, size2 = 2.4016f, inner = 1.9f;
+            // shortcut: a mill without a stamped footprint (no mask imported, or no grid) falls back to spots closer than 1.9 tiles to the middle standing in for it
+            const float size = 1.6981f, size2 = 2.4016f, inner = 1.9f, fieldGap = size * 0.9f;
+            var grid = Grid;
+            var blockTest = grid != null && mill.Stamped;
             float px = (float)Math.Floor((mill.X + size) / size2) * size2, pz = (float)Math.Floor((mill.Z + size * 0.5f) / size2) * size2;
             float c = (float)Math.Cos(Math.PI / 4), s = (float)Math.Sin(Math.PI / 4);
             var n = 0;
@@ -579,13 +583,37 @@ namespace Hussars.Sim
             {
                 float x = -(6.5f * size / 2) + i % 7 * size, z = -(6.5f * size / 2) + i / 7 * size;
                 float wx = px + x * c + z * s, wz = pz - x * s + z * c;
-                if ((wx - mill.X) * (wx - mill.X) + (wz - mill.Z) * (wz - mill.Z) < inner * inner) continue;
+                if (!blockTest && (wx - mill.X) * (wx - mill.X) + (wz - mill.Z) * (wz - mill.Z) < inner * inner) continue;
+                if (grid != null && BlockUnderField(grid, wx, wz)) continue;
+                if (FieldNear(wx, wz, fieldGap)) continue;   // food within rad / 3 (rad = size * 0.9 * 3) of a spot rejects it
                 var f = AddResource(PlayerState.Food, wx, wz, 0);
                 f.IsField = true; f.Ripe = false; f.Stage = 1; f.ChangedAt = Time;
                 _fields.Add(f);
                 n++;
             }
             return n;
+        }
+
+        /// <summary>The 25 cell centres of a field's 5 x 5 block (gc_collision_size 0.5, turned 45 degrees) against the grid; outside the map counts as blocked.</summary>
+        private static bool BlockUnderField(PathGrid grid, float x, float z)
+        {
+            const float c = 0.70710678f;
+            for (var j = 0; j < 25; j++)
+            {
+                float dx = (-2 + j / 5) * PathGrid.CellSize, dz = (-2 + j % 5) * PathGrid.CellSize;
+                if (grid.Blocked(x + dx * c + dz * c, z - dx * c + dz * c)) return true;
+            }
+            return false;
+        }
+
+        private bool FieldNear(float x, float z, float gap)
+        {
+            foreach (var f in _fields)
+            {
+                float dx = f.X - x, dz = f.Z - z;
+                if (dx * dx + dz * dz < gap * gap) return true;
+            }
+            return false;
         }
 
         /// <summary>The field states of env nothing.inc, once a tick.</summary>
