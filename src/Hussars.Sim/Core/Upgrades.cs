@@ -164,6 +164,7 @@ namespace Hussars.Sim
             var up = pl.Upgrades!.Get(upgradeId)!;
             if (!pl.CanPay(up.Price)) return false;
             pl.Pay(up.Price);
+            AddSpent(up.Kind == UpgradeType.SingleInsideMine ? pl.SpentOnMines : pl.SpentOnUpgrades, up.Price);
             building.Research ??= new Queue<UpgradeType>();
             if (building.Research.Count == 0) building.ResearchWait = ResearchStartDelay;
             building.Research.Enqueue(up);

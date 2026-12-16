@@ -185,5 +185,55 @@ namespace Hussars.Tests
             grid.RemoveBlock(cell);
             Assert.False(grid.Blocked(cell));
         }
+
+        [Fact]
+        public void ManyDistinctGoalsStayCachedInsteadOfDroppingTheWholeCache()
+        {
+            var grid = new PathGrid(80, 80, new bool[6400]);
+            var goals = new List<int>();
+            for (var i = 0; i < 100; i++) goals.Add((i * 17 + 3) % 6400);   // 100 > the old 64-field clear-all threshold
+            var fields = new int[goals.Count][];
+            for (var i = 0; i < goals.Count; i++) fields[i] = grid.Field(goals[i]);
+            for (var i = 0; i < goals.Count; i++) Assert.Same(fields[i], grid.Field(goals[i]));
+        }
+
+        [Fact]
+        public void ABlockChangeFarFromASettledRegionKeepsTheCachedField()
+        {
+            var grid = new PathGrid(100, 100, new bool[10000]);
+            int goal = grid.CellOf(-20, -20), from = grid.CellOf(-19.5f, -19.5f);
+            var field = grid.Field(goal, from);
+            var next = grid.NextCell(field, from);
+            Assert.True(next >= 0);
+            grid.AddBlock(grid.CellOf(40, 40));
+            Assert.Same(field, grid.Field(goal, from));
+            Assert.Equal(next, grid.NextCell(field, from));
+        }
+
+        [Fact]
+        public void DynamicBlockChangesInvalidateOnlyAffectedFieldsAndStayExact()
+        {
+            const int Width = 30, Height = 30;
+            var rng = new Random(11);
+            var baseBlocked = new bool[Width * Height];
+            for (var i = 0; i < baseBlocked.Length; i++) baseBlocked[i] = rng.NextDouble() < 0.15;
+            var grid = new PathGrid(Width, Height, baseBlocked);
+            var dyn = new int[Width * Height];
+            for (var step = 0; step < 120; step++)
+            {
+                var cell = rng.Next(Width * Height);
+                if (rng.Next(2) == 0) { grid.AddBlock(cell); dyn[cell]++; }
+                else if (dyn[cell] > 0) { grid.RemoveBlock(cell); dyn[cell]--; }
+                for (var k = 0; k < 4; k++) grid.Field(rng.Next(Width * Height), rng.Next(Width * Height));
+                var fresh = new PathGrid(Width, Height, (bool[])baseBlocked.Clone());
+                for (var i = 0; i < dyn.Length; i++)
+                    for (var n = 0; n < dyn[i]; n++) fresh.AddBlock(i);
+                for (var k = 0; k < 3; k++)
+                {
+                    var goal = rng.Next(Width * Height);
+                    Assert.Equal(fresh.Field(goal), grid.Field(goal));
+                }
+            }
+        }
     }
 }

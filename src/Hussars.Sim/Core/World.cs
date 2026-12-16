@@ -288,6 +288,7 @@ namespace Hussars.Sim
 
         public void Step()
         {
+            if (Tick % (5 * TicksPerSecond) == 0) SampleStats();
             Tick++;
             FillBuckets();
             for (int i = 0, n = _units.Count; i < n; i++)   // units trained this tick start next tick
@@ -302,6 +303,24 @@ namespace Hussars.Sim
         }
 
         public void Run(int ticks) { for (var i = 0; i < ticks; i++) Step(); }
+
+        /// <summary>nothing.inc 716-743: appends population (FarmUsed) and score to every player's history every 5 game seconds, from time 0.</summary>
+        private void SampleStats()
+        {
+            foreach (var pl in _players)
+            {
+                pl.PopulationSamples.Add(pl.FarmUsed);
+                pl.ScoreSamples.Add(pl.Score);
+            }
+        }
+
+        /// <summary>_misc_DoDamage kill score: the attacker gains twice the victim's score, plus 3x for every unit inside it.</summary>
+        private void AddKillScore(Unit attacker, Unit victim)
+        {
+            var inside = 0;
+            foreach (var v in _units) if (v != victim && !v.Dead && v.Inside == victim) inside += v.Type.Score;
+            Player(attacker.Player).Score += 2 * victim.Type.Score + 3 * inside;
+        }
 
         /// <summary>Hash of every unit's position and hit points, to check that two runs are identical.</summary>
         public ulong Checksum()
@@ -455,20 +474,20 @@ namespace Hussars.Sim
             var oldPlayer = u.Player;
             if (u.Type.IsBuilding) ReleaseResearch(u);   // old owner's busy flag is cleared before the building changes hands
             var counted = !u.Type.IsBuilding || u.Built;
-            if (counted) Register(u, -1);
+            if (counted) Register(u, -1, captured: true);
             u.Player = newPlayer;
             u.Type = TypeFor(u.Type, newPlayer);
-            if (counted) Register(u, +1);
+            if (counted) Register(u, +1, captured: true);
             if (u.Type.Usage == 7)   // captured mine: insiders change too and their mine income moves with them
             {
                 var inside = new List<Unit>();
                 foreach (var v in _units) if (!v.Dead && v.Inside == u) inside.Add(v);
                 foreach (var v in inside)
                 {
-                    Register(v, -1);
+                    Register(v, -1, captured: true);
                     v.Player = newPlayer;
                     v.Type = TypeFor(v.Type, newPlayer);
-                    Register(v, +1);
+                    Register(v, +1, captured: true);
                 }
                 for (var i = 0; i < PlayerState.Count; i++)
                 {
@@ -650,7 +669,13 @@ namespace Hussars.Sim
         {
             if (target.Dead) return;
             target.Hp -= Damage(attacker, target, damage, kind, _random);
-            if (target.Dead) { attacker.Kills++; target.Target = null; Died(target); }
+            if (target.Dead)
+            {
+                attacker.Kills++;
+                if (!AreAllies(attacker.Player, target.Player)) AddKillScore(attacker, target);
+                target.Target = null;
+                Died(target);
+            }
         }
 
         /// <summary>

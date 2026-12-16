@@ -93,6 +93,11 @@ namespace Hussars.Game
         private bool _ready;
         private readonly HashSet<string> _missing = new HashSet<string>();
 
+        private enum EndMode { None, Dialog, Statistics }
+        private readonly EndGameScreen _endScreen = new EndGameScreen();
+        private EndMode _endMode;
+        private bool _endDialogShown;
+
         private string _loading = "Starting...";
         private float _progress = 0.02f;   // 0..1, drawn as the loading bar; the import and map generation are one blocking step, so the bar jumps after them
 
@@ -331,7 +336,20 @@ namespace Hussars.Game
             _decals?.Draw(_game.World.Units, sid => ScaleAndYaw(sid, true));
             HideGoneResources();
             Auto();
-            if (Input.GetKeyDown(KeyCode.F10) || (Input.GetKeyDown(KeyCode.Escape) && (_menu || !_wasPlacing))) ToggleMenu();
+            if (_endMode != EndMode.None)
+            {
+                if (_endMode == EndMode.Dialog)
+                {
+                    if (Input.GetKeyDown(KeyCode.Escape)) ShowEndStatistics();
+                    else if (Input.GetKeyDown(KeyCode.Backspace)) EndEndOverlay();
+                }
+                else if (Input.GetKeyDown(KeyCode.Escape)) EndEndOverlay();
+            }
+            else
+            {
+                if (!_menu && _game.State != SkirmishState.Playing && !_endDialogShown) { _endDialogShown = true; ShowEndDialog(); }
+                else if (Input.GetKeyDown(KeyCode.F10) || (Input.GetKeyDown(KeyCode.Escape) && (_menu || !_wasPlacing))) ToggleMenu();
+            }
             if (!_menu && _game.State == SkirmishState.Playing && Input.GetKeyDown(KeyCode.F5)) QuickSave("quicksave");
             UpdateAutoSave();
             UpdateGhost();
@@ -669,6 +687,7 @@ namespace Hussars.Game
         private void LateUpdate() => _wasPlacing = _input != null && _input.Placing != null;
 
         // scripted runs: HUSSARS_AUTO="<seconds after the game started>:<op>;..." with op gather | move=<dx>,<dz> (all own peasants, from the start) | menu | savemenu | loadmenu | save=<name> | load | exit | surrender | build=<sid|cen|mill|house> | select=<sid|cen|mill|house> | shot=<file>
+        // end screen debug: endstats (open Statistics, paused) | endspec (Backspace / Back to game: close the end screen to spectator) | score (log every player's score/population/stats)
         // scripted feedback checks: attack=<sid> (spawn an enemy near the start and attack it) | hurt (damage one own built building, spawning a house if none stands, and one own unit)
         private static readonly HashSet<string> AutoDone = new HashSet<string>();   // each step runs once per process, also across scene reloads
         private string[]? _auto;
@@ -756,6 +775,16 @@ namespace Hussars.Game
                 else if (op == "load") GameShell.Resume(GameShell.Saves().First().Save);
                 else if (op == "exit") GameShell.ToMenu();
                 else if (op == "surrender") _game.Resign(_game.Human);
+                else if (op == "endstats") ShowEndStatistics();
+                else if (op == "endspec" || op == "endclose") { if (_endMode != EndMode.None) EndEndOverlay(); }
+                else if (op == "score")
+                {
+                    for (var p = 0; p < _game.Players; p++)
+                    {
+                        var pl = _game.World.Player(p);
+                        Debug.Log($"[Hussars] score p{p}: score {pl.Score} pop {pl.FarmUsed} gathered [{string.Join(",", pl.Gathered)}] produced {pl.Produced.Sum(k => k.Value)} lost {pl.Lost.Sum(k => k.Value)}");
+                    }
+                }
                 else if (op.StartsWith("build=", StringComparison.Ordinal))
                 {
                     var sid = op.Substring(6);
@@ -844,6 +873,37 @@ namespace Hussars.Game
             _menu = false;
             _game.Paused = _pausedBefore;
             _input.enabled = true;
+            if (_game != null && _game.State != SkirmishState.Playing && _endMode == EndMode.None) ShowEndDialog();   // cTagContinue re-opens ShowEndGame after the end
+        }
+
+        private void ShowEndDialog()
+        {
+            if (_endMode == EndMode.None && !_menu) _pausedBefore = _game.Paused;
+            _endMode = EndMode.Dialog;
+            _game.Paused = true;
+            _input.enabled = false;
+            _hud.enabled = false;
+            _minimap.enabled = false;
+        }
+
+        private void ShowEndStatistics(bool fromMenu = false)
+        {
+            if (!fromMenu && _endMode == EndMode.None) _pausedBefore = _game.Paused;
+            _endMode = EndMode.Statistics;
+            _game.Paused = true;
+            _input.enabled = false;
+            _hud.enabled = false;
+            _minimap.enabled = false;
+            _endScreen.Open(_game.Human);
+        }
+
+        private void EndEndOverlay()
+        {
+            _endMode = EndMode.None;
+            _game.Paused = _menu || _pausedBefore;
+            _input.enabled = !_menu && _game.State == SkirmishState.Playing;
+            _hud.enabled = true;
+            _minimap.enabled = true;
         }
 
         private void ToggleMenu()
@@ -879,7 +939,15 @@ namespace Hussars.Game
                 y += 64;
                 if (GUI.Button(new Rect(x, y, bw, 52), "Load Game", button)) { _menuPage = 2; _menuNote = ""; _menuScroll = Vector2.zero; }
                 y += 64;
-                if (GUI.Button(new Rect(x, y, bw, 52), _confirmSurrender ? "Really surrender?" : "Surrender", button))
+                if (_game.State != SkirmishState.Playing)
+                {
+                    if (GUI.Button(new Rect(x, y, bw, 52), "Statistics", button))
+                    {
+                        _menu = false;
+                        ShowEndStatistics(fromMenu: true);
+                    }
+                }
+                else if (GUI.Button(new Rect(x, y, bw, 52), _confirmSurrender ? "Really surrender?" : "Surrender", button))
                 {
                     if (_confirmSurrender)
                     {
@@ -957,14 +1025,14 @@ namespace Hussars.Game
                 GUI.Label(new Rect(Screen.width / 2f - 420, 24, 840, 34), _loadWarning, warn);
             }
             if (_menu) { MenuGui(); return; }
+            if (_endMode != EndMode.None)
+            {
+                if (_endMode == EndMode.Dialog) _endScreen.DrawDialog(_game, () => ShowEndStatistics(), EndEndOverlay);
+                else _endScreen.DrawStatistics(_game, EndEndOverlay, () => GameShell.ToMenu());
+                return;
+            }
             if (Event.current.type == EventType.Repaint) DrawWorldHealthBars();
             GUI.Label(new Rect(Screen.width - 330, Screen.height - 28, 320, 24), _status);
-            if (_game == null || _game.State == SkirmishState.Playing) return;
-            var box = new Rect(Screen.width / 2f - 160, Screen.height / 2f - 70, 320, 140);
-            GUI.Box(box, "");
-            var big = new GUIStyle(GUI.skin.label) { fontSize = 32, alignment = TextAnchor.MiddleCenter, normal = { textColor = Color.white } };
-            GUI.Label(new Rect(box.x, box.y + 10, box.width, 60), _game.State == SkirmishState.Won ? "Victory!" : "Defeat", big);
-            if (GUI.Button(new Rect(box.x + 60, box.y + 85, 200, 36), "Main Menu")) GameShell.ToMenu();
         }
 
 

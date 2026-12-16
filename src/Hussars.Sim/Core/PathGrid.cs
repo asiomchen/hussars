@@ -32,13 +32,18 @@ namespace Hussars.Sim
         private readonly Dictionary<int, List<(int Tag, int Count)>> _cellTags = new Dictionary<int, List<(int Tag, int Count)>>();
         private byte[]? _tags;
         private readonly Dictionary<int, PathGrid> _water = new Dictionary<int, PathGrid>();
+        private const long FieldCacheBudgetBytes = 128L * 1024 * 1024;   // 81 fields at 640x640, 20 at 1280x1280
         private readonly Dictionary<int, FieldSearch> _fields = new Dictionary<int, FieldSearch>();
+        private readonly List<int> _staleFields = new List<int>();
+        private readonly int _maxFields;
+        private long _fieldClock;
 
         /// <param name="blocked">Row-major by z: index cz * width + cx, cell (0,0) at world (-width/4, -height/4).</param>
         public PathGrid(int width, int height, bool[] blocked)
         {
             if (blocked.Length != width * height) throw new ArgumentException("blocked must have width * height cells", nameof(blocked));
             Width = width; Height = height; _blocked = blocked; _extra = new int[blocked.Length]; _tagMax = new int[blocked.Length];
+            _maxFields = (int)Math.Max(8, Math.Min(128, FieldCacheBudgetBytes / ((long)blocked.Length * sizeof(int))));
         }
 
         /// <summary>Land path probe priority 70 (gc_top_PathPriority) with ctpoGreater: a cell passes iff its effective tag is below 70.</summary>
@@ -102,7 +107,7 @@ namespace Hussars.Sim
         public void AddBlock(int cell, int collisionTag = CollisionTagLand)
         {
             if (cell < 0 || cell >= _extra.Length) return;
-            if (_extra[cell]++ == 0) _fields.Clear();
+            if (_extra[cell]++ == 0 && !_blocked[cell]) BlockChanged(cell, added: true);
             if (collisionTag <= 0) return;
             if (!_cellTags.TryGetValue(cell, out var layers)) _cellTags[cell] = layers = new List<(int Tag, int Count)>();
             for (var i = 0; i < layers.Count; i++)
@@ -120,7 +125,7 @@ namespace Hussars.Sim
         public void RemoveBlock(int cell, int collisionTag = CollisionTagLand)
         {
             if (cell < 0 || cell >= _extra.Length || _extra[cell] == 0) return;
-            if (--_extra[cell] == 0) _fields.Clear();
+            if (--_extra[cell] == 0 && !_blocked[cell]) BlockChanged(cell, added: false);
             if (collisionTag <= 0 || !_cellTags.TryGetValue(cell, out var layers)) return;
             for (var i = 0; i < layers.Count; i++)
             {
@@ -151,6 +156,34 @@ namespace Hussars.Sim
 
         private bool BlockedCell(int cell) => _blocked[cell] || _extra[cell] > 0;
 
+        /// <summary>
+        /// Keeps cached fields whose settled region (true cost &lt;= Level) is untouched by a dynamic block change.
+        /// That region is final for the old grid; if the cell nor any of its 8 neighbours is settled, no settled cost,
+        /// shortest-path edge or already-expanded frontier step can depend on the cell, and later expansion reads
+        /// <see cref="BlockedCell"/> live. An added block must still drop an unsettled tentative cost so Expand cannot
+        /// later settle a blocked cell.
+        /// </summary>
+        private void BlockChanged(int cell, bool added)
+        {
+            int cx = cell % Width, cz = cell / Width;
+            _staleFields.Clear();
+            foreach (var pair in _fields)
+            {
+                var search = pair.Value;
+                var touched = false;
+                for (var dz = -1; dz <= 1 && !touched; dz++)
+                    for (var dx = -1; dx <= 1; dx++)
+                    {
+                        int nx = cx + dx, nz = cz + dz;
+                        if (nx < 0 || nz < 0 || nx >= Width || nz >= Height) continue;
+                        if (search.IsSettled(nz * Width + nx)) { touched = true; break; }
+                    }
+                if (touched) { _staleFields.Add(pair.Key); continue; }
+                if (added && search.Cost[cell] != Unreachable) search.Cost[cell] = Unreachable;
+            }
+            foreach (var goal in _staleFields) _fields.Remove(goal);
+        }
+
         /// <summary>Outside the map counts as blocked; includes stamped buildings, trees and stones.</summary>
         public bool Blocked(float x, float z)
         {
@@ -178,10 +211,17 @@ namespace Hussars.Sim
         {
             if (!_fields.TryGetValue(goal, out var search))
             {
-                // shortcut: the cache is dropped whole when it grows; an LRU or shared hierarchical fields when many goals are live (P7 orders)
-                if (_fields.Count >= 64) _fields.Clear();
+                if (_fields.Count >= _maxFields)
+                {
+                    var oldestGoal = 0;
+                    var oldestUsed = long.MaxValue;
+                    foreach (var pair in _fields)
+                        if (pair.Value.LastUsed < oldestUsed) { oldestUsed = pair.Value.LastUsed; oldestGoal = pair.Key; }
+                    _fields.Remove(oldestGoal);
+                }
                 _fields[goal] = search = new FieldSearch(_blocked.Length, goal);
             }
+            search.LastUsed = ++_fieldClock;
             Expand(search, need);
             return search.Cost;
         }
@@ -192,6 +232,7 @@ namespace Hussars.Sim
             public readonly List<int>[] Bucket = new List<int>[Diagonal + 1];   // Dial's queue: costs in the frontier differ by at most 7
             public int Level = -1;   // every cell of true cost <= Level is settled
             public int Pending = 1;  // queued entries, stale ones included
+            public long LastUsed;
 
             public FieldSearch(int cells, int goal)
             {
@@ -201,6 +242,8 @@ namespace Hussars.Sim
                 Cost[goal] = 0;
                 Bucket[0].Add(goal);
             }
+
+            public bool IsSettled(int cell) => Level >= 0 && Cost[cell] <= Level;
         }
 
         private void Expand(FieldSearch s, int need)

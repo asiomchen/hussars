@@ -10,10 +10,10 @@ namespace Hussars.AI
     /// per player like <c>ProgressAI</c>. Done: the peasant job split (<c>_ai_GainResourcesByPeasants</c> with the wood-era shares of
     /// <c>_ai_ResourcesDistributionScript</c>), food from the fields round the mill (<c>_ai_SendFreePeasantsToGainFood</c>), and the
     /// build order of <c>_ai_BuildHouses</c> as a list of "have N of this role" ideas (<c>_ai_TryUnit</c>) that <c>_ai_ProcessIdeas</c>
-    /// works through from the last to the first, at most 12 foundations at a time, with the per-nation food and wood/stone shares. Not yet: trade, unit upgrades,
-    /// towers, ports and the other nations' build-order branches.
+    /// works through from the last to the first, at most 12 foundations at a time, with the per-nation food and wood/stone shares; tower production and
+    /// per-tower upgrades; the main market trades. Not yet: unit upgrades, ports and the other nations' build-order branches.
     /// </summary>
-    // shortcut: foundations go on a golden-angle spiral round the start (the original searches random spots near the centre by topology zone); crews are the nearest idle or wood/stone peasants, 4 per site; no storehouse placement near resources
+    // shortcut: foundations go on a golden-angle spiral round the start (the original searches random spots near the centre by topology zone; towers use _ai_GetTowerPos on a line to an enemy start, not this spiral); crews are the nearest idle or wood/stone peasants, 4 per site; no storehouse placement near resources
     public sealed class EconomyAi
     {
         private const int MaxConstructionSites = 12;   // gc_ai_max_construction_sites
@@ -35,6 +35,7 @@ namespace Hussars.AI
         private readonly AiDifficulty _difficulty;
         private readonly string _cid;          // the nation's sid prefix (eng, ukr, alg); peasants are shared (peatur is Turkey's and Algeria's), centres are not
         private readonly int _startResources;  // lobby "Starting Resources", 0 = Normal (ai_st_res_normal), 3 = Millions
+        private bool _tradeCoalOnce;           // gc_ai_flag_trade_coal_once: reset only at AI init
 
         public int Player => _player;
 
@@ -75,8 +76,10 @@ namespace Hussars.AI
             MakeUpgrades();
             if (UpgradeDone("mil.1")) RequestUnitsProduction(pl);
             else if (Peasants().Count < 25 && TimeFromStart < 4) Produce(AiRole.Peasant, 1);   // the special boost for the start
+            DoTrade(pl);
             GainResources(pl);
             FillMines();
+            ProgressTowerUpgrades();
             RepairHouses();
         }
 
@@ -174,6 +177,12 @@ namespace Hussars.AI
             else if (Count(AiRole.Academy) > 0 && onWood + onStone > 25 && canMine) { TryMine(AiRole.MineGold, 3); TryMine(AiRole.MineIron, 3); TryMine(AiRole.MineCoal, 3); }
             if (Count(AiRole.ArtDepot) > 0) Try(AiRole.Mill, 2);
             if (pl.Famine) { Try(AiRole.Market, 1); Try(AiRole.Store, 1); }
+            if (_difficulty > AiDifficulty.Easy && Count(AiRole.Academy) > 0)   // bprogressWar is always on in this port
+            {
+                var peasantCount = Peasants().Count;
+                var want = peasantCount >= 50 && peasantCount <= 75 ? 1 : Math.Min(3, peasantCount / 75);
+                if (want > 0) Try(AiRole.Tower, Math.Min(want, Count(AiRole.Tower) + 1));
+            }
             var iron = pl.Res[PlayerState.Iron];
             var depots = Count(AiRole.ArtDepot);
             if (iron < 200000 && depots >= 7) Try(AiRole.ArtDepot, 8);
@@ -298,6 +307,81 @@ namespace Hussars.AI
                 TryUpgrade("bla.2");    // bricks2
                 if (_difficulty > AiDifficulty.Easy) TryUpgrade("aca.11");   // fort (the original also skips Ukraine; only England plays here)
                 // not yet: the ones gated by unit upgrade levels (fields, wood, horse, stone, armour, artillery)
+            }
+        }
+
+        // ---- _ai_ProgressTowersUpgrades: difficulty caps, and stone200 (aca.24) opens levels above 2 ----
+
+        private void ProgressTowerUpgrades()
+        {
+            var type = _nation.Role(AiRole.Tower);
+            var pl = _world.Player(_player);
+            if (type == null || pl.Upgrades == null) return;
+            // easy 2, normal 3, hard 4, veryhard/impossible 5 (progress towers_upgrade max level)
+            var maxLevel = _difficulty switch
+            {
+                AiDifficulty.Easy => 2,
+                AiDifficulty.Normal => 3,
+                AiDifficulty.Hard => 4,
+                _ => 5,
+            };
+            if (!UpgradeDone("aca.24")) maxLevel = Math.Min(maxLevel, 2);
+            foreach (var tower in _world.Units)
+            {
+                if (tower.Player != _player || tower.Dead || !tower.Built || tower.Type.Sid != type.Sid || _world.Researching(tower)) continue;
+                UpgradeType? next = null;
+                foreach (var up in pl.Upgrades.All)
+                    if (up.Individual && up.Place == tower.Type.Sid && up.Level <= maxLevel && _world.CanResearch(tower, up.Id) &&
+                        (next == null || up.Level < next.Level)) next = up;
+                if (next != null) _world.Research(tower, next.Id);
+            }
+        }
+
+        // ---- _ai_DoTrade: the main market rules; the regional and >15 min blocks are noted as not yet ----
+
+        // shortcut: no Europe pre-century/water trades, no Ukraine/Turkey/Algeria upgrade trades, no >15 min reserve-target 5k trades or stone200k weighted trade, no early-millions 10 min block; only startResources 0 and 1 get the one-time trade
+        private void DoTrade(PlayerState pl)
+        {
+            if (_startResources == 3 && TimeFromStart < 30) return;   // millions waits 30 minutes
+            if (!_world.Units.Any(u => u.Player == _player && !u.Dead && u.Built && u.Type.BMarket)) return;
+
+            if (!_tradeCoalOnce && (_startResources == 0 || _startResources == 1))
+            {
+                var sold = 0;
+                if (_startResources == 0)
+                    sold = _world.MarketTrade(_player, PlayerState.Coal, PlayerState.Food, _cid == "ukr" ? 500 : 1000);
+                else if (_cid == "ukr")
+                    sold = _world.MarketTrade(_player, PlayerState.Gold, PlayerState.Wood, 2500);
+                else
+                {
+                    sold += _world.MarketTrade(_player, PlayerState.Coal, PlayerState.Wood, 3000);
+                    sold += _world.MarketTrade(_player, PlayerState.Coal, PlayerState.Stone, 1500);
+                    if (_cid == "rus" || _cid == "alg") sold += _world.MarketTrade(_player, PlayerState.Gold, PlayerState.Food, 1500);
+                }
+                if (sold > 0) _tradeCoalOnce = true;
+            }
+
+            // reserve trades: sell only surplus above the reserve while gold is short
+            if (_cid != "ukr" && pl.Res[PlayerState.Stone] > 220000 && pl.Res[PlayerState.Gold] < 100000)
+                _world.MarketTrade(_player, PlayerState.Stone, PlayerState.Gold, 220000);
+            if (pl.Res[PlayerState.Gold] < 50000)
+            {
+                if (pl.Res[PlayerState.Wood] > 300000) _world.MarketTrade(_player, PlayerState.Wood, PlayerState.Gold, 200000);
+                if (pl.Res[PlayerState.Food] > 300000) _world.MarketTrade(_player, PlayerState.Food, PlayerState.Gold, 200000);
+            }
+            if (pl.Res[PlayerState.Food] < 5000)
+            {
+                if (pl.Res[PlayerState.Wood] > 0) _world.MarketTrade(_player, PlayerState.Wood, PlayerState.Food, 5000);
+                if (pl.Res[PlayerState.Food] < 5000 && pl.Res[PlayerState.Stone] > 0)
+                    _world.MarketTrade(_player, PlayerState.Stone, PlayerState.Food, 5000);
+            }
+            if (pl.Res[PlayerState.Food] < 100)
+            {
+                var bestRes = 0;
+                var best = 0;
+                for (var r = PlayerState.Wood; r <= PlayerState.Coal; r++)
+                    if (pl.Res[r] > best) { best = pl.Res[r]; bestRes = r; }
+                if (bestRes != 0) _world.MarketTrade(_player, bestRes, PlayerState.Food, best / 3);
             }
         }
 

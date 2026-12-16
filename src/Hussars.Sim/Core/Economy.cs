@@ -20,6 +20,19 @@ namespace Hussars.Sim
         /// <summary>Market trade totals (stat.resbuy / stat.ressell).</summary>
         public int[] MarketBought { get; } = new int[Count];
         public int[] MarketSold { get; } = new int[Count];
+        /// <summary>Running score (counter.scores) and the population/score samples taken every 5 game seconds (stat.population / stat.scores).</summary>
+        public int Score { get; internal set; }
+        public List<int> PopulationSamples { get; } = new List<int>();
+        public List<int> ScoreSamples { get; } = new List<int>();
+        /// <summary>Resources spent, by purpose (stat.resonunits, resonbuildings, resonupgrades, resonmines, resonlife).</summary>
+        public int[] SpentOnUnits { get; } = new int[Count];
+        public int[] SpentOnBuildings { get; } = new int[Count];
+        public int[] SpentOnUpgrades { get; } = new int[Count];
+        public int[] SpentOnMines { get; } = new int[Count];
+        public int[] SpentOnUpkeep { get; } = new int[Count];
+        /// <summary>Objects produced (stat.produced) and lost (stat.killed), by unit sid.</summary>
+        public Dictionary<string, int> Produced { get; } = new Dictionary<string, int>();
+        public Dictionary<string, int> Lost { get; } = new Dictionary<string, int>();
         /// <summary>Field life upgrade in percent (gPlayer.fieldlife): 100 halves what each hit takes from a field.</summary>
         public int FieldLife { get; set; }
         /// <summary>Percent of a peasant's load that reaches the stock, by resource (gPlayer.resefficiency for the player's country); upgrades raise it.</summary>
@@ -228,6 +241,7 @@ namespace Hussars.Sim
             var cost = Cost(type, player);
             if (!pl.CanPay(cost)) return null;
             pl.Pay(cost);
+            AddSpent(pl.SpentOnBuildings, cost);
             var b = new Unit(_units.Count, TypeFor(type, player), player, x, z, (float)_rng.Next()) { Built = false, Hp = 1 };
             _units.Add(b);
             StampBuilding(b);
@@ -255,8 +269,14 @@ namespace Hussars.Sim
             var cost = Cost(type, building.Player);
             if (!pl.CanPay(cost)) return false;
             pl.Pay(cost);
+            AddSpent(pl.SpentOnUnits, cost);
             (building.Queue ??= new Queue<UnitType>()).Enqueue(type);
             return true;
+        }
+
+        private static void AddSpent(int[] spent, int[] cost)
+        {
+            for (var i = 0; i < Math.Min(spent.Length, cost.Length); i++) spent[i] += cost[i];
         }
 
         /// <summary><c>_unit_GetCostByID</c>: the price times costpercent/100 to the power of how many the player has.</summary>
@@ -292,13 +312,30 @@ namespace Hussars.Sim
         }
 
         /// <summary>The counters a living unit or a finished building adds (unit.script _unit_AddObjToPlayer); -1 takes them back.</summary>
-        private void Register(Unit u, int sign)
+        private void Register(Unit u, int sign, bool captured = false)
         {
             var pl = Player(u.Player);
+            if (sign > 0)
+            {
+                pl.Score += (captured ? 5 : 1) * u.Type.Score;
+                if (!captured) Count(pl.Produced, u.Type.Sid);
+            }
+            else
+            {
+                var mult = captured ? 5 : pl.Rebellion && u.Type.Mercenary ? 3 : 2;
+                pl.Score = Math.Max(0, pl.Score - mult * u.Type.Score);   // clamped to >= 0 per loss
+                if (!captured) Count(pl.Lost, u.Type.Sid);
+            }
             for (var i = 0; i < Math.Min(u.Type.Consume.Length, PlayerState.Count); i++) pl.Consume[i] += sign * u.Type.Consume[i];
             if (u.Type.IsBuilding) { pl.Farm += sign * u.Type.Farm; return; }
             pl.FarmUsed += sign;
             if (!u.Type.NoHungry) pl.Consume[PlayerState.Food] += sign * FoodPerUnit;
+        }
+
+        private static void Count(Dictionary<string, int> table, string sid)
+        {
+            table.TryGetValue(sid, out var n);
+            table[sid] = n + 1;
         }
 
         private void MineIncome(Unit mine, int sign)
@@ -350,7 +387,9 @@ namespace Hussars.Sim
                         if (value != 0)
                         {
                             var starve = pl.Res[i] < value;
+                            var before = pl.Res[i];
                             pl.Res[i] = Math.Max(0, pl.Res[i] - value);
+                            pl.SpentOnUpkeep[i] += before - pl.Res[i];
                             if (i == PlayerState.Food) pl.Famine = starve;
                             if (i == PlayerState.Gold) pl.Rebellion = starve && pl.Consume[i] > pl.Income[i];
                         }

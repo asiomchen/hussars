@@ -117,6 +117,10 @@ namespace Hussars.Sim
         /// <summary>TObjBase.price by gc_resource_type_*, and costpercent: each one the player has multiplies it by costpercent/100.</summary>
         public int[] Price { get; set; } = Array.Empty<int>();
         public float CostPercent { get; set; } = 100;
+        /// <summary>TObjProp.score: the end-game score of one object (unit.script SetObjBaseSearchBuildVisionScore / SetObjBuildingBaseSettings).</summary>
+        public int Score { get; set; }
+        /// <summary>TObjProp.bmercenary: losing it while rebelling costs 3x score instead of 2x.</summary>
+        public bool Mercenary { get; set; }
         /// <summary>Seconds to train, or build with one hammer hit per <see cref="ConstructTime"/> (TObjBase.buildtime, converted).</summary>
         public float BuildTime { get; set; }
         /// <summary>Living places a finished building gives (TObjProp.farm).</summary>
@@ -270,6 +274,8 @@ namespace Hussars.Sim
                 ShotFlanks = Bool(objProp, "bshotdirection") && (Bool(objProp, "bshotleftflank") || Bool(objProp, "bshotrightflank")),
                 Price = Ints(objBase, "price"),
                 CostPercent = (float)Num(objProp, "costpercent", 100),
+                Score = (int)Num(objProp, "score"),
+                Mercenary = Bool(objProp, "bmercenary"),
                 BuildTime = (float)Num(objBase, "buildtime"),
                 Farm = (int)Num(objProp, "farm"),
                 Consume = Ints(objProp, "consume"),

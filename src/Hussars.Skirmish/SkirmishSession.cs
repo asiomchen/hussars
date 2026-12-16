@@ -341,6 +341,8 @@ namespace Hussars.Skirmish
         }
 
         public bool IsOut(int player) => _out[player];
+        /// <summary>True once the game has ended for a player still standing (the winner or a surviving ally).</summary>
+        public bool IsWinner(int player) => State != SkirmishState.Playing && player >= 0 && player < _out.Length && !_out[player];
 
         /// <summary>A player gives up: all their units and buildings go.</summary>
         public void Resign(int player)
