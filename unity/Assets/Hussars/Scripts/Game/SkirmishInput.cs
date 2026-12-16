@@ -196,11 +196,38 @@ namespace Hussars.Game
             foreach (var u in _game.World.Units)
             {
                 if (u.Dead || !test(u)) continue;
+                if (u.Type.IsBuilding && BuildingScreenRect(u) is Rect box)
+                {
+                    // the whole building on screen picks it; nearer its centre wins between overlapping ones
+                    if (!box.Contains(pixel)) continue;
+                    var e = Vector2.Distance(box.center, pixel) / (0.5f * box.size.magnitude);
+                    if (e < bestD) { best = u; bestD = e; }
+                    continue;
+                }
                 var d = Vector2.Distance(ScreenOf(u), pixel);
                 var reach = u.Type.IsBuilding ? BuildingRadius : UnitRadius;
                 if (d < reach && d / reach < bestD) { best = u; bestD = d / reach; }
             }
             return best;
+        }
+
+        /// <summary>The screen rectangle of a building: its footprint (from the builder outline) and a box above it.
+        /// shortcut: box height is 2.5 footprint radii, not the model's bounds; use the visual's render bounds if tall towers miss.</summary>
+        private Rect? BuildingScreenRect(Unit u)
+        {
+            var points = u.Type.BuilderPoints;
+            if (points.Length == 0) return null;
+            var r = 0f;
+            foreach (var (px, pz) in points) r = Mathf.Max(r, Mathf.Sqrt(px * px + pz * pz));
+            var y = _map.HeightAt(u.X, u.Z);
+            float minX = float.MaxValue, minY = float.MaxValue, maxX = float.MinValue, maxY = float.MinValue;
+            for (var i = 0; i < 8; i++)
+            {
+                var p = _camera.WorldToScreenPoint(new Vector3(u.X + ((i & 1) == 0 ? -r : r), y + ((i & 2) == 0 ? 0 : 2.5f * r), u.Z + ((i & 4) == 0 ? -r : r)));
+                if (p.z <= 0) return null;
+                minX = Mathf.Min(minX, p.x); maxX = Mathf.Max(maxX, p.x); minY = Mathf.Min(minY, p.y); maxY = Mathf.Max(maxY, p.y);
+            }
+            return Rect.MinMaxRect(minX, minY, maxX, maxY);
         }
 
         private bool Ground(Vector2 pixel, out float x, out float z)

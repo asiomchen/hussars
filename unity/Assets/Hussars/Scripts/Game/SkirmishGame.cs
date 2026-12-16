@@ -178,6 +178,7 @@ namespace Hussars.Game
             cam.farClipPlane = Math.Max(700, map.Width * 1.6f);
             _rig = go.AddComponent<RtsCameraController>();
             _rig.UseGameConfig = false;
+            _rig.EdgePan = true; _rig.EdgePixels = 8;   // the original scrolls at the screen edge from the start: 8 px strips (cameracontrol.inc cMargin, docs/ui/input.md)
             _rig.Settings.MinDistance = 15;
             _rig.Settings.MaxDistance = Math.Max(280, map.Width * 0.8f);
             _rig.Settings.MinX = -map.Width * 0.5f; _rig.Settings.MaxX = map.Width * 0.5f;
