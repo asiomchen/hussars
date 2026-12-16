@@ -10,13 +10,14 @@ using UnityEngine;
 namespace Hussars.Game
 {
     /// <summary>
-    /// The end-of-game overlay (docs/ui/endgame.md): the original victory/defeat paper box with its Esc/Backspace flow and a compact
-    /// one-page Statistics screen (players list, economy table and produced/lost lists).
-    /// shortcut: one statistics page instead of the original's three (population and score graphs and the upgrade timeline are not
-    /// drawn); no replay or save-replay buttons; produced/lost lists scroll instead of showing eleven rows.
+    /// The end-of-game overlay (docs/ui/endgame.md): the original victory/defeat paper box with its Esc/Backspace flow and the three-page
+    /// Statistics screen (0 Population and upgrades, 1 Score Dynamics, 2 Statistics tables).
+    /// shortcut: upgrade markers are labelled cells with a hover tooltip instead of atlas icons (UiIcons is private to SkirmishGame);
+    /// no replay or save-replay buttons; produced/lost lists scroll instead of showing eleven rows.
     /// </summary>
     public sealed class EndGameScreen
     {
+        private const int PageCount = 3;
         private static readonly int[] ResourceOrder = { PlayerState.Wood, PlayerState.Food, PlayerState.Stone, PlayerState.Gold, PlayerState.Iron, PlayerState.Coal };
         private static readonly string[] ResourceNames = { "Wood", "Food", "Stone", "Gold", "Iron", "Coal" };
         private static readonly string[] CategoryNames = { "Units", "Fleet", "Artillery", "Buildings" };
@@ -26,11 +27,15 @@ namespace Hussars.Game
         private static readonly Color PaperLine = new Color(0.42f, 0.33f, 0.20f);
 
         public int SelectedPlayer { get; private set; }
+        public int Page { get; private set; }
         private Vector2 _prodScroll, _lostScroll;
 
         public void Open(int player)
         {
             SelectedPlayer = player;
+            // scripted screenshots: HUSSARS_END_PAGE=0|1|2 opens that statistics page first (default 0)
+            Page = int.TryParse(Environment.GetEnvironmentVariable("HUSSARS_END_PAGE"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var page)
+                && page >= 0 && page < PageCount ? page : 0;
             _prodScroll = _lostScroll = Vector2.zero;
         }
 
@@ -118,7 +123,9 @@ namespace Hussars.Game
                 var boxHeight = Mathf.Min(750f, h - 24);
                 var box = new Rect((w - boxWidth) * 0.5f, (h - boxHeight) * 0.5f, boxWidth, boxHeight);
                 Window(box);
-                GUI.Label(new Rect(box.x, box.y + 10, box.width, 34), "Statistics", Label(26, true, TextAnchor.MiddleCenter));
+                var pageTitle = PageTitle(game, Page);
+                var heading = Page == 2 ? pageTitle : "Statistics - " + pageTitle;
+                GUI.Label(new Rect(box.x, box.y + 10, box.width, 34), heading, Label(26, true, TextAnchor.MiddleCenter));
 
                 var winners = Enumerable.Range(0, game.Players).Where(game.IsWinner).Select(p => NationOf(game, p)).ToList();
                 var subtitle = game.State == SkirmishState.Playing ? "Game in progress"
@@ -127,52 +134,218 @@ namespace Hussars.Game
                 Fill(new Rect(box.x + 16, box.y + 70, box.width - 32, 1), PaperLine);
 
                 SelectedPlayer = Mathf.Clamp(SelectedPlayer, 0, Mathf.Max(0, game.Players - 1));
-                var left = new Rect(box.x + 14, box.y + 78, 300, box.height - 78 - 68);
-                Fill(left, PaperLine);
-                Fill(new Rect(left.x + 2, left.y + 2, left.width - 4, left.height - 4), PaperDark);
-                GUI.Label(new Rect(left.x + 10, left.y + 4, left.width - 20, 24), "Players", Label(16, true));
-
-                var rowH = 47;
-                for (var p = 0; p < game.Players; p++)
-                {
-                    var row = new Rect(left.x + 8, left.y + 30 + p * rowH, left.width - 16, rowH - 4);
-                    var selected = p == SelectedPlayer;
-                    Fill(row, selected ? new Color(0.92f, 0.87f, 0.73f) : new Color(0.71f, 0.65f, 0.52f));
-                    Fill(new Rect(row.x, row.y, 3, row.height), selected ? Ink : PaperLine);
-                    if (GUI.Button(row, GUIContent.none, GUIStyle.none) && !selected)
-                    {
-                        SelectedPlayer = p;
-                        _prodScroll = _lostScroll = Vector2.zero;
-                    }
-                    var colourIndex = p < game.Colours.Length ? game.Colours[p] : p;
-                    var pc = PlayerColour(colourIndex);
-                    Fill(new Rect(row.x + 9, row.y + 10, 14, 14), PaperLine);
-                    Fill(new Rect(row.x + 10, row.y + 11, 12, 12), pc);
-                    var pl = game.World.Player(p);
-                    var tag = game.IsWinner(p) ? "  WINNER" : game.IsOut(p) && game.State != SkirmishState.Playing ? "  Out" : "";
-                    GUI.Label(new Rect(row.x + 32, row.y + 3, row.width - 36, 20), NameOf(game, p) + tag, Label(14, true));
-                    GUI.Label(new Rect(row.x + 32, row.y + 22, row.width - 36, 18), $"Score {Group(pl.Score)}   Pop {pl.FarmUsed}", Label(12));
-                }
-
-                var right = new Rect(box.x + 328, box.y + 78, box.width - 342, box.height - 78 - 68);
-                var sp = SelectedPlayer;
-                var stat = game.World.Player(sp);
-                GUI.Label(new Rect(right.x, right.y, right.width, 24),
-                    $"{NameOf(game, sp)}   Score {Group(stat.Score)}   Population {stat.FarmUsed}", Label(16, true));
-                DrawEconomy(right, stat, right.y + 30);
-
-                var listY = right.y + 30 + (11 + 1) * 25 + 10;
-                var listH = right.yMax - listY;
-                var listW = (right.width - 10) * 0.5f;
-                DrawList(game, sp, stat.Produced, "Units produced", new Rect(right.x, listY, listW, listH), ref _prodScroll);
-                DrawList(game, sp, stat.Lost, "Units lost", new Rect(right.x + listW + 10, listY, listW, listH), ref _lostScroll);
+                if (Page == 2) DrawTablesPage(game, box);
+                else DrawGraphPage(game, box, Page);
 
                 var button = Button(17);
                 var by = box.yMax - 54;
+                var nav = Button(15);
+                if (GUI.Button(new Rect(box.x + 20, by, 80, 40), "Prev", nav)) Page = (Page + PageCount - 1) % PageCount;
+                GUI.Label(new Rect(box.x + 106, by, 92, 40), $"{Page + 1} / {PageCount}", Label(15, true, TextAnchor.MiddleCenter));
+                if (GUI.Button(new Rect(box.x + 204, by, 80, 40), "Next", nav)) Page = (Page + 1) % PageCount;
                 if (GUI.Button(new Rect(box.x + box.width * 0.5f - 230, by, 220, 40), "Back to game", button)) onBack();
                 if (GUI.Button(new Rect(box.x + box.width * 0.5f + 10, by, 220, 40), "Exit to Menu", button)) onExit();
             }
             finally { GUI.matrix = old; }
+        }
+
+        private void DrawTablesPage(SkirmishSession game, Rect box)
+        {
+            var left = new Rect(box.x + 14, box.y + 78, 300, box.height - 78 - 68);
+            Fill(left, PaperLine);
+            Fill(new Rect(left.x + 2, left.y + 2, left.width - 4, left.height - 4), PaperDark);
+            GUI.Label(new Rect(left.x + 10, left.y + 4, left.width - 20, 24), "Players", Label(16, true));
+
+            var rowH = 47;
+            for (var p = 0; p < game.Players; p++)
+            {
+                var row = new Rect(left.x + 8, left.y + 30 + p * rowH, left.width - 16, rowH - 4);
+                var selected = p == SelectedPlayer;
+                Fill(row, selected ? new Color(0.92f, 0.87f, 0.73f) : new Color(0.71f, 0.65f, 0.52f));
+                Fill(new Rect(row.x, row.y, 3, row.height), selected ? Ink : PaperLine);
+                if (GUI.Button(row, GUIContent.none, GUIStyle.none) && !selected)
+                {
+                    SelectedPlayer = p;
+                    _prodScroll = _lostScroll = Vector2.zero;
+                }
+                var colourIndex = p < game.Colours.Length ? game.Colours[p] : p;
+                var pc = PlayerColour(colourIndex);
+                Fill(new Rect(row.x + 9, row.y + 10, 14, 14), PaperLine);
+                Fill(new Rect(row.x + 10, row.y + 11, 12, 12), pc);
+                var pl = game.World.Player(p);
+                var tag = game.IsWinner(p) ? "  WINNER" : game.IsOut(p) && game.State != SkirmishState.Playing ? "  Out" : "";
+                GUI.Label(new Rect(row.x + 32, row.y + 3, row.width - 36, 20), NameOf(game, p) + tag, Label(14, true));
+                GUI.Label(new Rect(row.x + 32, row.y + 22, row.width - 36, 18), $"Score {Group(pl.Score)}   Pop {pl.FarmUsed}", Label(12));
+            }
+
+            var right = new Rect(box.x + 328, box.y + 78, box.width - 342, box.height - 78 - 68);
+            var sp = SelectedPlayer;
+            var stat = game.World.Player(sp);
+            GUI.Label(new Rect(right.x, right.y, right.width, 24),
+                $"{NameOf(game, sp)}   Score {Group(stat.Score)}   Population {stat.FarmUsed}", Label(16, true));
+            DrawEconomy(right, stat, right.y + 30);
+
+            var listY = right.y + 30 + (11 + 1) * 25 + 10;
+            var listH = right.yMax - listY;
+            var listW = (right.width - 10) * 0.5f;
+            DrawList(game, sp, stat.Produced, "Units produced", new Rect(right.x, listY, listW, listH), ref _prodScroll);
+            DrawList(game, sp, stat.Lost, "Units lost", new Rect(right.x + listW + 10, listY, listW, listH), ref _lostScroll);
+        }
+
+        private static string PageTitle(SkirmishSession game, int page) => page == 0
+            ? game.Types.Text("misc", "endgamestatistics.population", "Population and upgrades")
+            : page == 1 ? game.Types.Text("misc", "endgamestatistics.scores", "Score Dynamics") : "Statistics";
+
+        private static Color PlayerColourOf(SkirmishSession game, int player) =>
+            PlayerColour(player < game.Colours.Length ? game.Colours[player] : player);
+
+        private static void DrawGraphPage(SkirmishSession game, Rect box, int page)
+        {
+            var content = new Rect(box.x + 20, box.y + 82, box.width - 40, box.height - 82 - 62);
+            var chartH = Mathf.Clamp(content.height * 0.5f, 180, 320);
+            var chart = new Rect(content.x, content.y, content.width, chartH);
+            DrawGraph(game, chart, page == 1);
+            var band = new Rect(content.x, chart.yMax + 12, content.width, Mathf.Max(0, content.yMax - chart.yMax - 12));
+            DrawUpgradeBand(game, band);
+        }
+
+        private static void DrawGraph(SkirmishSession game, Rect area, bool scores)
+        {
+            Fill(area, PaperLine);
+            Fill(new Rect(area.x + 1, area.y + 1, area.width - 2, area.height - 2), PaperDark);
+            var plot = new Rect(area.x + 56, area.y + 14, area.width - 56 - 16, area.height - 14 - 22);
+            var maxValue = 1;
+            var maxSamples = 0;
+            for (var p = 0; p < game.Players; p++)
+            {
+                var samples = scores ? game.World.Player(p).ScoreSamples : game.World.Player(p).PopulationSamples;
+                maxSamples = Mathf.Max(maxSamples, samples.Count);
+                for (var i = 0; i < samples.Count; i++) if (samples[i] > maxValue) maxValue = samples[i];
+            }
+            var gridStyle = Label(11, false, TextAnchor.MiddleRight);
+            for (var step = 0; step <= 7; step++)
+            {
+                var y = plot.yMax - plot.height * step / 7f;
+                Fill(new Rect(plot.x, y, plot.width, 1), new Color(PaperLine.r, PaperLine.g, PaperLine.b, step == 0 || step == 7 ? 0.55f : 0.28f));
+                // original score page draws y labels as value / 100 (bpseudofloat); the grid itself is maxvalue / 7 steps
+                var raw = (int)Math.Round(maxValue * step / 7f);
+                var label = scores ? (raw / 100).ToString(CultureInfo.InvariantCulture) : raw.ToString(CultureInfo.InvariantCulture);
+                GUI.Label(new Rect(area.x + 4, y - 8, 48, 16), label, gridStyle);
+            }
+            if (maxSamples <= 0) return;
+            var denom = Mathf.Max(1, maxSamples - 1);
+            for (var p = 0; p < game.Players; p++)
+            {
+                var samples = scores ? game.World.Player(p).ScoreSamples : game.World.Player(p).PopulationSamples;
+                if (samples.Count == 0) continue;
+                var colour = PlayerColourOf(game, p);
+                if (samples.Count == 1)
+                {
+                    var y = plot.yMax - Mathf.Clamp01(samples[0] / (float)maxValue) * plot.height;
+                    Fill(new Rect(plot.x - 2, y - 2, 4, 4), colour);
+                    continue;
+                }
+                for (var i = 1; i < samples.Count; i++)
+                {
+                    var x0 = plot.xMin + plot.width * (i - 1) / denom;
+                    var x1 = plot.xMin + plot.width * i / denom;
+                    var y0 = plot.yMax - Mathf.Clamp01(samples[i - 1] / (float)maxValue) * plot.height;
+                    var y1 = plot.yMax - Mathf.Clamp01(samples[i] / (float)maxValue) * plot.height;
+                    DrawLine(new Vector2(x0, y0), new Vector2(x1, y1), colour);
+                }
+            }
+        }
+
+        private static void DrawLine(Vector2 a, Vector2 b, Color colour, float thickness = 2f)
+        {
+            var dx = b.x - a.x;
+            var dy = b.y - a.y;
+            var length = Mathf.Sqrt(dx * dx + dy * dy);
+            if (length <= 0.01f) return;
+            var oldMatrix = GUI.matrix;
+            var oldColor = GUI.color;
+            GUIUtility.RotateAroundPivot(Mathf.Atan2(dy, dx) * Mathf.Rad2Deg, a);
+            GUI.color = colour;
+            GUI.DrawTexture(new Rect(a.x, a.y - thickness * 0.5f, length, thickness), Texture2D.whiteTexture);
+            GUI.color = oldColor;
+            GUI.matrix = oldMatrix;
+        }
+
+        private static void DrawUpgradeBand(SkirmishSession game, Rect area)
+        {
+            if (game.Players <= 0 || area.height <= 0) return;
+            var gameTime = game.World.Time;
+            var rowH = Mathf.Min(52f, area.height / game.Players);
+            var cellSize = Mathf.Clamp(rowH - 6, 16, 46);
+            string? hoverName = null;
+            var hoverRect = default(Rect);
+            for (var p = 0; p < game.Players; p++)
+            {
+                var row = new Rect(area.x, area.y + p * rowH, area.width, rowH);
+                if (p > 0) Fill(new Rect(row.x, row.y, row.width, 1), new Color(PaperLine.r, PaperLine.g, PaperLine.b, 0.25f));
+                Fill(new Rect(row.x, row.y + row.height * 0.5f - 7, 14, 14), PaperLine);
+                Fill(new Rect(row.x + 1, row.y + row.height * 0.5f - 6, 12, 12), PlayerColourOf(game, p));
+                GUI.Label(new Rect(row.x + 20, row.y, 150, row.height), NameOf(game, p), Label(12, true));
+                var bandX = row.x + 176;
+                var bandW = Mathf.Max(20, row.width - 176);
+                Fill(new Rect(bandX, row.y + row.height * 0.5f, bandW, 1), new Color(PaperLine.r, PaperLine.g, PaperLine.b, 0.35f));
+                if (gameTime <= 0) continue;
+                var pl = game.World.Player(p);
+                var cat = game.TypesFor(p);
+                var ups = new List<(float Time, string Name, string Id)>();
+                foreach (var kv in pl.UpgradesDoneTime)
+                {
+                    if (kv.Value <= 0) continue;
+                    var up = pl.Upgrades?.Get(kv.Key);
+                    if (up == null || up.Level > 2) continue;
+                    if (up.Kind == UpgradeType.Damage || up.Kind == UpgradeType.Protection) continue;
+                    ups.Add((kv.Value, cat.UpgradeName(up.Id, up.Value), up.Id));
+                }
+                ups.Sort((a, b) => a.Time != b.Time ? a.Time.CompareTo(b.Time) : string.CompareOrdinal(a.Id, b.Id));
+                var textStyle = Label(cellSize >= 30 ? 11 : 9, true, TextAnchor.MiddleCenter);
+                foreach (var up in ups)
+                {
+                    var t = Mathf.Clamp01(up.Time / gameTime);
+                    var cell = new Rect(bandX + Mathf.Round((bandW - cellSize) * t), row.y + (row.height - cellSize) * 0.5f, cellSize, cellSize);
+                    Fill(cell, PaperLine);
+                    Fill(new Rect(cell.x + 1, cell.y + 1, cell.width - 2, cell.height - 2), new Color(0.91f, 0.86f, 0.72f));
+                    GUI.Label(cell, MarkerLabel(up.Name, up.Id), textStyle);
+                    if (cell.Contains(Event.current.mousePosition)) { hoverName = up.Name; hoverRect = cell; }
+                }
+            }
+            if (hoverName == null) return;
+            var measure = Label(12).CalcSize(new GUIContent(hoverName));
+            var width = Mathf.Clamp(measure.x + 16, 40, 260);
+            var tip = new Rect(Mathf.Clamp(hoverRect.x + hoverRect.width * 0.5f - width * 0.5f, area.x, area.xMax - width), Mathf.Max(area.y, hoverRect.y - 24), width, 22);
+            Fill(new Rect(tip.x - 1, tip.y - 1, tip.width + 2, tip.height + 2), PaperLine);
+            Fill(tip, new Color(0.94f, 0.90f, 0.79f));
+            GUI.Label(tip, hoverName, Label(12, false, TextAnchor.MiddleCenter));
+        }
+
+        private static string MarkerLabel(string name, string id)
+        {
+            var letters = new System.Text.StringBuilder();
+            var start = true;
+            foreach (var ch in name)
+            {
+                if (char.IsLetterOrDigit(ch))
+                {
+                    if (start) { letters.Append(char.ToUpperInvariant(ch)); start = false; }
+                }
+                else start = true;
+                if (letters.Length >= 2) break;
+            }
+            if (letters.Length == 0)
+            {
+                var tail = id.Contains('.') ? id.Substring(id.LastIndexOf('.') + 1) : id;
+                foreach (var ch in tail)
+                    if (char.IsLetterOrDigit(ch))
+                    {
+                        letters.Append(char.ToUpperInvariant(ch));
+                        if (letters.Length >= 2) break;
+                    }
+            }
+            return letters.Length == 0 ? "?" : letters.ToString();
         }
 
         private static Color PlayerColour(int index)

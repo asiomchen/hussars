@@ -40,6 +40,8 @@ namespace Hussars.Sim
         /// <summary>The player's country upgrades, and which are done, open to research or under way (null: no upgrades in this game).</summary>
         public UpgradeTable? Upgrades { get; internal set; }
         public HashSet<string> UpgradesDone { get; } = new HashSet<string>();
+        /// <summary>Game time each completed upgrade finished (TCountryUpgrade timedone), by upgrade id; missing = no timestamp.</summary>
+        public Dictionary<string, float> UpgradesDoneTime { get; } = new Dictionary<string, float>();
         public HashSet<string> UpgradesEnabled { get; } = new HashSet<string>();
         public HashSet<string> UpgradesBusy { get; } = new HashSet<string>();
         /// <summary>Units the player may train (country enabled list plus enableunit upgrades); null: everything.</summary>

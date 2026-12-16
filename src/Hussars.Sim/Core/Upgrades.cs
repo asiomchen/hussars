@@ -122,7 +122,7 @@ namespace Hussars.Sim
         {
             var pl = Player(player);
             pl.Upgrades = table; pl.TypeBySid = typeBySid;
-            pl.UpgradesDone.Clear(); pl.UpgradesBusy.Clear(); pl.UpgradesEnabled.Clear();
+            pl.UpgradesDone.Clear(); pl.UpgradesDoneTime.Clear(); pl.UpgradesBusy.Clear(); pl.UpgradesEnabled.Clear();
             foreach (var u in table.All) if (u.Enabled) pl.UpgradesEnabled.Add(u.Id);
             pl.EnabledUnits = new HashSet<string>(table.EnabledUnits);
         }
@@ -223,7 +223,12 @@ namespace Hussars.Sim
         {
             var pl = Player(player);
             var v = up.Value;
-            if (!up.Individual) { pl.UpgradesDone.Add(up.Id); pl.UpgradesBusy.Remove(up.Id); }
+            // shortcut: individual building upgrades (mine/tower levels) have no timeline entry; only player upgrades get timedone
+            if (!up.Individual)
+            {
+                pl.UpgradesDone.Add(up.Id); pl.UpgradesBusy.Remove(up.Id);
+                pl.UpgradesDoneTime[up.Id] = Time;
+            }
             IEnumerable<UnitType> Types() => up.Sids.Select(s => Mutable(player, s)).Where(t => t != null)!;
             switch (up.Kind)
             {
@@ -307,7 +312,11 @@ namespace Hussars.Sim
             }
             // links: finishing an upgrade opens the next one in its chain (and re-opens itself when it links to itself)
             foreach (var (from, to) in pl.Upgrades!.Links)
-                if (from == up.Id) { pl.UpgradesEnabled.Add(to); pl.UpgradesDone.Remove(to); }
+                if (from == up.Id)
+                {
+                    pl.UpgradesEnabled.Add(to); pl.UpgradesDone.Remove(to);
+                    if (to != up.Id) pl.UpgradesDoneTime.Remove(to);
+                }
         }
 
         /// <summary>Gives back the research a destroyed building had queued.</summary>

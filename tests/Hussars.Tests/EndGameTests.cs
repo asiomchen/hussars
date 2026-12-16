@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Hussars.Importer;
 using Hussars.Sim;
@@ -90,6 +91,54 @@ namespace Hussars.Tests
             Assert.True(w.Train(built, soldier));
             Assert.Equal(5, pl.SpentOnUnits[PlayerState.Food]);
             Assert.Equal(3, pl.SpentOnUnits[PlayerState.Wood]);
+        }
+
+        [Fact]
+        public void ResearchCompletionRecordsGameTimeAndRestartClearsIt()
+        {
+            var table = UpgradeTable.FromScript(new Dictionary<string, object?>
+            {
+                ["upgrade"] = new List<object?>
+                {
+                    new Dictionary<string, object?>
+                    {
+                        ["id"] = "engaca.1", ["itype"] = UpgradeType.Shield, ["value"] = 1, ["level"] = 1, ["time"] = 2, ["enabled"] = true,
+                        ["bindividual"] = false, ["price"] = new List<object?>(new object?[7]),
+                        ["iarrparam1"] = new List<object?>(), ["sarrparam2"] = new List<object?>(),
+                    },
+                },
+                ["upgradelinks"] = new List<object?>(), ["accesscontrol"] = new List<object?>(), ["enabled"] = new List<object?>(),
+            });
+            var w = new World(1);
+            w.SetUpgrades(0, table, _ => null);
+            var academy = w.Spawn(new UnitType { Sid = "engaca", MaxHp = 10, IsBuilding = true, NoHungry = true }, 0, 0, 0);
+            Assert.True(w.Research(academy, "engaca.1"));
+            var ticks = 0;
+            while (!w.Player(0).UpgradesDone.Contains("engaca.1") && ticks++ < 5 * World.TicksPerSecond) w.Step();
+            Assert.True(ticks < 5 * World.TicksPerSecond);
+            Assert.True(w.Time > 0);
+            Assert.Equal(w.Time, w.Player(0).UpgradesDoneTime["engaca.1"]);
+            Assert.NotEqual(0f, w.Player(0).UpgradesDoneTime["engaca.1"]);
+
+            w.SetUpgrades(0, table, _ => null);
+            Assert.Empty(w.Player(0).UpgradesDoneTime);
+        }
+
+        [Fact]
+        public void ChartSamplesCoverEveryPlayerFromTimeZero()
+        {
+            var w = new World(2);
+            w.Spawn(Soldier("pike", 10), 0, 0, 0);
+            w.Spawn(Soldier("pike", 10), 1, 1, 0);
+            w.Step();   // game time 0: first sample of both players
+            w.Run(5 * World.TicksPerSecond - 1);
+            w.Step();   // game time 5 s: second sample
+            for (var p = 0; p < 2; p++)
+            {
+                var pl = w.Player(p);
+                Assert.Equal(new[] { 1, 1 }, pl.PopulationSamples);
+                Assert.Equal(new[] { 10, 10 }, pl.ScoreSamples);
+            }
         }
 
         private static readonly Lazy<(GameInstall Install, GameData Data, Hussars.Sim.MapGen.GeneratedMap Map)> Game =

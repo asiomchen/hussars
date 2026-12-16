@@ -20,7 +20,11 @@ namespace Hussars.Game.Rendering
         private static float Env(string name, float fallback) =>
             float.TryParse(System.Environment.GetEnvironmentVariable(name), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v) ? v : fallback;
 
-        /// <summary>Scripted tuning runs: HUSSARS_SUN=x,y,z (direction toward the sun), HUSSARS_SUNI and HUSSARS_AMBI (intensity multipliers), HUSSARS_SHADOWSTR (0..1).</summary>
+        /// <summary>
+        /// Scripted tuning runs: HUSSARS_SUN=x,y,z (direction toward the sun), HUSSARS_SUNI and HUSSARS_AMBI (intensity multipliers), HUSSARS_SHADOWSTR (0..1).
+        /// Look pass 2026-12-16 adds HUSSARS_DIRTSOFT (0..1, default 0.82), HUSSARS_GROUNDVAR (macro variation 1), HUSSARS_GROUNDDRY (dry streaks 1),
+        /// HUSSARS_FOLIAGESHADOW (minimum foliage shadow attenuation 0.55) and HUSSARS_FOLIAGEVAR (per-object tint variation 1).
+        /// </summary>
         public static Light AddSun()
         {
             var toward = TowardSun;
@@ -35,8 +39,12 @@ namespace Hussars.Game.Rendering
             sun.transform.rotation = Quaternion.LookRotation(-toward);
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
             RenderSettings.ambientLight = Ambient * Env("HUSSARS_AMBI", 0.85f);
-            Shader.SetGlobalFloat("_DirtSoft", Env("HUSSARS_DIRTSOFT", 0.65f));
+            Shader.SetGlobalFloat("_DirtSoft", Env("HUSSARS_DIRTSOFT", 0.82f));   // 0.65 still left the dark brown cracks visibly blotchy in the 2026-12-16 scripted shots
             Shader.SetGlobalFloat("_TerrainMipBias", Env("HUSSARS_TERRAINBIAS", 1f));
+            Shader.SetGlobalFloat("_GroundVar", Env("HUSSARS_GROUNDVAR", 1f));
+            Shader.SetGlobalFloat("_GroundDry", Env("HUSSARS_GROUNDDRY", 1f));
+            Shader.SetGlobalFloat("_FoliageShadowMin", Env("HUSSARS_FOLIAGESHADOW", 0.55f));
+            Shader.SetGlobalFloat("_FoliageTintVar", Env("HUSSARS_FOLIAGEVAR", 1f));
             return sun;
         }
 

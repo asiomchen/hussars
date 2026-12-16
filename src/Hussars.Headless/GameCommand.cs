@@ -148,7 +148,7 @@ namespace Hussars.Headless
             while (world.Tick < limit)
             {
                 world.Step();
-                if (world.Tick % World.TicksPerSecond == 0) foreach (var b in bots) b.Think();
+                foreach (var b in bots) b.ThinkIfDue(world.Time);
                 if (world.Tick % (5 * 60 * World.TicksPerSecond) == 0 || world.Tick == limit) Report(world, players);
             }
             Console.WriteLine($"  {world.Tick} ticks in {sw.Elapsed.TotalSeconds - setup:0.0}s, checksum {world.Checksum():x16}");

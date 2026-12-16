@@ -30,6 +30,27 @@ Shader "Hussars/TerrainBlend"
             float _TileDirt[128];    // 1 for the layers with brown cracks (MapLandscape)
             float _DirtSoft;         // 0..1: how far those layers are pulled toward plain grass
             float _TerrainMipBias;   // global (GameLook): >0 softens the ground texture, the original's ground is much smoother than ours
+            float _GroundVar;        // global (GameLook): large-scale macro variation strength (1 default, 0 off)
+            float _GroundDry;        // global (GameLook): pale dry-grass streak strength (1 default, 0 off)
+
+            float TerrainHash(float2 p)
+            {
+                float3 p3 = frac(float3(p.xyx) * 0.1031);
+                p3 += dot(p3, p3.yzx + 33.33);
+                return frac((p3.x + p3.y) * p3.z);
+            }
+
+            float TerrainNoise(float2 p)
+            {
+                float2 i = floor(p);
+                float2 f = frac(p);
+                f = f * f * (3.0 - 2.0 * f);
+                float a = TerrainHash(i);
+                float b = TerrainHash(i + float2(1, 0));
+                float c = TerrainHash(i + float2(0, 1));
+                float d = TerrainHash(i + float2(1, 1));
+                return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
+            }
 
             struct Attributes
             {
@@ -73,6 +94,20 @@ Shader "Hussars/TerrainBlend"
                 c = lerp(c, grass, _TileDirt[(int)(i.layers.z + 0.5)] * _DirtSoft);
                 d = lerp(d, grass, _TileDirt[(int)(i.layers.w + 0.5)] * _DirtSoft);
                 half3 albedo = lerp(lerp(a, c, i.uv.x), lerp(b, d, i.uv.x), i.uv.y);
+                // Macro variation: soft large patches and pale dry streaks hide the tile repeat and lift the flat carpet.
+                float2 p = i.positionWS.xz;
+                float macro = TerrainNoise(p * 0.055) * 0.65 + TerrainNoise(p * 0.19 + float2(13.1, 7.7)) * 0.35;
+                albedo *= 1.0 + (macro - 0.5) * 0.24 * _GroundVar;
+                float dryNoise = TerrainNoise(float2(p.x * 0.085, p.y * 0.16) + float2(41.0, 7.0));
+                float dry = smoothstep(0.58, 0.82, dryNoise) * smoothstep(0.38, 0.72, macro);
+                albedo = lerp(albedo, half3(0.40h, 0.38h, 0.22h), dry * 0.30 * _GroundDry);
+                // Reference ground is smoother and greener than the raw tiles (original (84,90,35) vs ours (92,94,31)).
+                albedo *= half3(0.93h, 0.97h, 1.10h);
+                // Slope darkening and rock tint on hills; flat ground is unchanged.
+                float slope = 1.0 - saturate(normalize(i.normalWS).y);
+                albedo *= lerp(1.0, 0.80, smoothstep(0.06, 0.30, slope));
+                half3 rock = half3(0.33h, 0.31h, 0.27h) * (0.8 + 0.4 * macro);
+                albedo = lerp(albedo, rock, smoothstep(0.24, 0.50, slope) * 0.85);
                 Light light = GetMainLight(TransformWorldToShadowCoord(i.positionWS));
                 half diffuse = saturate(dot(normalize(i.normalWS), light.direction)) * light.shadowAttenuation;
                 return HussarsFogApply(half4(albedo * (unity_AmbientSky.rgb + light.color * diffuse), 1), i.positionWS);

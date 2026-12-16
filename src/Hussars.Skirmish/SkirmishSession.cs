@@ -320,7 +320,7 @@ namespace Hussars.Skirmish
             return session;
         }
 
-        /// <summary>Plays <paramref name="seconds"/> of real time: whole ticks at the game speed, the bots thinking once a second. Returns the ticks run.</summary>
+        /// <summary>Plays <paramref name="seconds"/> of real time: whole ticks at the game speed, each bot thinking on its 2.4 s game-time schedule. Returns the ticks run.</summary>
         public int Advance(float seconds)
         {
             if (Paused || State != SkirmishState.Playing) return 0;
@@ -335,9 +335,8 @@ namespace Hussars.Skirmish
         public void Tick()
         {
             World.Step();
-            if (World.Tick % World.TicksPerSecond != 0) return;
-            foreach (var b in _bots) if (!_out[b.Player]) b.Think();
-            CheckEnd();
+            foreach (var b in _bots) if (!_out[b.Player]) b.ThinkIfDue(World.Time);
+            if (World.Tick % World.TicksPerSecond == 0) CheckEnd();
         }
 
         public bool IsOut(int player) => _out[player];

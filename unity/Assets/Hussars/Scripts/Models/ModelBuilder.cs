@@ -194,7 +194,12 @@ namespace Hussars.Game.Models
                 var c = PlayerColor;
                 material.SetColor("_PlayerColor", new Color(c.r, c.g, c.b, reference?.PlayerColorMask == true ? 1 : 0));
                 material.SetFloat("_AlphaTest", reference?.AlphaTest == true ? 1 : 0);
-                if (reference?.AlphaTest == true) { material.EnableKeyword("_ALPHATEST_ON"); material.SetFloat("_AlphaToMask", 1); }
+                if (reference?.AlphaTest == true)
+                {
+                    material.EnableKeyword("_ALPHATEST_ON");
+                    material.SetFloat("_AlphaToMask", 1);
+                    material.SetFloat("_Cutoff", 0.44f);   // fuller crowns: the default 0.5 left conifers and leaf cards thin and spiky at gameplay distance
+                }
                 material.SetFloat("_Cull", reference?.DoubleSided == true ? (float)CullMode.Off : (float)CullMode.Back);
                 // not applied: scaling ambient by the data value (0.157 buildings, 0.25 units/trees) darkened trees to black and left the hall flat (2026-12-15); _LightMul stays at its default 1
                 // diffuse 0 + emission (the fields): unlit, texture x emission (alpha 1 switches the shader's lighting off)

@@ -55,6 +55,8 @@ Shader "Hussars/Actor"
             float4 _GhostEmit;
             float4 _GhostAlpha;
         CBUFFER_END
+        float _FoliageShadowMin;   // global (GameLook): minimum shadow attenuation on alpha-test foliage so crowns stay readable
+        float _FoliageTintVar;     // global (GameLook): per-object tint/brightness variation strength (1 default, 0 off)
 
         // Per-instance overrides for Entities Graphics (components with [MaterialProperty("_PlayerColor")] / "_Anim").
         #ifdef UNITY_DOTS_INSTANCING_ENABLED
@@ -125,6 +127,7 @@ Shader "Hussars/Actor"
             {
                 float4 posCS : SV_POSITION; float2 uv : TEXCOORD0; float3 nrmWS : TEXCOORD1; float3 posWS : TEXCOORD2;
                 nointerpolation half4 playerColor : TEXCOORD3; // per instance, so the fragment shader needs no instance ID
+                nointerpolation half2 foliageSeed : TEXCOORD4; // per-object hash for foliage tint variation (position based, no per-frame data)
             };
 
             Varyings vert(Attributes i)
@@ -138,6 +141,10 @@ Shader "Hussars/Actor"
                 o.nrmWS = TransformObjectToWorldNormal(nrm);
                 o.uv = TRANSFORM_TEX(i.uv, _BaseMap);
                 o.playerColor = _PlayerColor;
+                float3 origin = TransformObjectToWorld(float3(0, 0, 0));
+                o.foliageSeed = half2(
+                    frac(sin(dot(origin.xz, float2(12.9898, 78.233))) * 43758.5453),
+                    frac(sin(dot(origin.xz, float2(39.346, 11.135)) + 3.0) * 24634.6345));
                 return o;
             }
 
@@ -148,11 +155,18 @@ Shader "Hussars/Actor"
                 // Cut-out textures have black RGB under their transparent texels, so mip levels darken (the crops went black at
                 // distance) and lose coverage (sprites thin out). Undo the darkening and boost alpha as the mip level rises.
                 half lod = max(0, CALCULATE_TEXTURE2D_LOD(_BaseMap, sampler_BaseMap, i.uv));
-                half cover = saturate(tex.a * (1 + 0.3h * lod));
+                half cover = saturate(tex.a * (1 + 0.5h * lod));   // 0.5 not 0.3: distant crowns keep their mass instead of thinning into spikes
                 // alpha to coverage: the cut-off edge sharpened to about one pixel wide, so MSAA smooths leaf edges instead of a hard stair-step
                 half edge = saturate((cover - _Cutoff) / max(fwidth(cover), 0.0001h) + 0.5h);
                 clip(edge - 0.004h);
                 half3 albedo = lerp(tex.rgb, saturate(tex.rgb / max(tex.a, 0.45h)), saturate(lod));   // floor 0.45, not 0.1: a smaller floor made soft alpha edges (ore plates) glow
+                // Foliage grade: lift dark conifer needles, compress neon leaves/tufts, mute saturation slightly, then vary each object's warmth and value.
+                half luma = dot(albedo, half3(0.2126h, 0.7152h, 0.0722h));
+                albedo = lerp(half3(luma, luma, luma), albedo, 0.82h);
+                albedo = pow(max(albedo, 0.0h), half3(0.88h, 0.88h, 0.88h));
+                half value = 1.0h + (i.foliageSeed.x - 0.5h) * 0.26h * _FoliageTintVar;
+                half warm = (i.foliageSeed.y - 0.5h) * 0.10h * _FoliageTintVar;
+                albedo *= half3(value * (1.0h + warm), value, value * (1.0h - warm * 0.8h));
             #else
                 half3 albedo = lerp(tex.rgb, tex.rgb * i.playerColor.rgb, tex.a * i.playerColor.a);
             #endif
@@ -162,10 +176,12 @@ Shader "Hussars/Actor"
             #ifdef _ALPHATEST_ON
                 // Leaf cards are thin and lit from both sides: blend towards |N.L| so the card seen from behind is not black (the original shows even muted foliage).
                 half ndl = lerp(saturate(dot(n, l.direction)), abs(dot(n, l.direction)), 0.7h);
+                half shadow = lerp(_FoliageShadowMin, 1.0h, l.shadowAttenuation);
+                half3 light = l.color * (ndl * shadow) + unity_AmbientSky.rgb * _LightMul.x;
             #else
                 half ndl = saturate(dot(n, l.direction));
-            #endif
                 half3 light = l.color * (ndl * l.shadowAttenuation) + unity_AmbientSky.rgb * _LightMul.x;
+            #endif
                 if (_Emission.a > 0) light = _Emission.rgb;
                 // Scenery and units deep under the cloud bank are hidden, so no silhouettes show through thick fog.
                 clip(HussarsFogVisibility(i.posWS) - 0.30h);
