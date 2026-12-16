@@ -124,6 +124,21 @@ namespace Hussars.Tests
         }
 
         [SkirmishFact]
+        public void TheRussianBotResearchesItsOwnFoodUpgradeAndThenTrainsSoldiers()
+        {
+            var install = InstallLocator.Find(null)!;
+            var slots = new PlayerSlot[8];
+            slots[0] = new PlayerSlot { Exists = true, Nation = "rus" };
+            slots[1] = new PlayerSlot { Exists = true, Difficulty = (int)Hussars.AI.AiDifficulty.VeryHard, Nation = "rus" };
+            for (var i = 2; i < 8; i++) slots[i] = new PlayerSlot { Exists = false, Nation = "eng" };
+            var game = SkirmishSession.Create(install, GameImporter.Import(install), new SkirmishOptions { Seed = 1, Slots = slots });
+            game.Speed = 4;
+            game.Advance(120);   // eight game minutes
+            Assert.Contains("rusmil.1", game.World.Player(1).UpgradesDone);   // the common upgrade prefix of Russia and Ukraine is rus, not eur
+            Assert.Contains(game.World.Units, u => u.Player == 1 && !u.Dead && !u.Type.IsBuilding && u.Type.Usage != UnitType.UsagePeasant);
+        }
+
+        [SkirmishFact]
         public void TheBotPlaysAndTheGameIsDeterministic()
         {
             ulong Run()

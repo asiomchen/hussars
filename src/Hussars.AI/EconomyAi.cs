@@ -229,7 +229,10 @@ namespace Hussars.AI
 
         // ---- _ai_TryUpgrade / _ai_MakeUpgrades (the ungated economy upgrades) ----
 
-        private string UpgradeId(string baseSid) => (baseSid.StartsWith("mil.", StringComparison.Ordinal) ? "eur" : _peasant.Sid.Substring(3, 3)) + baseSid;   // "@%com%mil.1" → eurmil.1; the rest take the nation's prefix (peaeng → eng)
+        private string UpgradeId(string baseSid) => (baseSid.StartsWith("mil.", StringComparison.Ordinal) ? CommonName() : _peasant.Sid.Substring(3, 3)) + baseSid;   // "@%com%mil.1" → eurmil.1, rusmil.1 or turmil.1; the rest take the nation's prefix (peaeng → eng)
+
+        /// <summary><c>_ai_GetCommonNationName</c>: the prefix of the upgrades shared by a group of nations (the mill's food140).</summary>
+        private string CommonName() => _peasant.Sid.Substring(3, 3) switch { "rus" or "ukr" => "rus", "tur" or "alg" => "tur", _ => "eur" };
 
         private bool UpgradeDone(string baseSid) => _world.Player(_player).UpgradesDone.Contains(UpgradeId(baseSid));
 

@@ -393,7 +393,7 @@ Runs for each controlled nation when `food140` is done (or for human always). Ro
 - **Russia/Poland**: separate food table 16/24/31/40/49; Russia wood 60/40 after 4 ba17 (not millions); academy needs 3 ba17; stable 3 not 4; artillery depot thresholds; Poland armor1 only after ba18; special cav18 reiter logic.
 - **Scotland**: non-Europe; uniq_inf17/18 roles (archersco musk18 role, swordsman uniq_inf18); no galley; always inf18 line; centre/ba17 timing by ba18; century branch with 4 ba18/7 stable before 25 min; food250; powder condition Turkey-like.
 - **Prussia/Denmark**: powder condition via ba18≥2; Prussia fixed hussar/musk18.
-- **All**: mercenary roles and common upgrade prefix `eur`/`rus`/`tur` (`_ai_GetCommonNationName`, `ai.script:122-164`; `country.script:2646-2652`). Port implements only the European/British-like path and the `eur` prefix.
+- **All**: mercenary roles and common upgrade prefix `eur`/`rus`/`tur` (`_ai_GetCommonNationName`, `ai.script:122-164`; `country.script:2646-2652`). Port implements only the European/British-like path; the common upgrade prefix (`eur`, `rus`, `tur`) is chosen per nation for the mill's food140 (`EconomyAi.CommonName`), which Russia needs to start unit production.
 
 ## Port status and ordered backlog
 
