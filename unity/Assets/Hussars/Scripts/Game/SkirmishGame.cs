@@ -198,6 +198,7 @@ namespace Hussars.Game
             var icons = UiIcons.Load(_install);
             _input.Init(_game, cam, icons, _install);
             _hud.ResourceIcon = t => icons.Resource(t, out var ic) ? ic : (UiIcons.Icon?)null;
+            _hud.MenuClicked = ToggleMenu;
             _hud.enabled = _input.enabled = false;   // off while loading, so the loading screen is not drawn over the HUD
         }
 
@@ -608,7 +609,7 @@ namespace Hussars.Game
 
         private void LateUpdate() => _wasPlacing = _input != null && _input.Placing != null;
 
-        // scripted runs: HUSSARS_AUTO="<seconds after the game started>:<op>;..." with op gather | menu | savemenu | loadmenu | save=<name> | load | exit | surrender | build=<sid|cen|mill|house> | select=<sid|cen|mill|house> | shot=<file>
+        // scripted runs: HUSSARS_AUTO="<seconds after the game started>:<op>;..." with op gather | move=<dx>,<dz> (all own peasants, from the start) | menu | savemenu | loadmenu | save=<name> | load | exit | surrender | build=<sid|cen|mill|house> | select=<sid|cen|mill|house> | shot=<file>
         private static readonly HashSet<string> AutoDone = new HashSet<string>();   // each step runs once per process, also across scene reloads
         private string[]? _auto;
         private float _autoStart;
@@ -632,6 +633,13 @@ namespace Hussars.Game
                     var peasants = _game.World.Units.Where(u => u.Player == _game.Human && u.Type.Usage == UnitType.UsagePeasant).ToList();
                     var tree = _game.World.Resources.Where(r => r.Type == PlayerState.Wood && !r.Gone).OrderBy(r => { var p = peasants[0]; return (r.X - p.X) * (r.X - p.X) + (r.Z - p.Z) * (r.Z - p.Z); }).First();
                     _game.Gather(peasants, tree);
+                }
+                else if (op.StartsWith("move=", StringComparison.Ordinal))
+                {
+                    var d = op.Substring(5).Split(',');
+                    var (sx, sz) = _game.Map.Starts[_game.Human];
+                    _game.Move(_game.World.Units.Where(u => u.Player == _game.Human && !u.Dead && u.Type.Usage == UnitType.UsagePeasant).ToList(),
+                        sx + float.Parse(d[0], System.Globalization.CultureInfo.InvariantCulture), sz + float.Parse(d[1], System.Globalization.CultureInfo.InvariantCulture));
                 }
                 else if (op == "menu") ToggleMenu();
                 else if (op == "savemenu") { if (!_menu) ToggleMenu(); _menuPage = 1; }

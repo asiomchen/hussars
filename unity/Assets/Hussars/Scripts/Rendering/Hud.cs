@@ -20,6 +20,8 @@ namespace Hussars.Game.Rendering
         public UnitSelection Selection = null!;
         /// <summary>Resource icons from the original atlas, by resource type (1 food ... 6 coal); null draws flat colours.</summary>
         public System.Func<int, UiIcons.Icon?>? ResourceIcon;
+        /// <summary>Called when the top-right Game Menu button is clicked.</summary>
+        public System.Action? MenuClicked;
         public Color PlayerColour = new Color(0.9f, 0.5f, 0.2f);
         public int Population;
         /// <summary>Peasants gathering each resource, in the bar's order (counter.workersonres); null hides the counts.</summary>
@@ -79,6 +81,7 @@ namespace Hussars.Game.Rendering
             var menu = new Rect(Screen.width - 190 * s, 0, 180 * s, 32 * s);
             Box(menu);
             GUI.Label(menu, "Game Menu", new GUIStyle(_text) { alignment = TextAnchor.MiddleCenter, fontSize = _text.fontSize });
+            if (GUI.Button(menu, GUIContent.none, GUIStyle.none)) MenuClicked?.Invoke();
 
             // Match time, above the minimap.
             var map = Minimap.ScreenRect;

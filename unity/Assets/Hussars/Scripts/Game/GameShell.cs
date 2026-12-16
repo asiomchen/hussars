@@ -62,7 +62,8 @@ namespace Hussars.Game
 
         public static SkirmishOptions LoadLobby()
         {
-            var options = SkirmishOptions.Decode(PlayerPrefs.GetString(LobbyKey, "")) ?? new SkirmishOptions { Seed = new System.Random().Next(1, 1000000) };
+            var text = Environment.GetEnvironmentVariable("HUSSARS_LOBBY") is { Length: > 0 } env ? env : PlayerPrefs.GetString(LobbyKey, "");   // scripted runs: SkirmishOptions.Encode text
+            var options = SkirmishOptions.Decode(text) ?? new SkirmishOptions { Seed = new System.Random().Next(1, 1000000) };
             return options;
         }
 
