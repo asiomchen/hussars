@@ -110,3 +110,11 @@ Rules for subagents:
 - Foreign-nation captures are the awkward corner: a captured building keeps its original sid/catalog; the human panel may not know its production list. Acceptable first pass: capturable buildings keep working physically but panel hides foreign production (document shortcut).
 - Starting Units, Balloon, Adviser, 18th Century and full Market/Dip stay disabled; enabling them is data/mechanics work outside this launcher pass.
 - Win-ability against the AI is a separate blocker (`docs/audit-2026-12-15.md`); the launcher makes games configurable and testable, not automatically winnable.
+
+## Status (2026-12-16)
+
+Slices 0 to 2 are in (commit `9500734` and after): lobby with per-slot nation, team and colour, additional options (speed, population limit, peace time, capture, cannons, nearby allies) with the unsupported ones disabled, per-player nation catalogs and AI, teams in targeting and the win rule, v2 options with old saves reading as all-England FFA, game menu with save (overwrite confirm), load, surrender, autosave every 450 s and F5, and a load warning when a save replays to another state.
+
+Headless check (slice 3): `game --seed 1 --ai 4 --nations eng,rus,fra,random --teams 1,1,2,2 --minutes 10` gives checksum `24d243f642c439ad` in two runs, so mixed nations and teams are deterministic. It also found that the Russian bot never leaves its start (25 units, no soldiers, 7 buildings at 10 minutes; `rus,rus` the same, `fra,fra` and England train 46 to 98 soldiers). The AI's role table or build order does not cover Russia yet; it is a bot gap, not a launcher one.
+
+Not done: the Unity acceptance run (lobby, Start, save, menu, Load, same tick and checksum; mixed 2v2 by hand) and the review pass.
