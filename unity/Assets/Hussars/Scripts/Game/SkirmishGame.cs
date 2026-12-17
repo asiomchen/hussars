@@ -79,6 +79,7 @@ namespace Hussars.Game
         private SkirmishInput _input = null!;
         private SkirmishAudio _audio = null!;
         private readonly Dictionary<Unit, int> _hitsSeen = new Dictionary<Unit, int>();
+        private readonly HashSet<Unit> _deathsSeen = new HashSet<Unit>();
         private FogOfWar _fog = null!;
         private Minimap _minimap = null!;
         private float _fogNext;
@@ -173,6 +174,7 @@ namespace Hussars.Game
             _hud.enabled = _input.enabled = _minimap.enabled = true;
             _ready = true;
             _audio.PlayMusic(_game.Nations[_game.Human]);
+            _audio.SetAmbientForMap(_game.Map.WaterTiles.Any(w => w), _game.Options.Winter);
             if (_loadWarning.Length > 0) _loadWarningUntil = Time.realtimeSinceStartup + 8;
         }
 
@@ -669,12 +671,23 @@ namespace Hussars.Game
             if (_audio == null) return;
             foreach (var u in _game.World.Units)
             {
-                if (u.Dead) continue;
-                if (!_hitsSeen.TryGetValue(u, out var seen)) { _hitsSeen[u] = u.Hits; continue; }
-                if (u.Hits == seen) continue;
-                _hitsSeen[u] = u.Hits;
                 if (!_game.World.AreAllies(u.Player, _game.Human) && _fog != null && !_fog.IsVisibleAt(u.X, u.Z)) continue;
-                _audio.PlayWeapon(u.Type);
+                if (u.Dead)
+                {
+                    if (_deathsSeen.Add(u))
+                    {
+                        _audio.PlayDeath(u.Type);
+                        if (u.Type.IsBuilding || u.Type.IsGun) _audio.PlayExplosion();
+                    }
+                    continue;
+                }
+                if (!_hitsSeen.TryGetValue(u, out var seen)) { _hitsSeen[u] = u.Hits; }
+                else if (u.Hits != seen)
+                {
+                    _hitsSeen[u] = u.Hits;
+                    _audio.PlayWeapon(u.Type);
+                }
+                if (u.Walking && !u.Type.IsBuilding) _audio.PlayFootstep(u.Type, true);
             }
             foreach (var u in _game.World.Units)
                 if (u.Player == _game.Human && !u.Dead && u.BuildSite != null && u.Activity == UnitActivity.Work)
@@ -690,7 +703,7 @@ namespace Hussars.Game
             _wasMode = _input != null && _input.HasOrderMode;
         }
 
-        // scripted runs: HUSSARS_AUTO="<seconds after the game started>:<op>;..." with op gather | move=<dx>,<dz> (all own peasants, from the start) | menu | savemenu | loadmenu | save=<name> | load | exit | surrender | build=<sid|cen|mill|house|wall|gate> | built=<sid|wall|gate> (finished building, debug) | ghost=<sid|wall|gate> (placement ghost fixed at a valid spot) | select=<sid|cen|mill|house|wall|gate> | shot=<file>
+        // scripted runs: HUSSARS_AUTO="<seconds after the game started>:<op>;..." with op gather | move=<dx>,<dz> (all own peasants, from the start) | menu | savemenu | loadmenu | save=<name> | load | exit | surrender | build=<sid|cen|mill|house|wall|gate|port> | built=<sid|wall|gate|port> (finished building, debug) | ghost=<sid|wall|gate|port> (placement ghost fixed at a valid spot) | select=<sid|cen|mill|house|wall|gate|port> | trainship=<sid> (queue a ship at a built port) | spawnship=<sid> (finished ship on water at the port) | spawnenemyship=<sid> (enemy ship near your ships, attacked) | sailship[=<distance>|=<dx>,<dz>] (move your ships along their heading or relative to the first one) | shot=<file>
         // end screen debug: endstats (open Statistics, paused) | endspec (Backspace / Back to game: close the end screen to spectator) | score (log every player's score/population/stats)
         // scripted feedback checks: attack=<sid> (spawn an enemy near the start and attack it) | hurt (damage one own built building, spawning a house if none stands, and one own unit)
         // order feedback: attackground=<dx>,<dz> (attack-ground mark at start+dx,dz) | patrol=<dx>,<dz> | guard (guard the first own mobile unit with the rest) | queuedmove=<dx>,<dz> (move 35% there, Shift-queued move to start+dx,dz, two marks); all take the current selection or every own mobile unit
@@ -826,9 +839,13 @@ namespace Hussars.Game
                     if (_game.Types.Has(sid))
                     {
                         var type = _game.Types.Get(sid);
+                        // debug: a fresh scripted start cannot afford a port; top up only the shortfall so build=port recipes place a site
+                        var pl = _game.World.Player(_game.Human);
+                        var buildCost = _game.World.Cost(type, _game.Human);
+                        for (var r = 1; r < buildCost.Length && r < PlayerState.Count; r++) if (pl.Res[r] < buildCost[r]) pl.Res[r] = buildCost[r];
                         var peasants = _game.World.Units.Where(u => u.Player == _game.Human && !u.Dead && u.Type.Usage == UnitType.UsagePeasant).ToList();
                         var (sx, sz) = _game.Map.Starts[_game.Human];
-                        for (var k = 0; k < 900; k++)
+                        for (var k = 0; k < 2500; k++)
                         {
                             var angle = k * 2.4;
                             var r = 4 + 0.8 * Math.Sqrt(k);
@@ -842,25 +859,12 @@ namespace Hussars.Game
                 }
                 else if (op.StartsWith("built=", StringComparison.Ordinal))
                 {
-                    // debug hook like hurt: spawns a finished building at a valid spot near the start (screenshots of built walls/gates; eursto unlocks wall slots)
+                    // debug hook like hurt: spawns a finished building at a valid spot near the start (screenshots of built walls/gates/ports)
                     var sid = AutoSid(op.Substring(6));
                     if (_game.Types.Has(sid))
                     {
                         var type = _game.Types.Get(sid);
-                        if (type.IsBuilding)
-                        {
-                            var (sx, sz) = _game.Map.Starts[_game.Human];
-                            for (var k = 0; k < 900; k++)
-                            {
-                                var angle = k * 2.4;
-                                var r = 4 + 0.8 * Math.Sqrt(k);
-                                var check = _game.CheckPlacement(type, sx + (float)(r * Math.Cos(angle)), sz + (float)(r * Math.Sin(angle)));
-                                if (!check.Valid) continue;
-                                var built = _game.World.Spawn(type, _game.Human, check.X, check.Z);
-                                Debug.Log($"[Hussars] auto: built {built.Type.Sid} at {built.X:0.0},{built.Z:0.0}");
-                                break;
-                            }
-                        }
+                        if (type.IsBuilding) AutoSpawnBuilt(type);
                     }
                 }
                 else if (op.StartsWith("ghost=", StringComparison.Ordinal))
@@ -873,7 +877,7 @@ namespace Hussars.Game
                         if (type.IsBuilding)
                         {
                             var (sx, sz) = _game.Map.Starts[_game.Human];
-                            for (var k = 0; k < 900; k++)
+                            for (var k = 0; k < 2500; k++)
                             {
                                 var angle = k * 2.4;
                                 var r = 4 + 0.8 * Math.Sqrt(k);
@@ -886,6 +890,81 @@ namespace Hussars.Game
                         }
                     }
                 }
+                else if (op.StartsWith("trainship=", StringComparison.Ordinal))
+                {
+                    var sid = AutoSid(op.Substring(10));
+                    if (_game.Types.Has(sid))
+                    {
+                        var type = _game.Types.Get(sid);
+                        var port = AutoOwnBuiltPort();
+                        if (port == null || type.IsBuilding || !type.Water) Debug.Log($"[Hussars] auto: trainship {sid} skipped");
+                        else
+                        {
+                            var pl = _game.World.Player(_game.Human);
+                            var cost = _game.World.Cost(type, _game.Human);
+                            for (var r = 1; r < cost.Length && r < PlayerState.Count; r++) if (pl.Res[r] < cost[r]) pl.Res[r] = cost[r];
+                            // debug shortcut: a fresh scripted game has no living places; give one so the queue head can start training
+                            if (pl.Farm < pl.FarmUsed + 1) pl.Farm = pl.FarmUsed + 1;
+                            var ok = _game.Train(port, sid);
+                            Debug.Log($"[Hussars] auto: trainship {sid} {(ok ? "queued" : "refused")}");
+                        }
+                    }
+                }
+                else if (op.StartsWith("spawnship=", StringComparison.Ordinal))
+                {
+                    var sid = AutoSid(op.Substring(10));
+                    var type = _game.Types.Has(sid) ? _game.Types.Get(sid) : null;
+                    if (type != null && !type.IsBuilding && type.Water)
+                    {
+                        var port = AutoOwnBuiltPort();
+                        var ship = port != null ? _game.World.SpawnShipAtPort(port, type) : null;
+                        Debug.Log(ship != null ? $"[Hussars] auto: spawnship {sid} at {ship.X:0.0},{ship.Z:0.0}" : $"[Hussars] auto: spawnship {sid} failed (no port or free water)");
+                    }
+                }
+                else if (op.StartsWith("spawnenemyship=", StringComparison.Ordinal))
+                {
+                    var sid = AutoSid(op.Substring(15));
+                    var type = _game.Types.Has(sid) ? _game.Types.Get(sid) : null;
+                    var other = -1;
+                    for (var p = 0; p < _game.Players; p++) if (p != _game.Human && !_game.World.AreAllies(p, _game.Human)) { other = p; break; }
+                    if (type != null && !type.IsBuilding && type.Water && other >= 0)
+                    {
+                        var anchor = _game.World.Units.FirstOrDefault(u => u.Player == _game.Human && !u.Dead && u.Type.Water)
+                            ?? _game.World.Units.FirstOrDefault(u => u.Player == _game.Human && !u.Dead && u.Built && _game.Port != null && u.Type.Sid == _game.Port.Sid);
+                        var (sx, sz) = _game.Map.Starts[_game.Human];
+                        var enemy = _game.World.SpawnShipNear((anchor?.X ?? sx) + 8, anchor?.Z ?? sz, type, other);
+                        if (enemy != null)
+                        {
+                            var ownShips = _game.World.Units.Where(u => u.Player == _game.Human && !u.Dead && u.Type.Water).ToList();
+                            if (ownShips.Count > 0) { _game.Attack(ownShips, enemy); _input.Marker(enemy.X, enemy.Z, true); }
+                            Debug.Log($"[Hussars] auto: spawnenemyship {sid} at {enemy.X:0.0},{enemy.Z:0.0}");
+                        }
+                    }
+                }
+                else if (op == "sailship" || op.StartsWith("sailship=", StringComparison.Ordinal))
+                {
+                    // sailship=<dx>,<dz> relative to the first ship, or sailship[=<distance>] straight along its current heading (open water from a port spawn)
+                    var ships = AutoOrderUnits().Where(u => u.Type.Water).ToList();
+                    if (ships.Count > 0)
+                    {
+                        var lead = ships[0];
+                        var arg = op.Length > 9 ? op.Substring(9) : "20";
+                        float dx, dz;
+                        if (arg.Contains(","))
+                        {
+                            var d = arg.Split(',');
+                            dx = float.Parse(d[0], System.Globalization.CultureInfo.InvariantCulture);
+                            dz = float.Parse(d[1], System.Globalization.CultureInfo.InvariantCulture);
+                        }
+                        else
+                        {
+                            var distance = float.Parse(arg, System.Globalization.CultureInfo.InvariantCulture);
+                            dx = Mathf.Cos(lead.Facing) * distance; dz = Mathf.Sin(lead.Facing) * distance;
+                        }
+                        _game.Move(ships, lead.X + dx, lead.Z + dz);
+                        _input.Marker(lead.X + dx, lead.Z + dz, false);
+                    }
+                }
                 else if (op.StartsWith("select=", StringComparison.Ordinal))
                 {
                     _input.SelectType(AutoSid(op.Substring(7)));
@@ -895,7 +974,33 @@ namespace Hussars.Game
             }
         }
 
-        /// <summary>HUSSARS_AUTO sid aliases: landmarks plus wall/gate resolved from the nation's script data.</summary>
+        /// <summary>Finished building at the first valid spot near the start (HUSSARS_AUTO built=).</summary>
+        private Unit? AutoSpawnBuilt(UnitType type)
+        {
+            var (sx, sz) = _game.Map.Starts[_game.Human];
+            for (var k = 0; k < 2500; k++)
+            {
+                var angle = k * 2.4;
+                var r = 4 + 0.8 * Math.Sqrt(k);
+                var check = _game.CheckPlacement(type, sx + (float)(r * Math.Cos(angle)), sz + (float)(r * Math.Sin(angle)));
+                if (!check.Valid) continue;
+                var built = _game.World.Spawn(type, _game.Human, check.X, check.Z);
+                Debug.Log($"[Hussars] auto: built {built.Type.Sid} at {built.X:0.0},{built.Z:0.0}");
+                return built;
+            }
+            return null;
+        }
+
+        /// <summary>The human's built port, spawning a finished one near the start when none stands (ship screenshot ops).</summary>
+        private Unit? AutoOwnBuiltPort()
+        {
+            var portType = _game.Port;
+            if (portType == null) return null;
+            var port = _game.World.Units.FirstOrDefault(u => u.Player == _game.Human && !u.Dead && u.Built && u.Type.Sid == portType.Sid);
+            return port ?? AutoSpawnBuilt(portType);
+        }
+
+        /// <summary>HUSSARS_AUTO sid aliases: landmarks plus port/wall/gate resolved from the nation's script data.</summary>
         private string AutoSid(string sid)
         {
             if (sid == "cen") return _game.Centre.Sid;
@@ -903,6 +1008,7 @@ namespace Hussars.Game
             if (sid == "house") return _game.House.Sid;
             if (sid == "wall") return _game.Wall?.Sid ?? "";
             if (sid == "gate") return _game.Gate?.Sid ?? "";
+            if (sid == "port") return _game.Port?.Sid ?? "";
             return sid;
         }
 

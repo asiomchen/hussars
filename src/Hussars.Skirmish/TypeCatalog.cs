@@ -1,5 +1,6 @@
 using System.IO;
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using Hussars.Importer;
@@ -26,6 +27,37 @@ namespace Hussars.Skirmish
         public UnitType? Wall { get { ResolveWalls(); return _wall; } }
         /// <summary>The nation's gate building matching its wall (usage 12 gate when stone, else 13); null if none.</summary>
         public UnitType? Gate { get { ResolveWalls(); return _gate; } }
+
+        private bool _portResolved;
+        private UnitType? _port;
+        /// <summary>The nation's port building from the script data (gc_obj_usage_port = 19, e.g. eurpor/ruspor/turpor/ukrpor/porpor); null if none.</summary>
+        public UnitType? Port
+        {
+            get
+            {
+                if (_portResolved) return _port;
+                _portResolved = true;
+                foreach (var o in NationData.Objects)
+                    if (o.IsBuilding && UsageOf(o) == Naval.UsagePort) { _port = Get(o.Sid); break; }
+                return _port;
+            }
+        }
+
+        private Dictionary<string, string[]>? _requires;
+        /// <summary><c>accesscontrol</c> entries of the country record: buildings that must stand or upgrades that must be done before a sid is offered.</summary>
+        public string[] RequirementsOf(string sid)
+        {
+            if (_requires == null)
+            {
+                _requires = new Dictionary<string, string[]>();
+                if (NationData.Country.TryGetValue("accesscontrol", out var ac) && ac is IList list)
+                    foreach (var o in list)
+                        if (o is IDictionary<string, object?> a && a.TryGetValue("id", out var id) && id is string key && key.Length > 0
+                            && a.TryGetValue("req", out var rq) && rq is IList req)
+                            _requires[key] = req.Cast<object?>().OfType<string>().Where(s => s.Length > 0).ToArray();
+            }
+            return _requires.TryGetValue(sid, out var requires) ? requires : Array.Empty<string>();
+        }
 
         private void ResolveWalls()
         {

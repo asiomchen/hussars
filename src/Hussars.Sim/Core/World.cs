@@ -210,7 +210,7 @@ namespace Hussars.Sim
         {
             if (Grid == null || !u.Type.Water) return Grid;
             // shortcut: the hull is a disc of the type's radius rounded down to half tiles; the engine's ship collision isn't public, check channels in P6
-            return Grid.ForWater((int)(u.Type.Radius / PathGrid.CellSize));
+            return Grid.ForWater(Naval.HullClearance(u.Type));
         }
         public IReadOnlyList<Unit> Units => _units;
         public int Tick { get; private set; }

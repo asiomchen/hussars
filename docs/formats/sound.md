@@ -65,7 +65,16 @@ Fields `SndReader` exposes per clip: `Name`, `Path`, resolved `File`, `Volume` (
 audio = gameObject.AddComponent<SkirmishAudio>();
 audio.Init(install, transform);          // after the camera with its AudioListener exists
 audio.PlayMusic(nationSid);              // ambient.snd clip named like the nation (eng, fra, ...), loops
+audio.PlayAmbient();                     // map ambience: amb_wind on land, amb_sea + quieter amb_wind on water
+audio.PlayAmbient("amb_towneur");        // or one named ambient.snd loop on the primary ambient source
+audio.SetAmbientForMap(water: true, winter: false); // stores map flags and applies the ambience above
+audio.StopAmbient();
 audio.PlayAck(unit.Type);                // or PlayAck(unitSid)
+audio.PlayFootstep(unit.Type, walking: true); // walkinfcloth/walkpea/walkcavslow|fast/walkartwheels|mortar/walkboat|ship
+audio.PlayImpact("arrow");               // arrow, sabre, bayonet, cannon, ship, mortar, water, burn, explosion
+audio.PlayImpact(unit.Type);             // target type: ship/building -> cannonball clip, otherwise arrow default
+audio.PlayExplosion();                   // cannonexpl1..3
+audio.PlayDeath(unit.Type);              // deathinf/deathcav/deathart/deathbuilding/deathship
 audio.PlayWeapon(unit.Type, weapon);     // musket / arrow / cannon / howitzer / mortar / multicannon / ship
 audio.PlayShot(cannon: true);            // simple musket vs cannon form
 audio.PlayConstruction(false);           // hammer workconstruct
@@ -73,6 +82,8 @@ audio.PlayConstruction(true, unit.Type.Sid); // finished building bldXXX
 audio.PlayUi("btnclick");                // or "btnhover", "cancel", ...
 ```
 
-`.ogg` clips load lazily on first use with `UnityWebRequestMultimedia.GetAudioClip(fileUri, AudioType.OGGVORBIS)` and stay cached; a missing clip/entry is logged once and skipped, and no `AudioListener` disables audio at `Init`. The player log shows `[Hussars] audio: <libraries> (<n> clips)`, `[Hussars] audio: decoded <clip>` once, `[Hussars] audio: music <name>`, and a warning for each missing/undecodable clip. All sounds are 2D (`AudioSource.spatialBlend = 0`); gunfire/ack/UI/build families have a small time throttle (musket 55 ms, cannon 120 ms, ack 120 ms, UI 40 ms, hammer 120 ms) so a volley does not stack one shot per musket. Nation ambient loops (`amb_wind`, `amb_sea`, ...) and footsteps/death sounds are not wired yet.
+`.ogg` clips load lazily on first use with `UnityWebRequestMultimedia.GetAudioClip(fileUri, AudioType.OGGVORBIS)` and stay cached; a missing clip/entry is logged once and skipped, and no `AudioListener` disables audio at `Init`. The player log shows `[Hussars] audio: <libraries> (<n> clips)`, `[Hussars] audio: volumes music=<v> sfx=<v> ui=<v> ack=<v> ambient=<v>`, `[Hussars] audio: decoded <clip>` once, `[Hussars] audio: music <name>`, `[Hussars] audio: ambient <name>`, and a warning for each missing/undecodable clip (and for an unparseable volume variable). All sounds are 2D (`AudioSource.spatialBlend = 0`): one SFX source for `PlayOneShot` (gunfire, footsteps, impacts, deaths, explosions, construction, ack/UI), one looping music source and two looping ambient sources primary/secondary. Time throttles per family: musket 55 ms, cannon 120 ms, ack 120 ms, UI 40 ms, hammer 120 ms, footsteps 250 ms per walk family, deaths 120–200 ms, explosion 150 ms, impacts 60–200 ms per kind. On destruction all sources are stopped and the audio objects and cached clips are destroyed.
 
-Not imported into `GameData`; the component reads the index directly from the install root at runtime. Shortcut: only the index's own voice clips are used (no gameplay-driven foot/step/death loops yet).
+Volume knobs are environment variables read at `Init`, parsed as invariant floats clamped to 0–1; unset or invalid values keep the defaults: `HUSSARS_MUSICVOL` (0.55), `HUSSARS_SFXVOL` (0.55), `HUSSARS_UIVOL` (0.5), `HUSSARS_ACKVOL` (0.55), `HUSSARS_AMBIENTVOL` (0.25). The SFX knob scales the old absolute family levels proportionally so the default mix is unchanged. Ambient loops play at `DefVolume * HUSSARS_AMBIENTVOL * layerScale` (water secondary wind layer 0.6).
+
+Not imported into `GameData`; the component reads the index directly from the install root at runtime. Shortcuts: the index has no snow loop, so `winter` does not change ambience; infantry footsteps use `walkinfcloth` only (`walkinfmetal` and `walkpeastone` have no unit-to-material mapping); unknown impact kinds fall back to `arrowimpact1..8`; ships use `deathship` for both ship and boat deaths; only the index's own voice clips are used (no per-unit voice lines).

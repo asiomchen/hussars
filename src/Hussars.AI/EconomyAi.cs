@@ -38,14 +38,17 @@ namespace Hussars.AI
         private readonly int _startResources;  // lobby "Starting Resources", 0 = Normal (ai_st_res_normal), 3 = Millions
         private readonly bool _waterMap;       // bIsWaterMap
         private bool _tradeCoalOnce;           // gc_ai_flag_trade_coal_once: reset only at AI init
+        private readonly AiStrategyFlags _flags;   // bFlags from _ai_SetupDevelopingStrategy
 
         public int Player => _player;
+        public AiStrategyFlags StrategyFlags => _flags;
 
-        public EconomyAi(World world, int player, (float X, float Z) start, AiNation nation, IReadOnlyList<OreSpot> ores, AiDifficulty difficulty = AiDifficulty.VeryHard, int startResources = 0, bool waterMap = false)
+        public EconomyAi(World world, int player, (float X, float Z) start, AiNation nation, IReadOnlyList<OreSpot> ores, AiDifficulty difficulty = AiDifficulty.VeryHard, int startResources = 0, bool waterMap = false, int seed = 0, AiStrategyFlags? strategyFlags = null)
         {
             _world = world; _player = player; _start = start; _nation = nation; _ores = ores; _difficulty = difficulty; _startResources = startResources; _waterMap = waterMap;
             _peasant = nation.Role(AiRole.Peasant) ?? throw new ArgumentException("the nation has no peasant role");
             _cid = nation.Role(AiRole.Center)?.Sid.Substring(0, 3) ?? _peasant.Sid.Substring(3, 3);   // csid+'cen' (country.script)
+            _flags = strategyFlags ?? AiStrategyFlags.Roll(seed, player, _cid);
             for (var role = 1; role <= 54; role++)
             {
                 var t = nation.Role(role);
@@ -270,16 +273,52 @@ namespace Hussars.AI
                 if (!_world.Train(producers[k % producers.Count], type)) break;
         }
 
-        // shortcut: the random _ai_SetupDevelopingStrategy flags (uniq_inf17/uniq_inf18/uniq_cav17/drag_cav17/hussar/cuirassiers) are not rolled, so the standard unit roles are used; Algeria's water-map uniq_inf17 is kept
-        private int Inf17Role() => _cid == "alg" && _waterMap && _nation.Role(AiRole.UniqInf17) != null ? AiRole.UniqInf17 : AiRole.Infantry17;
+        /// <summary><c>_ai_GetInf17Unit</c>: base infantry17; Algeria (with the <c>uniq_inf17</c> flag or on a water map) and Austria/Turkey (with the flag and not on a water map) take the unique infantry17 role. Missing unique roles fall back to infantry17.</summary>
+        public int Inf17Role()
+        {
+            if (_cid == "alg" && (_flags.UniqInf17 || _waterMap)) return RoleOr(AiRole.UniqInf17, AiRole.Infantry17);
+            if (_cid is "aus" or "tur" && _flags.UniqInf17 && !_waterMap) return RoleOr(AiRole.UniqInf17, AiRole.Infantry17);
+            return AiRole.Infantry17;
+        }
 
-        private int Cav17Role() => _nation.Role(AiRole.Reitar) != null ? AiRole.Reitar : AiRole.UniqCav17;
+        /// <summary><c>_ai_GetCav17Unit</c>: reiter; Europe with <c>drag_cav17</c> takes dragoon17; ukr/aus/pol/rus/tur with <c>uniq_cav17</c> take unique cavalry17 (the later check wins if both flags are set).</summary>
+        public int Cav17Role()
+        {
+            var role = AiRole.Reitar;
+            if (NationIsEurope(_cid) && _flags.DragCav17) role = AiRole.Dragoon17;
+            if (_cid is "ukr" or "aus" or "pol" or "rus" or "tur" && _flags.UniqCav17) role = AiRole.UniqCav17;
+            if (_nation.Role(role) != null) return role;
+            if (_nation.Role(AiRole.Reitar) != null) return AiRole.Reitar;
+            return AiRole.UniqCav17;
+        }
 
-        private int Inf18Role() => _nation.Role(AiRole.Musketeer18) != null || _cid != "pru" ? AiRole.Musketeer18 : AiRole.Hussar;
+        /// <summary><c>_ai_GetInf18Unit</c>: musketeer18; the <c>grenadier</c> flag takes grenadiers; aus/fra/eng/sco with <c>uniq_inf18</c> take unique infantry18; Prussia always takes musketeer18.</summary>
+        public int Inf18Role()
+        {
+            var role = AiRole.Musketeer18;
+            if (_flags.Grenadier) role = AiRole.Grenadier;
+            if (_cid is "aus" or "fra" or "eng" or "sco" && _flags.UniqInf18) role = AiRole.UniqInf18;
+            if (_cid == "pru") role = AiRole.Musketeer18;
+            if (_nation.Role(role) != null) return role;
+            if (_cid == "pru" && _nation.Role(AiRole.Hussar) != null) return AiRole.Hussar;
+            return AiRole.Musketeer18;
+        }
 
-        private int Cav18Role() => _cid == "pru" ? AiRole.Hussar : AiRole.Dragoon18;
+        /// <summary><c>_ai_GetCav18Unit</c>: dragoon18; <c>cuirassiers</c> takes cuirassiers; <c>hussar</c> takes hussars (hussar wins if both are set); Prussia always takes hussars; Poland stays on reiter when its 17c cavalry is reiter and either flag is set.</summary>
+        public int Cav18Role()
+        {
+            var role = AiRole.Dragoon18;
+            if (_flags.Cuirassiers) role = AiRole.Cuirassier;
+            if (_flags.Hussar) role = AiRole.Hussar;
+            if (_cid == "pru") role = AiRole.Hussar;
+            if (_cid == "pol" && Cav17Role() == AiRole.Reitar && (_flags.Hussar || _flags.Cuirassiers)) role = AiRole.Reitar;
+            if (_nation.Role(role) != null) return role;
+            return _cid == "pru" ? AiRole.Hussar : AiRole.Dragoon18;
+        }
 
-        /// <summary>_ai_RequestUnitsProduction: peasants, a priest, the 17th/18th-century infantry and cavalry lines, unit grade upgrades, artillery and officer/drummer demand. No mercenaries.</summary>
+        private int RoleOr(int role, int fallback) => _nation.Role(role) != null ? role : fallback;
+
+        /// <summary>_ai_RequestUnitsProduction: peasants, a priest, the 17th/18th-century infantry and cavalry lines, mercenaries, unit grade upgrades, artillery and officer/drummer demand.</summary>
         private void RequestUnitsProduction(PlayerState pl)
         {
             if (Peasants().Count < 400) Produce(AiRole.Peasant, 1);
@@ -371,6 +410,26 @@ namespace Hussars.AI
                     TryUnitUpgrade(cav18, 2, cav18 == AiRole.Dragoon18 ? 2 : maxLevelDef);
                 }
             }
+
+            // mercenaries (_ai_RequestUnitsProduction): difficulty gates and the Millions dragun-dip count
+            // shortcut: Ukraine's light_dip guard demand and the sabotage-army count in the diver line are not ported (no guards or army types), so the guard gate stays absent and existing diver armies count as zero
+            if (_startResources != 3)
+            {
+                if (_difficulty > AiDifficulty.Normal && pl.Res[PlayerState.Gold] <= 3600 && Count(AiRole.DragunDip) == 0)
+                    Produce(AiRole.DragunDip, 32);
+                if (pl.Res[PlayerState.Gold] <= 1000 && Count(AiRole.GrenDip) < 16 && (_cid != "alg" || Count(AiRole.Archer) < 16))
+                {
+                    Produce(AiRole.Archer, 36);
+                    Produce(AiRole.GrenDip, 36);
+                }
+                if (Count(AiRole.CossackDip) < 6)
+                {
+                    var numDiver = _difficulty switch { AiDifficulty.Hard => 2, AiDifficulty.VeryHard => 4, AiDifficulty.Impossible => 4, _ => 0 };
+                    if (numDiver > 0) Produce(AiRole.CossackDip, 10 * numDiver);
+                }
+            }
+            else if (Count(AiRole.DragunDip) == 0)
+                Produce(AiRole.DragunDip, NationIsEurope(_cid) ? 200 : _cid == "ukr" ? 800 : 600);
 
             var depots = Count(AiRole.ArtDepot);
             if (depots > 1)

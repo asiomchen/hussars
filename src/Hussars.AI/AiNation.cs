@@ -24,6 +24,58 @@ namespace Hussars.AI
         }
     }
 
+    /// <summary>
+    /// The per-AI strategy flags rolled once at AI init by <c>_ai_SetupDevelopingStrategy</c> (<c>TAiData.bFlags</c>, <c>progresseconomicai.inc:3783</c>).
+    /// The original draws them from the engine's unseeded global Delphi <c>random</c>; the port rolls them deterministically per player.
+    /// </summary>
+    public sealed class AiStrategyFlags : IEquatable<AiStrategyFlags>
+    {
+        public bool EconomicExp { get; set; }
+        public bool UniqInf17 { get; set; }
+        public bool UniqCav17 { get; set; }
+        public bool DragCav17 { get; set; }
+        public bool UniqInf18 { get; set; }
+        public bool Grenadier { get; set; }
+        public bool Hussar { get; set; }
+        public bool Cuirassiers { get; set; }
+
+        public static AiStrategyFlags None { get; } = new AiStrategyFlags();
+
+        public bool Equals(AiStrategyFlags? other) => other != null &&
+            EconomicExp == other.EconomicExp && UniqInf17 == other.UniqInf17 && UniqCav17 == other.UniqCav17 &&
+            DragCav17 == other.DragCav17 && UniqInf18 == other.UniqInf18 && Grenadier == other.Grenadier &&
+            Hussar == other.Hussar && Cuirassiers == other.Cuirassiers;
+
+        public override bool Equals(object? obj) => Equals(obj as AiStrategyFlags);
+
+        public override int GetHashCode() =>
+            (EconomicExp ? 1 : 0) | (UniqInf17 ? 2 : 0) | (UniqCav17 ? 4 : 0) | (DragCav17 ? 8 : 0) |
+            (UniqInf18 ? 16 : 0) | (Grenadier ? 32 : 0) | (Hussar ? 64 : 0) | (Cuirassiers ? 128 : 0);
+
+        // shortcut: the original rolls with the engine's global unseeded Delphi `random`; the port keys a private SimRandom to (seed, player) because World exposes no seed and ProgressAi/SkirmishSession pass none (seed defaults to 0, so rolls depend on player id until a caller passes the map seed)
+        /// <summary><c>_ai_SetupDevelopingStrategy</c> rolls: economic_exp 10%, uniq_inf17 40%, uniq_cav17 30% / drag_cav17 20% (one draw), uniq_inf18 40% / Scotland 20% grenadier (one draw), hussar 30% / cuirassiers 30% (one draw).</summary>
+        public static AiStrategyFlags Roll(int seed, int player, string cid)
+        {
+            var rng = SimRandom.ForChoices(seed, unchecked(player * 7919 + 20));
+            var economic = rng.Next() > 0.9;
+            var uniqInf17 = rng.Next() > 0.6;
+            var cav17 = rng.Next();
+            var uniqCav17 = cav17 < 0.3;
+            var dragCav17 = cav17 >= 0.3 && cav17 < 0.5;
+            var inf18 = rng.Next();
+            var uniqInf18 = inf18 < 0.4;
+            var grenadier = inf18 >= 0.4 && inf18 < 0.6 && cid == "sco";
+            var cavalry18 = rng.Next();
+            var hussar = cavalry18 < 0.3;
+            var cuirassiers = cavalry18 >= 0.3 && cavalry18 < 0.6;
+            return new AiStrategyFlags
+            {
+                EconomicExp = economic, UniqInf17 = uniqInf17, UniqCav17 = uniqCav17, DragCav17 = dragCav17,
+                UniqInf18 = uniqInf18, Grenadier = grenadier, Hussar = hussar, Cuirassiers = cuirassiers,
+            };
+        }
+    }
+
     public static class AiRole
     {
         public const int None = 0, Peasant = 1, Boat = 2, Center = 3, Mill = 4, Barracks17 = 5, Barracks18 = 6, Store = 7, Academy = 8, Stable = 9,

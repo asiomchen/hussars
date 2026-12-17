@@ -214,6 +214,8 @@ namespace Hussars.Skirmish
         /// <summary>The human nation's wall and gate types from the script data (null when the nation has none).</summary>
         public UnitType? Wall => Types.Wall;
         public UnitType? Gate => Types.Gate;
+        /// <summary>The human nation's port building from the script data (null when the nation has none).</summary>
+        public UnitType? Port => Types.Port;
         /// <summary>formations.cfg by id (LINE15, KARE120, ...).</summary>
         public IReadOnlyDictionary<string, Formation> Formations { get; private set; } = new Dictionary<string, Formation>();
         public bool Paused { get; set; }
@@ -311,7 +313,8 @@ namespace Hussars.Skirmish
                 if (p != session.Human)
                 {
                     var difficulty = (Hussars.AI.AiDifficulty)Math.Clamp(slots[p].Difficulty, 0, 4);
-                    session._bots.Add(new Hussars.AI.ProgressAi(world, p, map.Starts[p], aiNations[nations[p]], ores, difficulty, options.Resources, formations));
+                    session._bots.Add(new Hussars.AI.ProgressAi(world, p, map.Starts[p], aiNations[nations[p]], ores, difficulty, options.Resources, formations,
+                        map.WaterTiles.Any(w => w), options.Seed));
                 }
             }
             // initmapgen.inc: every human inherits the strongest AI difficulty on the map
@@ -457,9 +460,10 @@ namespace Hussars.Skirmish
         /// (<see cref="UnitType.MaskCells"/>, the engine/CanPlace formula including the -X/-Z bias for even widths), map bounds,
         /// terrain tag via PathGrid (buildings stamp tag 80 and walls/gates tag 95 there until their death timer / death expires),
         /// slope delta 0.275 over the occupied cells, stone/food resource distances, body objects within 0.26 of a cell centre,
-        /// and an ore deposit within 1.5 tiles for mines. Wood inside the footprint is allowed and cleared on Build. Walls and gates
-        /// use the same generic placement checks (shortcut: no wall-chain/cluster adjacency branch and no 24-offset distinction).
-        /// The clearance radius around buildings (GetMapCollisionTagInRadius at colRad 1.0) stays a shortcut.
+        /// and an ore deposit within 1.5 tiles for mines. Wood inside the footprint is allowed and cleared on Build. Ports also need
+        /// open water within 11 tiles of their centre (<c>_misc_GetPortResourcePoint</c>, <see cref="Naval.TryPortDock"/>) so ships
+        /// can dock. Walls and gates use the same generic placement checks (shortcut: no wall-chain/cluster adjacency branch and no
+        /// 24-offset distinction). The clearance radius around buildings (GetMapCollisionTagInRadius at colRad 1.0) stays a shortcut.
         /// </summary>
         public PlacementCheck CheckPlacement(UnitType type, float x, float z)
         {
@@ -533,6 +537,9 @@ namespace Hussars.Skirmish
                     if (o.Type == ore && (o.X - sx) * (o.X - sx) + (o.Z - sz) * (o.Z - sz) <= 1.5f * 1.5f) { onOre = true; break; }
                 if (!onOre) return new PlacementCheck(false, sx, sz, "needs a mine deposit");
             }
+            // _misc_CanPlaceBuilding: a port (usage 19) must pass _misc_GetPortResourcePoint: water within 11 tiles with room for a ship hull
+            if (type.Usage == Naval.UsagePort && (grid == null || !Naval.TryPortDock(grid, sx, sz, out _, out _)))
+                return new PlacementCheck(false, sx, sz, "needs open water nearby for ships");
             return new PlacementCheck(true, sx, sz, "");
         }
 
@@ -730,7 +737,17 @@ namespace Hussars.Skirmish
         {
             if (building.Player != Human) return false;
             Record('T', new[] { building }, sid);
+            if (!RequirementsMet(Human, sid)) return false;
             return World.Train(building, Types.Get(sid));
+        }
+
+        /// <summary><c>_player_CheckAccessControlRequirements</c>: required buildings stand (built) and required upgrades are done.</summary>
+        private bool RequirementsMet(int player, string sid)
+        {
+            var pl = World.Player(player);
+            foreach (var req in Types.RequirementsOf(sid))
+                if (World.BuiltCount(player, req) <= 0 && !pl.UpgradesDone.Contains(req)) return false;
+            return true;
         }
 
         public bool Research(Unit building, string upgradeId)

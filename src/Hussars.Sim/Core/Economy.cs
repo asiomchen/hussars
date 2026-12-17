@@ -444,6 +444,24 @@ namespace Hussars.Sim
             var type = TypeFor(b.Queue.Peek(), b.Player);   // train times and prices follow the player's upgrades
             b.TrainProgress += type.BuildTime > 0 ? Dt / type.BuildTime * pl.ProductionFactor : 1;
             if (b.TrainProgress < 1 - 1e-5f) return;   // float steps of Dt / buildtime fall just short of 1
+            if (type.Water)
+            {
+                // DoProgressOrders port branch: the ship appears at _misc_GetPortResourcePoint on water (never on the land exit spot)
+                // shortcut: no ship dummy under construction and no GetPortPlaceIsFree move-away order for blocking ships; a finished ship
+                // waits at 100% until a free water cell near the dock opens instead of stalling production from its first tick
+                if (Grid == null)
+                {
+                    b.TrainProgress = 0; b.Queue.Dequeue();
+                    var far = Spawn(type, b.Player, b.X + 2, b.Z, 0);
+                    if (b.HasRally) SendToRally(far, b);
+                    return;
+                }
+                if (!TryPortSpawn(b, type, out var sx, out var sz)) { b.TrainProgress = 1; return; }
+                b.TrainProgress = 0; b.Queue.Dequeue();
+                var ship = Spawn(type, b.Player, sx, sz, (float)Math.Atan2(sz - b.Z, sx - b.X));
+                if (b.HasRally) SendToRally(ship, b);
+                return;
+            }
             b.TrainProgress = 0;
             b.Queue.Dequeue();
             var (ex, ez) = FreeSpot(Grid, b.X, b.Z + BuildingReach, SideOf(b.Player));

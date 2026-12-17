@@ -26,8 +26,8 @@ namespace Hussars.Game
     {
         private const float UnitRadius = 20, BuildingRadius = 48, DragThreshold = 6;
         // The peasant's 6x3 build grid, row by row, 0 = empty. shortcut: the original's slot order is not in the data files; row 1 and the centre's slot are as seen
-        // in play, the rest is a guess. The mine slot stays empty; Port is drawn disabled with a reason until the sim has naval rules. Wall and Gate resolve
-        // the nation's real wall/gate buildings from the script data (TypeCatalog.Wall/Gate); a nation without one gets a disabled slot.
+        // in play, the rest is a guess. The mine slot stays empty. Port, Wall and Gate resolve the nation's real buildings from the script data
+        // (TypeCatalog.Port/Wall/Gate); a nation without one gets a disabled slot.
         private const int WallSlot = -1, GateSlot = -2;
         private static readonly int[] BuildSlots =
         {
@@ -489,6 +489,13 @@ namespace Hussars.Game
         private bool CanRally(Unit u) =>
             u.Type.IsBuilding && !u.Dead && (u.Type.PeasantAbsorber > 0 || (u.Type.Usage != 1 && _nation.Produces(u.Type.Sid).Any()));   // 1: gc_obj_usage_mill
 
+        /// <summary><c>_player_CheckAccessControlRequirements</c>: required buildings stand and required upgrades (e.g. frigate/battleship unlocks) are done.</summary>
+        private bool RequirementsMet(string sid)
+        {
+            var pl = _game.World.Player(Human);
+            return _game.Types.RequirementsOf(sid).All(r => _game.World.BuiltCount(Human, r) > 0 || pl.UpgradesDone.Contains(r));
+        }
+
         // ---- orders ----
 
         private void Order(Vector2 pixel, bool attackMove, bool queue)
@@ -803,7 +810,7 @@ namespace Hussars.Game
             var tip = $"<size=15><color=#FFFFFF>{_game.Types.DisplayName(type.Sid)}</color></size>" + PriceLine(_game.World.Cost(type, Human), pl) + TimeLine(type);
             var desc = _game.Types.Description(type.Sid, type.Farm);
             if (desc.Length > 0) tip += $"\n   <color=#ACACAC>{desc}</color>";
-            if (!reqsOk) tip += "\n<color=#FF0000>Requires: " + string.Join(", ", _nation.Requires(type.Sid).Select(r => _game.Types.DisplayName(r))) + "</color>";
+            if (!reqsOk) tip += "\n<color=#FF0000>Requires: " + string.Join(", ", _game.Types.RequirementsOf(type.Sid).Select(r => _game.Types.DisplayName(r))) + "</color>";
             return tip;
         }
 
@@ -969,7 +976,7 @@ namespace Hussars.Game
                     {
                         if (!_game.Types.Has(sid) || (pl.EnabledUnits != null && !pl.EnabledUnits.Contains(sid))) continue;
                         var type = _game.Types.Get(sid);
-                        var reqs = _nation.Requires(sid).All(r => _game.World.BuiltCount(Human, r) > 0);
+                        var reqs = RequirementsMet(sid);
                         var pay = pl.CanPay(_game.World.Cost(type, Human));
                         var s = sid;
                         var queued = b.Queued(sid);
@@ -1008,17 +1015,17 @@ namespace Hussars.Game
                 {
                     var role = BuildSlots[s];
                     var index = (s % 6) * 3 + s / 6;
+                    UnitType? type;
                     if (role == AiRole.Port)
                     {
-                        // not in the sim yet: grey out with a reason instead of placing a building without rules
-                        UiIcons.Icon? portIcon = null;
-                        var port = _nation.Role(AiRole.Port);
-                        if (port != null && _icons.Building(port.Sid, out var icon)) portIcon = icon;
-                        slots[index] = ("Port", 1f, true, () => { }, portIcon, "", 0, "<color=#FFFFFF>Port</color>\n<color=#FF8080>Not available: ports and ships are not simulated yet.</color>");
-                        continue;
+                        type = _game.Types.Port;
+                        if (type == null)
+                        {
+                            slots[index] = ("Port", 1f, true, () => { }, null, "", 0, "<color=#FFFFFF>Port</color>\n<color=#FF8080>Not available for this nation.</color>");
+                            continue;
+                        }
                     }
-                    UnitType? type;
-                    if (role == WallSlot || role == GateSlot)
+                    else if (role == WallSlot || role == GateSlot)
                     {
                         type = role == WallSlot ? _game.Types.Wall : _game.Types.Gate;
                         if (type == null)
@@ -1030,10 +1037,10 @@ namespace Hussars.Game
                     }
                     else type = role == 0 ? null : _nation.Role(role);
                     if (type == null || !type.IsBuilding) { slots[index] = ("", 0, false, () => { }, null, "", 0, ""); continue; }
-                    var reqs = _nation.Requires(type.Sid).All(r => _game.World.BuiltCount(Human, r) > 0);
+                    var reqs = RequirementsMet(type.Sid);
                     var pay = pl.CanPay(_game.World.Cost(type, Human));
                     var t = type;
-                    slots[index] = ($"{_game.Types.DisplayName(type.Sid)}   {Price(type)}", pay ? 1 : 0.4f, !reqs, () => _placing = t, _icons.Building(type.Sid, out var ic) ? ic : (UiIcons.Icon?)null, "", 0, ProduceTip(type, pl, reqs));
+                    slots[index] = ($"{_game.Types.DisplayName(type.Sid)}   {Price(type)}", pay ? 1 : 0.4f, !reqs, () => { if (reqs) _placing = t; }, _icons.Building(type.Sid, out var ic) ? ic : (UiIcons.Icon?)null, "", 0, ProduceTip(type, pl, reqs));
                 }
                 buttons.AddRange(slots);
             }
