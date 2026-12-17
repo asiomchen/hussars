@@ -15,14 +15,19 @@ namespace Hussars.Game
         // ---- the unit panel, laid out like the original's (docs/ui/unitpanel.md) ----
 
         private static readonly Color Brown = new Color(1f, 225 / 255f, 185 / 255f, 1);
-        private GUIStyle _name = null!, _num = null!, _numRight = null!, _tip = null!;
+        private GUIStyle _name = null!, _num = null!, _numRight = null!, _tip = null!, _marketLabel = null!, _marketText = null!;
         private GUIStyle? _green, _order;
-        private int _marketSell = 1, _marketBuy = 2, _marketAmount = 10;
+        private int _marketSell = 1, _marketBuy = 2, _marketAmount = 0;
+        // market grid order (food, wood, stone, iron, coal, gold), number values and their cells (docs/ui/unitpanel.md)
+        private static readonly int[] MarketResOrder = { 1, 2, 3, 5, 6, 4 };
+        private static readonly int[] MarketNumValues = { 10, -10, 100, -100, 1000, -1000, 10000, -10000 };
+        private static readonly (int X, int Y)[] MarketNumCells = { (3, 0), (2, 0), (3, 2), (2, 2), (6, 0), (5, 0), (6, 2), (5, 2) };
 
         private sealed class PanelButton
         {
             public string Text = "";
             public float Alpha = 1f;
+            public float Orange;     // market selection mask
             public float Mask;
             public float Mask2;
             public System.Action? Click;
@@ -256,14 +261,81 @@ namespace Hussars.Game
             return "filter " + sid;
         }
 
-        /// <summary>Scripted runs (HUSSARS_AUTO clickpanel): the panel click action for a sid of the selected built building, with explicit modifiers.</summary>
+        private static int MarketResource(string name)
+        {
+            if (int.TryParse(name, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var n) && n >= 1 && n <= 6) return n;
+            switch (name.ToLowerInvariant())
+            {
+                case "food": return 1;
+                case "wood": return 2;
+                case "stone": return 3;
+                case "gold": return 4;
+                case "iron": return 5;
+                case "coal": return 6;
+                default: return 0;
+            }
+        }
+
+        private void MarketAmountClick(int delta, bool shift) =>
+            _marketAmount = Mathf.Clamp(_marketAmount + (shift ? delta * 100 : delta), 0, 100000);
+
+        private string MarketAcceptClick(Unit b)
+        {
+            if (_marketSell == _marketBuy) return "nothing";
+            var sold = Mathf.Min(_marketAmount, _game.World.Player(Human).Res[_marketSell]);
+            var got = _game.Trade(b, _marketSell, _marketBuy, _marketAmount);
+            if (got <= 0) return "nothing";
+            Notify?.Invoke($"Sold {sold} {ResName(_marketSell)} for {got} {ResName(_marketBuy)}");
+            return "traded " + got;
+        }
+
+        private string ScriptMarketClick(Unit b, string action, bool shift)
+        {
+            var rest = action.Substring(7);   // after "market."
+            var dot = rest.IndexOf('.');
+            var verb = dot < 0 ? rest : rest.Substring(0, dot);
+            var arg = dot < 0 ? "" : rest.Substring(dot + 1);
+            switch (verb)
+            {
+                case "sell":
+                    var sell = MarketResource(arg);
+                    if (sell == 0) return "bad resource";
+                    _marketSell = sell;
+                    return "sell " + ResName(sell);
+                case "buy":
+                    var buy = MarketResource(arg);
+                    if (buy == 0) return "bad resource";
+                    _marketBuy = buy;
+                    return "buy " + ResName(buy);
+                case "add":
+                    if (!int.TryParse(arg, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var delta) || delta == 0) return "bad amount";
+                    MarketAmountClick(delta, shift);
+                    return "amount " + _marketAmount;
+                case "accept":
+                    return MarketAcceptClick(b);
+                case "clear":
+                    _marketAmount = 0;
+                    return "amount 0";
+                default:
+                    return "not in panel";
+            }
+        }
+
+        /// <summary>
+        /// Scripted runs (HUSSARS_AUTO clickpanel): the panel click action for a sid of the selected built building, with explicit modifiers.
+        /// Markets take <c>market.sell.&lt;res&gt;</c>, <c>market.buy.&lt;res&gt;</c>, <c>market.add.&lt;delta&gt;</c> (with :shift for x100),
+        /// <c>market.accept</c> and <c>market.clear</c>.
+        /// </summary>
         public string ScriptPanelClick(string sid, bool shift, bool ctrl, bool alt, bool right = false)
         {
             if (_game == null) return "no game";
             var buildings = _selected.Where(u => !u.Dead && u.Type.IsBuilding).ToList();
             if (buildings.Count != 1 || buildings.Count != _selected.Count) return "not single building";
             var b = buildings[0];
-            if (!b.Built || b.Type.BMarket) return "not in panel";
+            if (!b.Built) return "not in panel";
+            if (sid.StartsWith("market.", StringComparison.Ordinal))
+                return b.Type.BMarket ? (right ? "nothing" : ScriptMarketClick(b, sid, shift)) : "not in panel";
+            if (b.Type.BMarket) return "not in panel";
             var pl = _game.World.Player(Human);
             foreach (var slot in _game.Types.ProduceSlots(b.Type.Sid))
             {
@@ -275,7 +347,8 @@ namespace Hussars.Game
                 foreach (var up in _game.Types.UpgradesOf(b.Type.Sid))
                 {
                     if (up.Id != sid) continue;
-                    if (!pl.UpgradesEnabled.Contains(up.Id) || pl.UpgradesDone.Contains(up.Id)) return "not in panel";
+                    if (!pl.UpgradesEnabled.Contains(up.Id)) return "not in panel";
+                    if (up.Individual ? up.Level != b.UpgLevel + 2 : pl.UpgradesDone.Contains(up.Id)) return "not in panel";
                     return UpgradeClick(b, up.Id, right, shift, ctrl, alt);
                 }
             return "not in panel";
@@ -290,12 +363,16 @@ namespace Hussars.Game
             _num ??= new GUIStyle(_name) { fontSize = 13, alignment = TextAnchor.MiddleLeft };
             _numRight ??= new GUIStyle(_name) { fontSize = 13, alignment = TextAnchor.LowerRight };
             _tip ??= new GUIStyle(_name) { fontSize = 12, wordWrap = true, richText = true, alignment = TextAnchor.UpperLeft };
+            _marketLabel ??= new GUIStyle(_name) { fontSize = 14, alignment = TextAnchor.MiddleLeft };
+            _marketText ??= new GUIStyle(_name) { fontSize = 14, alignment = TextAnchor.MiddleCenter };
             var pl = _game.World.Player(Human);
 
             // the first selected thing is shown; more than one type shows the list instead
             var types = _selected.GroupBy(u => u.Type.Sid).ToList();
             var single = types.Count == 1;
             var lead = _selected[0];
+            var insideUnits = lead.Type.PeasantAbsorber > 0 ? _game.World.Units.Where(u => !u.Dead && u.Inside == lead).ToList() : new List<Unit>();
+            var market = single && buildings.Count == 1 && mobile.Count == 0 && lead.Built && lead.Type.BMarket;
             float top = Screen.height - 142f;
             var controlLeft = 209f;
 
@@ -395,34 +472,83 @@ namespace Hussars.Game
                 var b = lead;
                 if (b.Type.BMarket)
                 {
-                    // Market: sell row (top), buy row (below), amount and accept/clear (docs/ui/unitpanel.md "Market buy/sell rows").
-                    for (var i = 1; i <= 6; i++)
+                    // Market: sell grid columns 0-1 rows 0-2, buy grid columns 7-8, number buttons and accept/clear (showunitcontrol.inc 1031-1187).
+                    var world = _game.World;
+                    for (var i = 0; i < MarketResOrder.Length; i++)
                     {
-                        var r = i;
-                        Add($"Sell {ResName(r)}", 1, false, () => _marketSell = r, _icons.Resource(r, out var ic) ? ic : (UiIcons.Icon?)null, _marketSell == r ? "S" : "", 0,
-                            $"<color=#FFFFFF>Sell {ResName(r)}</color>");
+                        var res = MarketResOrder[i];
+                        var selected = _marketSell == res;
+                        At(i / 3, i % 3);
+                        buttons.Add(new PanelButton
+                        {
+                            Text = "Sell " + ResName(res),
+                            Alpha = 1f,
+                            Orange = selected ? 0.5f : 0f,
+                            Icon = _icons.Resource(res, out var ic) ? ic : (UiIcons.Icon?)null,
+                            Tip = $"<color=#FFFFFF>{ResName(res)}</color>\n<color=#ACACAC>Stock: {pl.Res[res]}</color>\n<color=#ACACAC>Sell price: {world.MarketSellCost(res).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)}</color>",
+                            Click = () => _marketSell = res,
+                        });
                     }
-                    for (var i = 1; i <= 6; i++)
+                    for (var i = 0; i < MarketResOrder.Length; i++)
                     {
-                        var r = i;
-                        Add($"Buy {ResName(r)}", 1, false, () => _marketBuy = r, _icons.Resource(r, out var ic) ? ic : (UiIcons.Icon?)null, _marketBuy == r ? "B" : "", 0,
-                            $"<color=#FFFFFF>Buy {ResName(r)}</color>");
+                        var res = MarketResOrder[i];
+                        var selected = _marketBuy == res;
+                        At(7 + i / 3, i % 3);
+                        buttons.Add(new PanelButton
+                        {
+                            Text = "Buy " + ResName(res),
+                            Alpha = 1f,
+                            Orange = selected ? 0.5f : 0f,
+                            Icon = _icons.Resource(res, out var ic) ? ic : (UiIcons.Icon?)null,
+                            Tip = $"<color=#FFFFFF>{ResName(res)}</color>\n<color=#ACACAC>Stock: {pl.Res[res]}</color>\n<color=#ACACAC>Buy price: {world.MarketBuyCost(res).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)}</color>",
+                            Click = () => _marketBuy = res,
+                        });
                     }
-                    void Amount(string icon, int delta)
+                    for (var i = 0; i < MarketNumValues.Length; i++)
                     {
-                        var tip = delta > 0 ? $"+{delta}" : delta.ToString();
-                        _icons.TryGet("icons.market.num." + tip, out var amtIcon);
-                        Add(tip, 1, false, () => _marketAmount = Mathf.Clamp(_marketAmount + delta, 0, 100000), amtIcon.Texture != null ? amtIcon : (UiIcons.Icon?)null, "", 0, $"<color=#FFFFFF>Amount {_marketAmount} ({tip})</color>");
+                        var delta = MarketNumValues[i];
+                        var label = delta > 0 ? $"+{delta}" : delta.ToString();
+                        _icons.TryGet("icons.market.num." + label, out var numIcon);
+                        var template = _game.Types.Text("gui", delta > 0 ? "control.btn.market.plusres" : "control.btn.market.minusres",
+                            delta > 0 ? "+%amount% units of resource" : "-%amount% units of resource");
+                        var hint = template.Replace("%amount%", Math.Abs(delta).ToString(System.Globalization.CultureInfo.InvariantCulture));
+                        if (delta > 0 && !hint.StartsWith("+", StringComparison.Ordinal)) hint = "+" + hint;
+                        if (delta < 0 && !hint.StartsWith("-", StringComparison.Ordinal)) hint = "-" + hint;
+                        var cell = MarketNumCells[i];
+                        At(cell.X, cell.Y);
+                        buttons.Add(new PanelButton
+                        {
+                            Text = label,
+                            Alpha = 1f,
+                            Icon = numIcon.Texture != null ? numIcon : (UiIcons.Icon?)null,
+                            Tip = $"<color=#FFFFFF>{hint}</color>\n<color=#ACACAC>Shift: ×100</color>",
+                            ClickMod = (right, shift, ctrl, alt) => { if (right) return "nothing"; MarketAmountClick(delta, shift); return "amount " + _marketAmount; },
+                        });
                     }
-                    Amount("10", 10); Amount("100", 100); Amount("-10", -10); Amount("-100", -100);
-                    var sellable = _marketSell != _marketBuy && _marketAmount > 0 && pl.Res[_marketSell] >= _marketAmount;
-                    var got = _game.World.MarketCalculateBuyAmount(_marketSell, _marketBuy, _marketAmount);
+                    var canTrade = _marketSell != _marketBuy;
+                    var got = canTrade ? world.MarketCalculateBuyAmount(_marketSell, _marketBuy, _marketAmount) : 0;
                     _icons.TryGet("icons.market.accept", out var acceptIcon);
                     _icons.TryGet("icons.market.clear", out var clearIcon);
-                    Add("Exchange", sellable ? 1 : 0.3f, false, () => { if (sellable) _game.Trade(b, _marketSell, _marketBuy, _marketAmount); }, acceptIcon.Texture != null ? acceptIcon : (UiIcons.Icon?)null,
-                        got > 0 ? got.ToString() : "", 0,
-                        $"<color=#FFFFFF>Sell {_marketAmount} {ResName(_marketSell)} -> {got} {ResName(_marketBuy)}</color>\n<color=#ACACAC>Exchange Resources</color>");
-                    Add("Clear", 1, false, () => _marketAmount = 0, clearIcon.Texture != null ? clearIcon : (UiIcons.Icon?)null, "", 0, "<color=#FFFFFF>Clear amount</color>");
+                    var acceptHint = _game.Types.Text("gui", "control.btn.market.accept", "Exchange Resources");
+                    var clearHint = _game.Types.Text("gui", "control.btn.market.clear", "Cancel the Deal");
+                    At(4, 0);
+                    buttons.Add(new PanelButton
+                    {
+                        Text = acceptHint,
+                        Alpha = canTrade ? 1f : 0.3f,
+                        Icon = acceptIcon.Texture != null ? acceptIcon : (UiIcons.Icon?)null,
+                        Tip = $"<color=#FFFFFF>{acceptHint}</color>\n<color=#ACACAC>Sell {_marketAmount} {ResName(_marketSell)} -> {got} {ResName(_marketBuy)}</color>",
+                        Click = () => MarketAcceptClick(b),
+                    });
+                    At(4, 2);
+                    buttons.Add(new PanelButton
+                    {
+                        Text = clearHint,
+                        Alpha = 1f,
+                        Icon = clearIcon.Texture != null ? clearIcon : (UiIcons.Icon?)null,
+                        Tip = $"<color=#FFFFFF>{clearHint}</color>",
+                        Click = () => _marketAmount = 0,
+                    });
                 }
                 else
                 {
@@ -455,7 +581,8 @@ namespace Hussars.Game
                     if (pl.Upgrades != null)
                         foreach (var up in _game.Types.UpgradesOf(b.Type.Sid))
                         {
-                            if (!pl.UpgradesEnabled.Contains(up.Id) || pl.UpgradesDone.Contains(up.Id)) continue;
+                            if (!pl.UpgradesEnabled.Contains(up.Id)) continue;
+                            if (up.Individual ? up.Level != b.UpgLevel + 2 : pl.UpgradesDone.Contains(up.Id)) continue;
                             var id = up.Id;
                             var reqsOk = UpgradeRequirementsMet(b, up);
                             var active = b.ResearchHead == id;
@@ -488,6 +615,24 @@ namespace Hussars.Game
                         Add(peasantHint, idle > 0 ? 1 : 0.3f, false, () => SelectIdlePeasants(), ControlIcon("idlepeasants"), idle > 0 ? idle.ToString() : "", 0, "<color=#FFFFFF>" + peasantHint + "</color>");
                         At(3, 0);
                         Add(mineHint, 0.3f, false, () => { }, ControlIcon("idlemines"), "", 0, "<color=#FFFFFF>" + mineHint + "</color>");
+                    }
+                    if (b.Type.PeasantAbsorber > 0)
+                    {
+                        // inside icons on the control side (showunitcontrol.inc 903-928); no mine-exit order in the sim yet, so clicks are no-ops
+                        var i = 0;
+                        foreach (var g in insideUnits.GroupBy(u => u.Type.Sid))
+                        {
+                            var name = _game.Types.DisplayName(g.Key);
+                            At(i++, 0);
+                            buttons.Add(new PanelButton
+                            {
+                                Text = name,
+                                Alpha = 1f,
+                                Icon = _icons.Unit(g.Key, out var ic) ? ic : (UiIcons.Icon?)null,
+                                Corner = g.Count().ToString(),
+                                Tip = "<color=#FFFFFF>" + name + "</color>",
+                            });
+                        }
                     }
                 }
             }
@@ -553,6 +698,28 @@ namespace Hussars.Game
                 }
                 if (!lead.Type.IsBuilding || lead.Built) DrawStats(lead, top);
                 else GUI.Label(new Rect(75, top + 14, 130, 24), $"Building {(int)(lead.BuildProgress * 100)}%", _name);
+                if (lead.Type.PeasantAbsorber > 0)
+                {
+                    // mine info (showunitcontrol.inc 855-928): resource name, inside count and capacity, serif12 brown wrapped
+                    var lines = new List<string>();
+                    var sid = lead.Type.Sid;
+                    var res = sid.EndsWith("gol", StringComparison.Ordinal) ? 4 : sid.EndsWith("iro", StringComparison.Ordinal) ? 5 : sid.EndsWith("coa", StringComparison.Ordinal) ? 6 : 0;
+                    if (res > 0) lines.Add(ResName(res));
+                    lines.Add(_game.Types.Text("gui", "unitpanel.info.inside", "Inside") + ": " + lead.InsideCount);
+                    var cap = lead.AddAbsorber > 0 ? lead.Type.PeasantAbsorber + "+" + lead.AddAbsorber : lead.Type.PeasantAbsorber.ToString();
+                    lines.Add(_game.Types.Text("gui", "unitpanel.info.maxinside", "Max. Inside") + ": " + cap);
+                    GUI.Label(new Rect(8, top + 78, 200, 58), string.Join("\n", lines), _tip);
+                }
+            }
+            if (market)
+            {
+                // Supply above the sell grid (column 0), Demand above the buy grid (column 7); amount and buy preview in the free middle row cells
+                Text(new Rect(controlLeft + 12, top - 22, 100, 20), _game.Types.Text("gui", "control.market.offer", "Supply"), _marketLabel);
+                Text(new Rect(controlLeft + 12 + 7 * 46, top - 22, 100, 20), _game.Types.Text("gui", "control.market.demand", "Demand"), _marketLabel);
+                Text(new Rect(controlLeft + 12 + 2 * 46, top + 2 + 47, 92, 46), _marketAmount.ToString(), _marketText);
+                if (_marketSell != _marketBuy)
+                    Text(new Rect(controlLeft + 12 + 5 * 46, top + 2 + 47, 92, 46),
+                        _game.World.MarketCalculateBuyAmount(_marketSell, _marketBuy, _marketAmount).ToString(), _marketText);
             }
 
             var tip = "";
@@ -565,6 +732,7 @@ namespace Hussars.Game
                 var r = new Rect(controlLeft + 12 + cellX * 46, top + 2 + cellY * 47, 46, 46);
                 if (btn.Icon.HasValue) UiIcons.Draw(r, btn.Icon.Value, btn.Alpha);
                 else Rectangle(r, Brown, 1);
+                if (btn.Orange > 0) { var old = GUI.color; GUI.color = new Color(1f, 0.55f, 0.1f, btn.Orange); GUI.DrawTexture(r, _white); GUI.color = old; }
                 if (btn.Mask > 0) { var old = GUI.color; GUI.color = new Color(0, 0, 0, btn.Mask); GUI.DrawTexture(r, _white); GUI.color = old; }
                 if (btn.Mask2 > 0) { var old = GUI.color; GUI.color = new Color(0, 0, 0, btn.Mask2); GUI.DrawTexture(r, _white); GUI.color = old; }
                 if (btn.Corner.Length > 0)

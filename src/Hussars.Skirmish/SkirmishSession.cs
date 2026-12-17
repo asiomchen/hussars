@@ -192,11 +192,16 @@ namespace Hussars.Skirmish
     /// <summary>Result of a building placement check: snapped position, validity and the reason when invalid (docs/behavior/buildings.md).</summary>
     public readonly struct PlacementCheck
     {
-        public PlacementCheck(bool valid, float x, float z, string reason) { Valid = valid; X = x; Z = z; Reason = reason; }
+        public PlacementCheck(bool valid, float x, float z, string reason, UnitType? placedType = null)
+        {
+            Valid = valid; X = x; Z = z; Reason = reason; PlacedType = placedType;
+        }
         public bool Valid { get; }
         public float X { get; }
         public float Z { get; }
         public string Reason { get; }
+        /// <summary>The type to build at the valid spot: a mine icon resolves to the deposit's type (eurgol/euriro/eurcoa), otherwise the requested type.</summary>
+        public UnitType? PlacedType { get; }
     }
 
     /// <summary>
@@ -482,20 +487,45 @@ namespace Hussars.Skirmish
             : type.Sid.EndsWith("iro", StringComparison.Ordinal) ? PlayerState.Iron
             : type.Sid.EndsWith("coa", StringComparison.Ordinal) ? PlayerState.Coal : 0;
 
-        /// <summary>Half-tile grid snap (+0.25), or the nearest matching ore deposit within 1.5 tiles for a mine.</summary>
-        public (float X, float Z) SnapPlacement(UnitType type, float x, float z)
+        /// <summary>
+        /// The single peasant-panel mine icon <c>eurgol</c> stands for all three mines: the original calls
+        /// <c>_unit_FindMinePositionAndType</c> over gold/iron/coal and builds eurgol/euriro/eurcoa from the deposit
+        /// (country.script:2944-2946 comments out the iron/coal icons; onmousedown.inc:213-234). Explicit euriro/eurcoa
+        /// requests still match only their own ore.
+        /// </summary>
+        private static bool IsCommonMineIcon(UnitType type) => type.Sid == "eurgol";
+
+        /// <summary>The nearest ore deposit within 1.5 tiles of the cursor: any ore for the common eurgol icon, else the matching ore.</summary>
+        private OreSpot? NearestOre(UnitType type, float x, float z)
         {
             var ore = MineResource(type);
-            if (ore != 0)
+            if (ore == 0) return null;
+            var any = IsCommonMineIcon(type);
+            OreSpot? best = null;
+            var bestD = 1.5f * 1.5f;
+            foreach (var o in _ores)
             {
-                OreSpot? best = null;
-                var bestD = 1.5f * 1.5f;
-                foreach (var o in _ores)
-                {
-                    if (o.Type != ore) continue;
-                    float dx = o.X - x, dz = o.Z - z, d = dx * dx + dz * dz;
-                    if (d <= bestD) { bestD = d; best = o; }
-                }
+                if (!any && o.Type != ore) continue;
+                float dx = o.X - x, dz = o.Z - z, d = dx * dx + dz * dz;
+                if (d <= bestD) { bestD = d; best = o; }
+            }
+            return best;
+        }
+
+        /// <summary>The mine type to build for a deposit: the requested type when its ore matches, else eurgol/euriro/eurcoa.</summary>
+        private UnitType MineTypeFor(UnitType requested, int ore)
+        {
+            if (MineResource(requested) == ore) return requested;
+            var sid = ore == PlayerState.Iron ? "euriro" : ore == PlayerState.Coal ? "eurcoa" : "eurgol";
+            return Types.Has(sid) ? Types.Get(sid) : requested;
+        }
+
+        /// <summary>Half-tile grid snap (+0.25), or the nearest ore deposit within 1.5 tiles for a mine (any ore for eurgol).</summary>
+        public (float X, float Z) SnapPlacement(UnitType type, float x, float z)
+        {
+            if (MineResource(type) != 0)
+            {
+                var best = NearestOre(type, x, z);
                 if (best != null) return (best.X, best.Z);
             }
             return ((float)Math.Floor(x * 2) * 0.5f + 0.25f, (float)Math.Floor(z * 2) * 0.5f + 0.25f);
@@ -515,8 +545,15 @@ namespace Hussars.Skirmish
         {
             if (!type.IsBuilding) return new PlacementCheck(false, x, z, "not a building");
             var (sx, sz) = SnapPlacement(type, x, z);
+            if (MineResource(type) != 0)
+            {
+                // no deposit within 1.5 of the raw cursor: refuse without letting the grid snap re-test from the snapped point
+                var ore = NearestOre(type, x, z);
+                if (ore == null) return new PlacementCheck(false, sx, sz, "needs a mine deposit");
+                return CheckAt(MineTypeFor(type, ore.Type), ore.X, ore.Z);
+            }
             var here = CheckAt(type, sx, sz);
-            if (here.Valid || MineResource(type) != 0) return here;
+            if (here.Valid) return here;
             // _misc_GetAdjustedBuildingPos: when the snapped spot is no good, the 24 spots within a tile are tried in the script's order
             // (a mine is not adjusted: it sits on its deposit or nowhere); when none fits, the ghost stays under the cursor, unsnapped.
             foreach (var (dx, dz) in AdjustOffsets)
@@ -566,7 +603,9 @@ namespace Hussars.Skirmish
                 if (h > maxH) maxH = h;
                 foreach (var r in nearResources)
                 {
-                    var dist = r.IsField ? 1.0f : r.Type == PlayerState.Stone ? 0.95f : 0f;
+                    // _misc_CanPlaceBuilding envRad: normal buildings 0.5 (stone 0.95, field 1.0), mines 0 (stone 0.45, field 0.5); mineRad -1 ignores ore nodes
+                    var envRad = MineResource(type) != 0 ? 0f : 0.5f;
+                    var dist = r.IsField ? envRad + 0.5f : r.Type == PlayerState.Stone ? envRad + 0.45f : 0f;
                     if (dist > 0 && Math.Abs(r.X - cx) < dist && Math.Abs(r.Z - cz) < dist)
                         return new PlacementCheck(false, sx, sz, r.IsField ? "too close to a field" : "too close to stone");
                 }
@@ -586,7 +625,7 @@ namespace Hussars.Skirmish
             // _misc_CanPlaceBuilding: a port (usage 19) must pass _misc_GetPortResourcePoint: water within 11 tiles with room for a ship hull
             if (type.Usage == Naval.UsagePort && (grid == null || !Naval.TryPortDock(grid, sx, sz, out _, out _)))
                 return new PlacementCheck(false, sx, sz, "needs open water nearby for ships");
-            return new PlacementCheck(true, sx, sz, "");
+            return new PlacementCheck(true, sx, sz, "", type);
         }
 
         /// <summary>Marks a foundation where the click is (snapped and validated) and sends the selected peasants to build it; null when invalid or unaffordable.</summary>
@@ -598,10 +637,11 @@ namespace Hussars.Skirmish
             Record('B', crew, sid + "|" + F(x) + "|" + F(z) + "|" + (queue ? 1 : 0));
             builders = crew;
             var check = CheckPlacement(type, x, z);
-            if (!check.Valid) return null;
-            var site = World.Found(type, Human, check.X, check.Z);
+            if (!check.Valid || check.PlacedType == null) return null;
+            var placed = check.PlacedType;
+            var site = World.Found(placed, Human, check.X, check.Z);
             if (site == null) return null;
-            World.ClearWood(type, check.X, check.Z);
+            World.ClearWood(placed, check.X, check.Z);
             foreach (var u in Mine(builders).Where(u => u.Type.Usage == UnitType.UsagePeasant)) World.OrderBuild(u, site, queue);
             return site;
         }

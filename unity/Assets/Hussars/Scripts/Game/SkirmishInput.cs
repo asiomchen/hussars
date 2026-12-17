@@ -752,11 +752,12 @@ namespace Hussars.Game
             if (_placing == null || !Ground(pixel, out var x, out var z)) return;
             var check = _game.CheckPlacement(_placing, x, z);
             if (!check.Valid) return;   // OnGUI shows GhostReason at the cursor
+            var type = check.PlacedType ?? _placing;   // eurgol resolves to the nearest deposit's mine type (eurgol/euriro/eurcoa)
             var pl = _game.World.Player(Human);
-            var cost = _game.World.Cost(_placing, Human);
+            var cost = _game.World.Cost(type, Human);
             if (!pl.CanPay(cost)) { NotEnoughResources(cost, pl); return; }
             var peasants = _selected.Where(u => u.Type.Usage == UnitType.UsagePeasant).ToList();
-            var site = _game.Build(_placing.Sid, check.X, check.Z, peasants);
+            var site = _game.Build(type.Sid, check.X, check.Z, peasants);
             if (site != null) Audio?.PlayAck(peasants.Count > 0 ? peasants[0].Type : site.Type);
             if (site != null && !keep) _placing = null;
         }
