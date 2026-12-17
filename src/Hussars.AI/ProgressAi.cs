@@ -34,7 +34,7 @@ namespace Hussars.AI
             pl.IsAi = true;
             pl.Difficulty = (int)difficulty;
             _economy = new EconomyAi(world, player, start, nation, ores, difficulty, startResources, waterMap, seed);
-            _war = new WarAi(world, player, start, nation, formations);
+            _war = new WarAi(world, player, start, nation, formations, seed);
         }
 
         public int Player { get; }

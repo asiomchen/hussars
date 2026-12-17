@@ -160,16 +160,16 @@ One person, part-time, with AI coding help. Each phase has an exit check.
 | P2 3D formats | Done: all four test models animate in Unity |
 | P3 Rendering | Features in; exit (10,000 units at 60 fps on a MacBook Air) not yet measured on an Air |
 | P4 Map generator | Ported, desert included; the 14 `maps.csv` rows still wait for the original's map saves |
-| P5 Simulation core | Done, and grown since: towers fire, repair, priests heal, capture, market with price drift, artillery direct hits on buildings, buildings and trees block paths, population cap, peace time, teams. Missing: walls and gates, fire, garrisons, mercenaries, ports, ferries, fishing |
+| P5 Simulation core | Done, and grown since: towers fire, repair, priests heal, capture, market with price drift, artillery direct hits on buildings, buildings and trees block paths, population cap, peace time, teams, walls/gates, ports and ship production, ferry boarding/landing and fishing. Missing: fire, garrisons, mercenaries, water squads |
 | P6 Parity on Windows | `parity-run`: 64 rows inside tolerance, 1 outside (`c_pike_mirror` hp of side B: ours 2693, original 502, over 10 seeds; the 3-seed test passes); 4 combat/timing rows and all 14 map rows unmeasured. The long tail moves into the iteration loops below |
 | Rough skirmish (R1) | Every step built (bridge, input, HUD, victory, AI port) and a Windows player builds; the exit (a 20-minute game played to victory) has not been shown |
-| Make it a game (R2) | Mostly done, launcher included (`launcher-plan.md`); walls/gates are in (2026-12-16) and ports/ship production/sailing are in (2026-12-17, `PortNavalTests`, visual checks in `build/references/hussars-phase3b-2026-12-17/`); open: ferry boarding/landings and fishing; sound, health bars, order markers, income deltas, missing order types and end-game statistics are in |
+| Make it a game (R2) | Mostly done, launcher included (`launcher-plan.md`); walls/gates are in (2026-12-16), ports/ships (2026-12-17, `PortNavalTests`), ferries boarding/landing and fishing (2026-12-17, `FerryFishingTests`, visual checks in `build/references/hussars-phase3b-2026-12-17/` and `hussars-phase3b2-2026-12-17/`); open: water squads; sound, health bars, order markers, income deltas, missing order types and end-game statistics are in |
 | World feel (R3) | M2 fog and M3 placement mostly done; M1 visuals (look pass: ground/foliage) and M4 HUD art/fonts progressing (checkboxes below) |
 | P7 | Mostly covered by R1/R2; open: playing a game through; sound, order types and end-game statistics are in |
-| P8 AI | `ProgressAi` port: economy/build order, towers, trade, unit grades, strategy flags and war AI (refill, escorts, squads, endgame targets) in; still missing defenders/aggressors, topology zones, naval AI/ships |
+| P8 AI | `ProgressAi` port: economy/build order, towers, trade, unit grades, strategy flags, defenders/guards/5-unit raid and war AI (refill, escorts, squads, endgame targets, land-reachability target filtering) in; still missing diversions/sabotage, topology zones, naval AI/ships |
 | P9, P10 | Not started |
 
-**Health (2026-12-16, after N0):** `dotnet test Hussars.slnx` was 234 pass, 1 skipped (map statistics), 0 fail at N0; after the latest N2/N3/Phase 3A/3B-1 batches it is 331 pass, 1 skipped, 0 fail. The AI checksums below changed with the AI batches. Headless, seeds 1 to 3 at N0 (no crash, checksums repeat):
+**Health (2026-12-16, after N0):** `dotnet test Hussars.slnx` was 234 pass, 1 skipped (map statistics), 0 fail at N0; after the latest N2/N3/Phase 3A/3B-1/3B-2 batches it is 347 pass, 1 skipped, 0 fail. The AI checksums below changed with the AI batches. Headless, seeds 1 to 3 at N0 (no crash, checksums repeat):
 - `--ai 2 --minutes 20` (England): 12 to 17 buildings and 40 to 113 soldiers a bot; food gathered about 180k a bot by 20 minutes (still the overproduction question). Seed 1 checksum `9eb38adae040d7b4`, unchanged by N0.
 - `--ai 4 --nations eng,rus,fra,random --teams 1,1,2,2 --minutes 10`: `random` gives `rus`, `ukr`, `swi` on seeds 1 to 3; every bot trains 18 to 41 soldiers; no one is eliminated.
 - Every playable nation against England, 10 minutes: every nation trains soldiers. Weakest Spain (12 to 22) and England itself (18 to 36); Poland (142 to 152), Scotland (103 to 112) and Portugal (58 to 104) far ahead of the rest (40 to 90), a balance question for N2.
@@ -214,7 +214,7 @@ R1's parts are built but its exit was never shown, and the audit's blocker "a sk
 - [x] End-game box with the original statistics and score (`ui/endgame.md`). Original win/lose paper box, Esc -> Statistics, Backspace -> spectator, Game Menu Statistics entry; `ObjProp.score` imported and tracked (spawn/capture/loss/kill), 5 s population/score samples, spend/market/produced/lost stats and the three-page Statistics flow: Population and upgrades graph, Score Dynamics graph, Statistics tables, Prev/Next, upgrade completion timestamps (`EndGameScreen`, `EndGameTests`, `HUSSARS_END_PAGE` screenshot hook). Visual check under `build/references/hussars-endgame-2026-12-16/` (dialog/stats/spectator) and `hussars-wave2-2026-12-16/` (pages 0/1/2). Shortcut: upgrade markers are labelled cells not icons, no replay/save-replay buttons.
 - Exit: a game played in the player has sound and the original's in-world feedback.
 
-**N4 — Next Windows visit (when about ten questions are open).** The 14 `maps.csv` rows, `c_pike_line` and `c_pike_hold`, `v_mortar_building`, walk speeds for the other unit families, the original AI's timeline (peasants, fields, soldiers and buildings at 5, 10 and 20 minutes) for N2, and the movement start delay and arrival block.
+**N4 — Next Windows visit (when about ten questions are open).** Checklist and empty results tables: [n4-notes.md](n4-notes.md). Open: the 14 `maps.csv` rows, `c_pike_line` and `c_pike_hold`, `v_mortar_building`, the original AI's timeline (peasants, fields, soldiers and buildings at 5, 10 and 20 minutes) for N2, and the movement start delay and arrival block. Walk speed: the five plan rows (`walk_pikeman`, `walk_peasant`, `walk_cuirassier`, `walk_hussar`, `walk_cannon`) are already recorded in `tests/parity/timing.csv` (`p6-notes.md` "pikeman only" is stale); only optional distinct-step families (swordsman, mortar, multicannon, other ships) remain listed in the checklist. Also listed there: the difficulty-gate/famine/rebellion questions and AI log checks (section 7).
 
 After N1–N3, the plan continues with the iteration loops below, then walls and gates, ports and naval (P9).
 
@@ -425,7 +425,7 @@ Random maps (`maps.csv`, one run a setting):
 **Exit:** the AI completes land **and** island games, with at least one landing per island game.
 
 ### P9 — Naval and depth (2–3 months)
-- [ ] All ships, naval formations, shore bombardment; walls/gates are in (2026-12-16), ports and basic ship production/sailing are in (2026-12-17), towers are in the AI/player build path; ferry boarding/landings and fishing next; mercenaries; all 24 nations; DLC.
+- [ ] All ships, naval formations, shore bombardment; walls/gates are in (2026-12-16), ports, ship production/sailing (2026-12-17) and ferry boarding/landing/fishing (2026-12-17) are in, towers are in the AI/player build path; water squads and naval AI/landings next; mercenaries; all 24 nations; DLC.
 
 ### P10 — v1 release: single player (1 month)
 - [ ] Signed and notarized `.app` (Apple Developer account, $99/yr); first-run import flow; re-import after game updates.

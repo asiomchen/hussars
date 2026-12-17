@@ -40,6 +40,9 @@ namespace Hussars.Sim
         private readonly List<long> _staleFields = new List<long>();
         private readonly int _maxFields;
         private long _fieldClock;
+        private int _version;
+        private readonly Dictionary<int, int[]> _components = new Dictionary<int, int[]>();
+        private readonly Dictionary<int, int> _componentVersion = new Dictionary<int, int>();
 
         /// <param name="blocked">Row-major by z: index cz * width + cx, cell (0,0) at world (-width/4, -height/4).</param>
         public PathGrid(int width, int height, bool[] blocked)
@@ -214,6 +217,7 @@ namespace Hussars.Sim
         /// </summary>
         private void BlockChanged(int cell, bool added, int? gatePassSide = null)
         {
+            _version++;
             int cx = cell % Width, cz = cell / Width;
             _staleFields.Clear();
             foreach (var pair in _fields)
@@ -233,6 +237,59 @@ namespace Hussars.Sim
                 if (added && search.Cost[cell] != Unreachable) search.Cost[cell] = Unreachable;
             }
             foreach (var goal in _staleFields) _fields.Remove(goal);
+        }
+
+        /// <summary>
+        /// Connected passable regions for <paramref name="side"/> (8 neighbours, no corner cutting, as in the field search),
+        /// rebuilt lazily after a dynamic block or gate change. Lets reachability checks avoid building a full field per candidate.
+        /// </summary>
+        private void EnsureComponents(int side)
+        {
+            if (_componentVersion.TryGetValue(side, out var version) && version == _version) return;
+            var labels = new int[_blocked.Length];
+            var stack = new int[_blocked.Length];
+            var label = 0;
+            for (var start = 0; start < labels.Length; start++)
+            {
+                if (labels[start] != 0 || BlockedCell(start, side)) continue;
+                label++;
+                var top = 0;
+                stack[top++] = start;
+                labels[start] = label;
+                while (top > 0)
+                {
+                    var cell = stack[--top];
+                    int cx = cell % Width, cz = cell / Width;
+                    foreach (var (dx, dz, _) in Neighbours)
+                    {
+                        int nx = cx + dx, nz = cz + dz;
+                        if (nx < 0 || nz < 0 || nx >= Width || nz >= Height) continue;
+                        var n = nz * Width + nx;
+                        if (labels[n] != 0 || BlockedCell(n, side)) continue;
+                        if (dx != 0 && dz != 0 && (BlockedCell(cz * Width + nx, side) || BlockedCell(nz * Width + cx, side))) continue;
+                        labels[n] = label;
+                        stack[top++] = n;
+                    }
+                }
+            }
+            _components[side] = labels;
+            _componentVersion[side] = _version;
+        }
+
+        /// <summary>Connected passable region label of <paramref name="cell"/> for <paramref name="side"/>; 0 when blocked or outside the grid.</summary>
+        public int ComponentOf(int cell, int side)
+        {
+            EnsureComponents(side);
+            var labels = _components[side];
+            return cell < 0 || cell >= labels.Length ? 0 : labels[cell];
+        }
+
+        /// <summary>Whether two cells are passable and in the same connected region for <paramref name="side"/>.</summary>
+        public bool SameComponent(int a, int b, int side)
+        {
+            EnsureComponents(side);
+            var labels = _components[side];
+            return a >= 0 && b >= 0 && a < labels.Length && b < labels.Length && labels[a] != 0 && labels[a] == labels[b];
         }
 
         /// <summary>Outside the map counts as blocked; includes stamped buildings, trees and stones, and gates of any side.</summary>

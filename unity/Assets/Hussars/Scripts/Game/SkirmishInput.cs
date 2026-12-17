@@ -196,7 +196,7 @@ namespace Hussars.Game
         public void SelectType(string sid)
         {
             _selected.Clear();
-            _selected.AddRange(_game.World.Units.Where(u => u.Player == Human && !u.Dead && u.Type.Sid == sid));
+            _selected.AddRange(_game.World.Units.Where(u => u.Player == Human && !u.Dead && u.Inside == null && u.Type.Sid == sid));
             if (_selected.Count > 0) Audio?.PlayAck(_selected[0].Type);
         }
 
@@ -217,7 +217,7 @@ namespace Hussars.Game
             var bestD = float.MaxValue;
             foreach (var u in _game.World.Units)
             {
-                if (u.Dead || !test(u)) continue;
+                if (u.Dead || u.Inside != null || !test(u)) continue;
                 if (u.Type.IsBuilding && BuildingScreenRect(u) is Rect box)
                 {
                     // the whole building on screen picks it; nearer its centre wins between overlapping ones
@@ -448,6 +448,23 @@ namespace Hussars.Game
             }
         }
 
+        /// <summary>Scripted runs: centre the camera on the current selection (the Space action).</summary>
+        public void CenterOnSelection()
+        {
+            var rig = GetComponent<RtsCameraController>();
+            if (rig != null && _selected.Count > 0) CentreOn(rig, _selected);
+        }
+
+        /// <summary>Scripted runs: centre the camera on a world point (HUSSARS_AUTO center).</summary>
+        public void CenterOnPoint(float x, float z)
+        {
+            var rig = GetComponent<RtsCameraController>();
+            if (rig == null) return;
+            var model = rig.Model;
+            model.X = model.TargetX = Mathf.Clamp(x, model.S.MinX, model.S.MaxX);
+            model.Z = model.TargetZ = Mathf.Clamp(z, model.S.MinZ, model.S.MaxZ);
+        }
+
         private static void CentreOn(RtsCameraController rig, List<Unit> units)
         {
             var model = rig.Model;
@@ -517,7 +534,40 @@ namespace Hussars.Game
                 if (!own.Built || own.Hp < own.Type.MaxHp) { _game.Help(peasants, own, queue); return; }
                 if (own.Type.Usage == 7) { _game.Enter(peasants, own, queue); return; }   // gc_obj_usage_mine
             }
+            // ferries: right-click a friendly transport with land units selected to board; with no room/range, walk them to its shore
+            var land = mobile.Where(u => !u.Type.Water && u.Player == Human && !u.Dead).ToList();
+            var ownFerry = Pick(pixel, u => u.Player == Human && !u.Dead && Naval.IsTransport(u.Type));
+            if (ownFerry != null && land.Count > 0)
+            {
+                var boarded = _game.World.BoardUnits(ownFerry, land);
+                if (boarded > 0)
+                {
+                    if (_game.World.FindLandingSpot(ownFerry, out var lx, out var lz)) Marker(lx, lz, false);
+                    Audio?.PlayAck(land[0].Type);
+                    return;
+                }
+                if (_game.World.FindLandingSpot(ownFerry, out var sx, out var sz))
+                {
+                    _game.Move(land, sx, sz, false, queue);
+                    Audio?.PlayAck(land[0].Type);
+                    Marker(sx, sz, false);
+                    return;
+                }
+            }
             if (!Ground(pixel, out var x, out var z)) return;
+            // ferries: right-click a shore with a loaded transport selected to unload there
+            var ferries = mobile.Where(u => u.Player == Human && !u.Dead && Naval.IsTransport(u.Type)).ToList();
+            if (ferries.Count > 0)
+            {
+                var unloaded = false;
+                foreach (var ferry in ferries) if (_game.World.Unload(ferry, x, z)) unloaded = true;
+                if (unloaded)
+                {
+                    Audio?.PlayAck(ferries[0].Type);
+                    Marker(x, z, false);
+                    return;
+                }
+            }
             if (peasants.Count > 0)
             {
                 ResourceNode? node = null;

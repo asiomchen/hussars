@@ -391,7 +391,7 @@ namespace Hussars.Game
             _minimap.UnitColours.Clear();
             foreach (var u in _game.World.Units)
             {
-                if (u.Dead) continue;
+                if (u.Dead || u.Inside != null) continue;
                 if (!_game.World.AreAllies(u.Player, _game.Human) && _fog != null && !_fog.IsVisibleAt(u.X, u.Z)) continue;
                 _minimap.Units.Add(new Vector3(u.X, 0, u.Z));
                 var pc = ColourOf(u.Player);
@@ -404,6 +404,16 @@ namespace Hussars.Game
             var map = _game.Map.Terrain;
             foreach (var u in _game.World.Units)
             {
+                // passengers inside a ferry or mine are off the map; hide them until they come out
+                if (u.Inside != null)
+                {
+                    if (_visuals.TryGetValue(u, out var insideVisual))
+                    {
+                        foreach (var e in insideVisual.Entities) _em.DestroyEntity(e);
+                        _visuals.Remove(u);
+                    }
+                    continue;
+                }
                 // enemies under fog are not drawn (and come back when sight reaches them again)
                 if (!_game.World.AreAllies(u.Player, _game.Human) && _fog != null && !_fog.IsVisibleAt(u.X, u.Z))
                 {
@@ -703,7 +713,7 @@ namespace Hussars.Game
             _wasMode = _input != null && _input.HasOrderMode;
         }
 
-        // scripted runs: HUSSARS_AUTO="<seconds after the game started>:<op>;..." with op gather | move=<dx>,<dz> (all own peasants, from the start) | menu | savemenu | loadmenu | save=<name> | load | exit | surrender | build=<sid|cen|mill|house|wall|gate|port> | built=<sid|wall|gate|port> (finished building, debug) | ghost=<sid|wall|gate|port> (placement ghost fixed at a valid spot) | select=<sid|cen|mill|house|wall|gate|port> | trainship=<sid> (queue a ship at a built port) | spawnship=<sid> (finished ship on water at the port) | spawnenemyship=<sid> (enemy ship near your ships, attacked) | sailship[=<distance>|=<dx>,<dz>] (move your ships along their heading or relative to the first one) | shot=<file>
+        // scripted runs: HUSSARS_AUTO="<seconds after the game started>:<op>;..." with op gather | move=<dx>,<dz> (all own peasants, from the start) | menu | savemenu | loadmenu | save=<name> | load | exit | surrender | build=<sid|cen|mill|house|wall|gate|port> | built=<sid|wall|gate|port> (finished building, debug) | ghost=<sid|wall|gate|port> (placement ghost fixed at a valid spot) | select=<sid|cen|mill|house|wall|gate|port> | trainship=<sid> (queue a ship at a built port) | spawnship=<sid> (finished ship on water at the port) | spawnenemyship=<sid> (enemy ship near your ships, attacked) | sailship[=<distance>|=<dx>,<dz>] (move your ships along their heading or relative to the first one) | shoreferry (walk own land units to the ferry's landing spot) | boardferry (board units in range onto the ferry) | unloadferry (unload the ferry at its nearest landing spot) | fishing (log fishboats and food) | center (camera on the selection) | centerferry (camera on the ferry) | shot=<file>
         // end screen debug: endstats (open Statistics, paused) | endspec (Backspace / Back to game: close the end screen to spectator) | score (log every player's score/population/stats)
         // scripted feedback checks: attack=<sid> (spawn an enemy near the start and attack it) | hurt (damage one own built building, spawning a house if none stands, and one own unit)
         // order feedback: attackground=<dx>,<dz> (attack-ground mark at start+dx,dz) | patrol=<dx>,<dz> | guard (guard the first own mobile unit with the rest) | queuedmove=<dx>,<dz> (move 35% there, Shift-queued move to start+dx,dz, two marks); all take the current selection or every own mobile unit
@@ -965,6 +975,57 @@ namespace Hussars.Game
                         _input.Marker(lead.X + dx, lead.Z + dz, false);
                     }
                 }
+                else if (op == "center")
+                {
+                    _input.CenterOnSelection();
+                    Debug.Log("[Hussars] auto: center on selection");
+                }
+                else if (op == "centerferry")
+                {
+                    var ferry = AutoOwnFerry();
+                    if (ferry != null) _input.CenterOnPoint(ferry.X, ferry.Z);
+                    Debug.Log(ferry != null ? $"[Hussars] auto: centerferry at {ferry.X:0.0},{ferry.Z:0.0}" : "[Hussars] auto: centerferry skipped (no ferry)");
+                }
+                else if (op == "shoreferry")
+                {
+                    var ferry = AutoOwnFerry();
+                    if (ferry != null && _game.World.FindLandingSpot(ferry, out var lx, out var lz))
+                    {
+                        var land = AutoLandUnits();
+                        _game.Move(land, lx, lz);
+                        _input.Marker(lx, lz, false);
+                        Debug.Log($"[Hussars] auto: shoreferry {land.Count} units to landing {lx:0.0},{lz:0.0}");
+                    }
+                    else Debug.Log("[Hussars] auto: shoreferry skipped (no ferry or shore)");
+                }
+                else if (op == "boardferry")
+                {
+                    var ferry = AutoOwnFerry();
+                    if (ferry == null) Debug.Log("[Hussars] auto: boardferry skipped (no ferry)");
+                    else
+                    {
+                        var loaded = _game.World.BoardUnits(ferry, AutoLandUnits());
+                        if (loaded > 0) { _input.Marker(ferry.X, ferry.Z, false); _audio?.PlayAck(ferry.Type); }
+                        Debug.Log($"[Hussars] auto: boardferry boarded {loaded} inside {ferry.InsideCount}/{ferry.TransportCapacity}");
+                    }
+                }
+                else if (op == "unloadferry")
+                {
+                    var ferry = AutoOwnFerry();
+                    if (ferry == null) Debug.Log("[Hussars] auto: unloadferry skipped (no ferry)");
+                    else
+                    {
+                        var ok = _game.World.Unload(ferry);
+                        Debug.Log($"[Hussars] auto: unloadferry {(ok ? "unloaded" : "refused")} inside {ferry.InsideCount}");
+                    }
+                }
+                else if (op == "fishing")
+                {
+                    var pl = _game.World.Player(_game.Human);
+                    foreach (var u in _game.World.Units)
+                        if (u.Player == _game.Human && !u.Dead && Hussars.Sim.Naval.IsFisher(u.Type))
+                            Debug.Log($"[Hussars] auto: fisher {u.Type.Sid} at {u.X:0.0},{u.Z:0.0} fishing={u.IsFishing} returning={u.ReturningFromFishing} load={u.ResAmount}/{_game.World.FishingCapacity(u)} food={pl.Res[PlayerState.Food]} gathered={pl.Gathered[PlayerState.Food]}");
+                }
                 else if (op.StartsWith("select=", StringComparison.Ordinal))
                 {
                     _input.SelectType(AutoSid(op.Substring(7)));
@@ -999,6 +1060,12 @@ namespace Hussars.Game
             var port = _game.World.Units.FirstOrDefault(u => u.Player == _game.Human && !u.Dead && u.Built && u.Type.Sid == portType.Sid);
             return port ?? AutoSpawnBuilt(portType);
         }
+
+        private Unit? AutoOwnFerry() =>
+            _game.World.Units.FirstOrDefault(u => u.Player == _game.Human && !u.Dead && Hussars.Sim.Naval.IsTransport(u.Type));
+
+        private List<Unit> AutoLandUnits() =>
+            _game.World.Units.Where(u => u.Player == _game.Human && !u.Dead && !u.Type.IsBuilding && !u.Type.Water).ToList();
 
         /// <summary>HUSSARS_AUTO sid aliases: landmarks plus port/wall/gate resolved from the nation's script data.</summary>
         private string AutoSid(string sid)

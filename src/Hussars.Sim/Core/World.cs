@@ -87,9 +87,19 @@ namespace Hussars.Sim
         /// <summary>Gathered load: resource type and hits so far (TObj.restype, resamount).</summary>
         public int ResType { get; internal set; }
         public int ResAmount { get; internal set; }
-        /// <summary>The mine this peasant works inside, off the map.</summary>
+        /// <summary>The mine or ferry this unit is hidden inside, off the map.</summary>
         public Unit? Inside { get; internal set; }
         public int InsideCount { get; internal set; }
+        // ---- Naval.cs: automatic fishing order (gc_obj_order_type_fishing) ----
+        internal bool FishingActive, FishReturning, FishHasDock;
+        internal float FishRemainder, FishDockX, FishDockZ;
+        internal Unit? FishPort;
+        /// <summary>True while a fisher ship runs its automatic fishing order.</summary>
+        public bool IsFishing => FishingActive;
+        /// <summary>True while a full fisher is sailing back to its port to drop food.</summary>
+        public bool ReturningFromFishing => FishingActive && FishReturning;
+        /// <summary>Ferry cargo room: the script transport value plus ferry.1's single_inside upgrade.</summary>
+        public int TransportCapacity => Naval.TransportCapacity(this);
         internal float Progress, TrainProgress, WorkLeft, JobX, JobZ;
         /// <summary>Which of the site's builder points this peasant stands at, -1 for none yet.</summary>
         internal int BuildSlot = -1;
@@ -396,6 +406,7 @@ namespace Hussars.Sim
             }
             else u.HungerClock = 0;
             if (u.Type.IsBuilding) { StepBuilding(u); return; }
+            if (Naval.IsTransport(u.Type)) StepResearch(u);   // individual ferry.1 inside upgrade lives on the ferry itself
             if (u.Type.BCapture && CheckCapture(u)) return;
             if (u.Job != Job.None) { Work(u); u.StandTime = 0; return; }
             if (u.AttackDelay > 0) u.AttackDelay = Math.Max(0, u.AttackDelay - Dt);
@@ -410,6 +421,7 @@ namespace Hussars.Sim
             { u.Target = null; u.Phase = Phase.None; }
 
             StepOrders(u);
+            if (Naval.IsFisher(u.Type)) StepFishing(u);
             if (u.HasGoal && !u.AttackMove) { WalkToGoal(u); u.StandTime = 0; return; }
             if (u.Running) { RunAway(u); u.StandTime = u.Walking ? 0 : u.StandTime + Dt; return; }   // the run-away order is first in line: no search, no shot; standing starts counting on arrival
 
@@ -926,39 +938,40 @@ namespace Hussars.Sim
             Walk(u, tx, tz, float.MaxValue);
         }
 
-        /// <summary>First free cell in rings round <paramref name="goal"/> that is reachable from <paramref name="from"/>; -1 when none is.</summary>
+        /// <summary>
+        /// First free cell in rings round <paramref name="goal"/> that is in the same connected land region as
+        /// <paramref name="from"/>; -1 when none is (e.g. the target is on another island). Cheap: no field per candidate.
+        /// </summary>
         private static int NearestOpenCell(PathGrid grid, int goal, int from, out int[]? field, int side = 0)
         {
             field = null;
+            if (from < 0 || goal < 0 || from >= grid.Width * grid.Height || goal >= grid.Width * grid.Height) return -1;
             int gx = goal % grid.Width, gz = goal / grid.Width;
             var max = Math.Max(grid.Width, grid.Height);
-            int found = -1;
-            int[]? foundField = null;
             int fx = from % grid.Width, fz = from / grid.Width;
             if (!grid.BlockedFor(from, side) && Math.Abs(fx - gx) <= 1 && Math.Abs(fz - gz) <= 1) return from;   // already beside it
+            if (grid.BlockedFor(from, side)) return -1;
+            int found = -1;
             bool Try(int x, int z)
             {
                 if (x < 0 || z < 0 || x >= grid.Width || z >= grid.Height) return false;
                 var c = z * grid.Width + x;
-                if (grid.BlockedFor(c, side)) return false;
-                if (c == from) { found = c; return true; }
-                var f = grid.Field(c, from, side);
-                if (grid.NextCell(f, from, side) < 0) return false;
-                found = c; foundField = f;
+                if (grid.BlockedFor(c, side) || !grid.SameComponent(c, from, side)) return false;
+                found = c;
                 return true;
             }
             for (var r = 1; r <= max; r++)
             {
-                if (Try(gx, gz - r) || Try(gx, gz + r) || Try(gx - r, gz) || Try(gx + r, gz)) { field = foundField; return found; }
+                if (Try(gx, gz - r) || Try(gx, gz + r) || Try(gx - r, gz) || Try(gx + r, gz)) return found;
                 for (var dx = -r; dx <= r; dx++)
                 {
                     if (dx == 0) continue;
-                    if (Try(gx + dx, gz - r) || Try(gx + dx, gz + r)) { field = foundField; return found; }
+                    if (Try(gx + dx, gz - r) || Try(gx + dx, gz + r)) return found;
                 }
                 for (var dz = -r + 1; dz <= r - 1; dz++)
                 {
                     if (dz == 0) continue;
-                    if (Try(gx - r, gz + dz) || Try(gx + r, gz + dz)) { field = foundField; return found; }
+                    if (Try(gx - r, gz + dz) || Try(gx + r, gz + dz)) return found;
                 }
             }
             return -1;
@@ -985,6 +998,65 @@ namespace Hussars.Sim
                     }
             }
             return (x, z);
+        }
+
+        /// <summary>
+        /// True when a land path exists from (x, z) to <paramref name="tx"/>, <paramref name="tz"/>: a free destination cell in the
+        /// same connected region, or for a blocked goal (building/tree/footprint) the nearest free cells beside it, the same rule
+        /// <see cref="NearestOpenCell"/> uses. Cheap after the grid's regions are built; true when there is no map or the start is blocked.
+        /// </summary>
+        public bool LandReachableFor(int player, float x, float z, float tx, float tz)
+        {
+            var grid = Grid;
+            if (grid == null) return true;
+            var side = SideOf(player);
+            int from = grid.CellOf(x, z), goal = grid.CellOf(tx, tz);
+            if (from < 0 || goal < 0) return false;
+            var comp = grid.ComponentOf(from, side);
+            if (comp == 0) return true;
+            if (!grid.BlockedFor(goal, side)) return grid.ComponentOf(goal, side) == comp;
+            int gx = goal % grid.Width, gz = goal / grid.Width;
+            var max = Math.Max(grid.Width, grid.Height);
+            var freeRing = -1;
+            bool RingHasFree(int r, out bool inComp)
+            {
+                inComp = false;
+                var free = false;
+                bool Check(int x, int z)
+                {
+                    if (x < 0 || z < 0 || x >= grid.Width || z >= grid.Height) return false;
+                    var c = z * grid.Width + x;
+                    if (grid.BlockedFor(c, side)) return false;
+                    free = true;
+                    return grid.ComponentOf(c, side) == comp;
+                }
+                if (Check(gx, gz - r) || Check(gx, gz + r) || Check(gx - r, gz) || Check(gx + r, gz)) { inComp = true; }
+                else
+                {
+                    for (var dx = -r; dx <= r && !inComp; dx++)
+                    {
+                        if (dx == 0) continue;
+                        if (Check(gx + dx, gz - r) || Check(gx + dx, gz + r)) inComp = true;
+                    }
+                    for (var dz = -r + 1; dz <= r - 1 && !inComp; dz++)
+                    {
+                        if (dz == 0) continue;
+                        if (Check(gx - r, gz + dz) || Check(gx + r, gz + dz)) inComp = true;
+                    }
+                }
+                return free;
+            }
+            // the first free ring settles it; a few extra rings cover a footprint split by a wall or a building corner
+            for (var r = 1; r <= max; r++)
+            {
+                if (RingHasFree(r, out var inComp))
+                {
+                    if (inComp) return true;
+                    if (freeRing < 0) freeRing = r;
+                    if (r >= freeRing + 4) return false;
+                }
+            }
+            return false;
         }
 
         /// <summary>

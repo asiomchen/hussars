@@ -357,10 +357,19 @@ namespace Hussars.Sim
 
         private void Died(Unit u)
         {
+            // _unit_DestroyObj: units inside a dying transport die with it (_unit_DoUnitsGoOutside(..., bDead=true))
+            if (Naval.IsTransport(u.Type) && u.InsideCount > 0)
+                foreach (var v in _units)
+                    if (v != u && !v.Dead && v.Inside == u) { v.Hp = 0; v.Target = null; Died(v); }
             UnstampBuilding(u);
             if (!u.Type.IsBuilding || u.Built) Register(u, -1);
             // shortcut: peasants inside a mine that dies are not let out (they stay counted); fix with sieges in P7
-            if (u.Inside != null) { MineIncome(u.Inside, -1); u.Inside.InsideCount--; u.Inside = null; }
+            if (u.Inside != null)
+            {
+                if (!Naval.IsTransport(u.Inside.Type)) MineIncome(u.Inside, -1);
+                u.Inside.InsideCount--;
+                u.Inside = null;
+            }
             ReleaseResearch(u);   // shortcut: the price of research a lost building had queued is not given back (unchecked in the original)
             ClearJob(u);
             LeaveSquad(u);

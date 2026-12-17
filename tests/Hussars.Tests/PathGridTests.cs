@@ -114,6 +114,30 @@ namespace Hussars.Tests
         }
 
         [Fact]
+        public void ComponentsAndLandReachabilitySeparateIslandsAndRefreshWhenAWallOpens()
+        {
+            var grid = new PathGrid(40, 20, new bool[40 * 20]);
+            for (var z = 0; z < 20; z++) grid.AddBlock(20 + z * 40);   // a blocked band between x = 0 and the right half
+            int left = grid.CellOf(-5, 0), right = grid.CellOf(5, 0), freeRight = grid.CellOf(4, 0);
+            Assert.NotEqual(0, grid.ComponentOf(left, 0));
+            Assert.NotEqual(0, grid.ComponentOf(freeRight, 0));
+            Assert.False(grid.SameComponent(left, freeRight, 0));
+            var world = new World(1, grid);
+            Assert.True(world.LandReachableFor(0, -5, 0, -2, 0));
+            Assert.False(world.LandReachableFor(0, -5, 0, 5, 0));
+            grid.AddBlock(right);   // a blocked goal (building): only cells on its own island are reachable
+            Assert.False(world.LandReachableFor(0, -5, 0, 5, 0));
+            Assert.True(world.LandReachableFor(0, 2, 0, 5, 0));
+            int gap = 20 + 10 * 40;
+            grid.RemoveBlock(gap);   // one gap in the band joins the regions, including the blocked target
+            Assert.True(grid.SameComponent(left, freeRight, 0));
+            Assert.True(world.LandReachableFor(0, -5, 0, 5, 0));
+            grid.AddGate(gap, 1);   // open only to side 1: blocks side 0, passes its owner
+            Assert.False(grid.SameComponent(left, freeRight, 0));
+            Assert.True(grid.SameComponent(left, freeRight, 1));
+        }
+
+        [Fact]
         public void PathProbeTagThresholdsMatchTheEngine()
         {
             // land: gc_top_PathPriority 70, ctpoGreater -> passes iff tag < 70

@@ -48,6 +48,7 @@ namespace Hussars.Sim
 
         private void Start(Unit u, PendingOrder o)
         {
+            CancelFishing(u);
             switch (o.Kind)
             {
                 case PendingKind.Move: BeginMove(u, o.X, o.Z, false); break;
@@ -167,6 +168,7 @@ namespace Hussars.Sim
         /// <summary><c>_unit_Stop</c>: clear orders, queue, goals and target so the unit stands idle where it is.</summary>
         public void Stop(Unit u)
         {
+            CancelFishing(u);
             u.Pending?.Clear();
             ClearStance(u);
             if (u.Job != Job.None) ClearJob(u);
