@@ -211,6 +211,9 @@ namespace Hussars.Skirmish
         public UnitType Centre { get; private set; } = null!;
         public UnitType House { get; private set; } = null!;
         public UnitType Mill { get; private set; } = null!;
+        /// <summary>The human nation's wall and gate types from the script data (null when the nation has none).</summary>
+        public UnitType? Wall => Types.Wall;
+        public UnitType? Gate => Types.Gate;
         /// <summary>formations.cfg by id (LINE15, KARE120, ...).</summary>
         public IReadOnlyDictionary<string, Formation> Formations { get; private set; } = new Dictionary<string, Formation>();
         public bool Paused { get; set; }
@@ -452,10 +455,11 @@ namespace Hussars.Skirmish
         /// <summary>
         /// Checks a building placement against the original rules we can evaluate in the sim: snapped footprint mask cells
         /// (<see cref="UnitType.MaskCells"/>, the engine/CanPlace formula including the -X/-Z bias for even widths), map bounds,
-        /// terrain tag via PathGrid (buildings also write tag 80 there until their death timer expires), slope delta 0.275 over
-        /// the occupied cells, stone/food resource distances, body objects within 0.26 of a cell centre, and an ore deposit within
-        /// 1.5 tiles for mines. Wood inside the footprint is allowed and cleared on Build. The clearance radius around buildings
-        /// (GetMapCollisionTagInRadius at colRad 1.0) stays a shortcut.
+        /// terrain tag via PathGrid (buildings stamp tag 80 and walls/gates tag 95 there until their death timer / death expires),
+        /// slope delta 0.275 over the occupied cells, stone/food resource distances, body objects within 0.26 of a cell centre,
+        /// and an ore deposit within 1.5 tiles for mines. Wood inside the footprint is allowed and cleared on Build. Walls and gates
+        /// use the same generic placement checks (shortcut: no wall-chain/cluster adjacency branch and no 24-offset distinction).
+        /// The clearance radius around buildings (GetMapCollisionTagInRadius at colRad 1.0) stays a shortcut.
         /// </summary>
         public PlacementCheck CheckPlacement(UnitType type, float x, float z)
         {
@@ -503,9 +507,9 @@ namespace Hussars.Skirmish
             {
                 if (Math.Abs(cx) > halfW || Math.Abs(cz) > halfH) return new PlacementCheck(false, sx, sz, "outside the map");
                 if (grid != null && grid.TerrainBlocked(cx, cz)) return new PlacementCheck(false, sx, sz, "water or steep ground");
-                // another building's footprint (including a dead one still in its death timer) holds tag 80;
+                // another building's or wall's footprint holds a blocking tag (80 or 95; a dead building keeps it through its death timer);
                 // shortcut: no clearance round buildings (the original rejects any collision tag within 1 tile of each cell)
-                if (grid != null && grid.CollisionTagAt(cx, cz) == PathGrid.CollisionTagBuilding)
+                if (grid != null && !PathGrid.PassesLandPath(grid.CollisionTagAt(cx, cz)))
                     return new PlacementCheck(false, sx, sz, "occupied by a unit or building");
                 var h = terrain.HeightAt(cx, cz);
                 if (h < minH) minH = h;

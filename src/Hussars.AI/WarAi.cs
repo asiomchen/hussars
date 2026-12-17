@@ -12,7 +12,8 @@ namespace Hussars.AI
     /// Armies refill from free units up to <c>armyMaxCount</c>, guns wait for and keep an infantry screen, officers and drummers form squads through <c>World.FormSquad</c>
     /// and target priority follows the elimination rule: enemy peasants and finished town centres first, then the nearest other enemy unit or building.
     /// </summary>
-    // shortcut: no topology zones (the target is the nearest priority enemy, not the land-battle link), no defenders, walls, ships, diversions, merging or retreat, one target for the whole army
+    // shortcut: no topology zones (the target is the nearest priority enemy, not the land-battle link), no defenders, ships, diversions, merging or retreat, one target for the whole army;
+    // walls/gates are the last target tier and a blocking wall line falls back to the nearest built enemy wall/gate (World.PathBlockedFor)
     public sealed class WarAi
     {
         private sealed class Army
@@ -216,7 +217,7 @@ namespace Hussars.AI
             return best;
         }
 
-        /// <summary>_ai_ArmyMakeBattle: target enemy peasants and finished town centres (usage 3) first, then the nearest other enemy unit or built building.</summary>
+        /// <summary>_ai_ArmyMakeBattle: target enemy peasants and finished town centres (usage 3) first, then the nearest other enemy unit or built building, walls/gates last when nothing else is left.</summary>
         private Unit? PickTarget(float cx, float cz)
         {
             Unit? best = null;
@@ -229,11 +230,28 @@ namespace Hussars.AI
                 if (e.Type.IsBuilding)
                 {
                     if (!e.Built) continue;
-                    tier = e.Type.Usage == 3 ? 0 : 1;
+                    tier = e.Type.Usage == 3 ? 0 : e.Type.BWall ? 2 : 1;
                 }
                 else tier = e.Type.Usage == UnitType.UsagePeasant ? 0 : 1;
                 float dx = e.X - cx, dz = e.Z - cz, d = dx * dx + dz * dz;
                 if (tier < bestTier || (tier == bestTier && d < bestDist)) { bestTier = tier; bestDist = d; best = e; }
+            }
+            return best;
+        }
+
+        /// <summary>
+        /// Nearest built enemy wall or gate when the army's way to its target is blocked (an enclosing wall line or closed gate):
+        /// _ai_ArmyMakeBattle's attack-wall fallback, simplified to the nearest wall segment rather than the topology battlefield link.
+        /// </summary>
+        private Unit? PickWallTarget(float cx, float cz)
+        {
+            Unit? best = null;
+            var bestDist = float.MaxValue;
+            foreach (var e in _world.Units)
+            {
+                if (e.Dead || !e.Built || !e.Type.BWall || e.Player < 0 || _world.AreAllies(e.Player, _player)) continue;
+                float dx = e.X - cx, dz = e.Z - cz, d = dx * dx + dz * dz;
+                if (d < bestDist) { bestDist = d; best = e; }
             }
             return best;
         }
@@ -261,6 +279,12 @@ namespace Hussars.AI
             float cx = alive.Average(u => u.X), cz = alive.Average(u => u.Z);
             var target = PickTarget(cx, cz);
             if (target == null) return;
+            // an enclosing wall line or closed gate makes the chosen target unreachable: attack the nearest wall/gate first
+            if (!target.Type.BWall && _world.PathBlockedFor(_player, cx, cz, target.X, target.Z))
+            {
+                var wall = PickWallTarget(cx, cz);
+                if (wall != null) target = wall;
+            }
             var squads = alive.Where(u => u.Squad != null && u.Squad.Player == _player).Select(u => u.Squad!).Distinct().ToList();
             foreach (var sq in squads)
             {

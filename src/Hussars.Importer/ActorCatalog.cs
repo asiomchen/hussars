@@ -174,6 +174,18 @@ namespace Hussars.Importer
                 if (s.Get("MaterialLibraryInterfaceName") is string n && s.Get("MaterialLibraryInterfaceFileName") is string f) matFiles[n] = f;
 
             var materials = new Dictionary<string, Dictionary<string, MaterialRef>>();
+            var looseTextures = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+            string? LooseTexture(string name)
+            {
+                if (looseTextures.TryGetValue(name, out var cached)) return cached;
+                string? found = null;
+                var root = Path.Combine(install.Root, "data", "materials");
+                if (Directory.Exists(root))
+                    foreach (var file in Directory.EnumerateFiles(root, "*.dds", SearchOption.AllDirectories))
+                        if (string.Equals(Path.GetFileNameWithoutExtension(file), name, StringComparison.OrdinalIgnoreCase)) { found = file; break; }
+                looseTextures[name] = found;
+                return found;
+            }
             MaterialRef? FindMaterial(string lib, string name)
             {
                 if (!materials.TryGetValue(lib, out var table))
@@ -207,7 +219,15 @@ namespace Hussars.Importer
                         }
                     else problems?.Add($"catalog: no material library '{lib}'");
                 }
-                return table.TryGetValue(name, out var m) ? m : null;
+                if (table.TryGetValue(name, out var m)) return m;
+                // The shipped gate prop names material eursga, which buildings.mat does not define, while eursga.dds exists; use that texture.
+                var loose = string.IsNullOrEmpty(name) ? null : LooseTexture(name);
+                if (loose == null) return null;
+                return table[name] = new MaterialRef
+                {
+                    Name = name,
+                    Textures = new Dictionary<string, string> { ["Material.Texture.image"] = loose },
+                };
             }
 
             var actors = new Dictionary<string, Actor>();

@@ -11,8 +11,8 @@ namespace Hussars.AI
     /// <c>_ai_ResourcesDistributionScript</c>), food from the fields round the mill (<c>_ai_SendFreePeasantsToGainFood</c>), and the
     /// build order of <c>_ai_BuildHouses</c> as a list of "have N of this role" ideas (<c>_ai_TryUnit</c>) that <c>_ai_ProcessIdeas</c>
     /// works through from the last to the first, at most 12 foundations at a time, with the per-nation food and wood/stone shares; tower production and
-    /// per-tower upgrades; the main market trades; the academy/mill/smith upgrade sequence and the nation-specific build, unit-choice and trade branches.
-    /// Not yet: unit upgrades, ports and the remaining nation-specific naval branches.
+    /// per-tower upgrades; the main market trades; the academy/mill/smith upgrade sequence, the unit-grade research and the nation-specific build, unit-choice and trade branches.
+    /// Not yet: ports and the remaining nation-specific naval branches.
     /// </summary>
     // shortcut: foundations go on a golden-angle spiral round the start (the original searches random spots near the centre by topology zone; towers use _ai_GetTowerPos on a line to an enemy start, not this spiral); crews are the nearest idle or wood/stone peasants, 4 per site; no storehouse placement near resources
     public sealed class EconomyAi
@@ -53,10 +53,10 @@ namespace Hussars.AI
             }
         }
 
-        /// <summary>The number of peasants wanted on food (resbalance[food][0], an absolute count) from the peasant count: the wood-era table (Russia and Poland have their own), times 1.3 while the pikemen are not fully upgraded (unit upgrades are not ported, so always).</summary>
-        public static int FoodShare(int peasants, string cid = "eng") => (int)Math.Round((cid == "rus" || cid == "pol"
+        /// <summary>The number of peasants wanted on food (resbalance[food][0], an absolute count) from the peasant count: the wood-era table (Russia and Poland have their own), times 1.3 while the pikemen are not fully upgraded.</summary>
+        public static int FoodShare(int peasants, string cid = "eng", bool pikeUpgraded = false) => (int)Math.Round((cid == "rus" || cid == "pol"
             ? (peasants < 30 ? 16 : peasants < 45 ? 24 : peasants < 85 ? 31 : peasants < 120 ? 40 : 49)
-            : (peasants < 30 ? 12 : peasants < 45 ? 21 : peasants < 85 ? 27 : peasants < 120 ? 36 : 45)) * 1.3, MidpointRounding.AwayFromZero);
+            : (peasants < 30 ? 12 : peasants < 45 ? 21 : peasants < 85 ? 27 : peasants < 120 ? 36 : 45)) * (pikeUpgraded ? 1.0 : 1.3), MidpointRounding.AwayFromZero);
 
         /// <summary>The wood era's wood share in percent (stone gets the rest), <c>_ai_ResourcesDistributionScript</c>.</summary>
         public static int WoodShare(string cid, int startResources, int barracks17) => cid switch
@@ -279,7 +279,7 @@ namespace Hussars.AI
 
         private int Cav18Role() => _cid == "pru" ? AiRole.Hussar : AiRole.Dragoon18;
 
-        /// <summary>_ai_RequestUnitsProduction: peasants, a priest, the 17th/18th-century infantry and cavalry lines, artillery and officer/drummer demand. No unit grade upgrades, no mercenaries.</summary>
+        /// <summary>_ai_RequestUnitsProduction: peasants, a priest, the 17th/18th-century infantry and cavalry lines, unit grade upgrades, artillery and officer/drummer demand. No mercenaries.</summary>
         private void RequestUnitsProduction(PlayerState pl)
         {
             if (Peasants().Count < 400) Produce(AiRole.Peasant, 1);
@@ -287,7 +287,12 @@ namespace Hussars.AI
             var pikeRole = Inf17Role();
             var pikemen = Count(pikeRole);
             var barCount = Count(AiRole.Barracks17) * 2;
-            if (_cid == "ukr") Produce(AiRole.Musketeer17, barCount);   // Ukrainian infantry: serdiuks only (its musk17 unit upgrades and quickshot1 are not ported)
+            if (_cid == "ukr")
+            {
+                Produce(AiRole.Musketeer17, barCount);
+                TryUnitUpgrade(AiRole.Musketeer17, 1, 7);
+                TryUpgrade("aca.31");   // quickshot1
+            }
             else if (_cid == "alg")
             {
                 // Algeria: its infantry17 and archers up to a third of the population on land, a fifth on water maps
@@ -301,15 +306,70 @@ namespace Hussars.AI
             }
             else Produce(pikeRole, barCount);
 
+            // request-time difficulty caps (progresseconomicai.inc 2212-2218): easy 0/0, normal 2/3, hard+ 7/7
+            var maxLevelAtt = _difficulty switch { AiDifficulty.Easy => 0, AiDifficulty.Normal => 2, _ => 7 };
+            var maxLevelDef = _difficulty switch { AiDifficulty.Easy => 0, AiDifficulty.Normal => 3, _ => 7 };
+
+            if (_cid != "ukr" && Count(AiRole.Academy) > 0 && UnitUpgradeLevel(pikeRole, 1) >= 3 && UnitUpgradeLevel(pikeRole, 2) >= 3 && Count(AiRole.Officer17) > 9)
+            {
+                TryUnitUpgrade(AiRole.Officer17, 1, 2);
+                TryUnitUpgrade(AiRole.Officer17, 2, 2);
+            }
+
             var cav17 = Cav17Role();
             if (!NationIsEurope(_cid) || !UpgradeDone("cen.1")) Produce(cav17, Count(AiRole.Stable) * 2);
+            if (NationIsEurope(_cid) && Produced(cav17) > 5)
+            {
+                if (cav17 == AiRole.Dragoon17) TryUnitUpgrade(cav17, 1, Math.Min(3, maxLevelAtt));
+                if (cav17 == AiRole.Reitar)
+                {
+                    TryUnitUpgrade(cav17, 1, Math.Min(3, maxLevelAtt - 1));
+                    TryUnitUpgrade(cav17, 2, Math.Min(3, maxLevelAtt - 1));
+                }
+            }
+            if (UpgradeDone("bla.3") && Produced(cav17) > 5)
+            {
+                if (NationIsEurope(_cid))
+                {
+                    if (cav17 == AiRole.Reitar) TryUnitUpgrade(cav17, 1, Math.Min(3, maxLevelAtt - 1));
+                    else TryUnitUpgrade(cav17, 1, maxLevelAtt);
+                    if (cav17 == AiRole.Dragoon17) TryUnitUpgrade(cav17, 2, 1);
+                    else if (cav17 == AiRole.Reitar) TryUnitUpgrade(cav17, 2, Math.Min(5, maxLevelAtt - 1));
+                    else TryUnitUpgrade(cav17, 2, maxLevelDef);
+                }
+                else
+                {
+                    TryUnitUpgrade(cav17, 1, maxLevelAtt);
+                    TryUnitUpgrade(cav17, 2, maxLevelDef);
+                }
+            }
 
             var inf18 = Inf18Role();
-            if (_cid == "sco") Produce(inf18, Count(AiRole.Barracks18) * 2);
+            var cav18 = Cav18Role();
+            var inf18Count = Count(inf18);
+            if (_cid == "sco")
+            {
+                Produce(inf18, Count(AiRole.Barracks18) * 2);
+                if (inf18Count > 40)
+                {
+                    TryUnitUpgrade(inf18, 1, maxLevelAtt);
+                    TryUnitUpgrade(inf18, 2, maxLevelDef);
+                }
+            }
             else if (UpgradeDone("cen.1"))
             {
-                Produce(Cav18Role(), Count(AiRole.Stable) * 2);
+                Produce(cav18, Count(AiRole.Stable) * 2);
                 Produce(inf18, Count(AiRole.Barracks18) * 2);
+                if (inf18Count > 40 && UpgradeDone("mil.2"))
+                {
+                    TryUnitUpgrade(inf18, 1, maxLevelAtt);
+                    TryUnitUpgrade(inf18, 2, inf18 == AiRole.UniqInf18 ? 1 : maxLevelDef);
+                }
+                if (Count(cav18) > 40 && Count(AiRole.Barracks18) > 0 && UpgradeDone("mil.2"))
+                {
+                    TryUnitUpgrade(cav18, 1, maxLevelAtt);
+                    TryUnitUpgrade(cav18, 2, cav18 == AiRole.Dragoon18 ? 2 : maxLevelDef);
+                }
             }
 
             var depots = Count(AiRole.ArtDepot);
@@ -367,23 +427,80 @@ namespace Hussars.AI
         private int MaxLevelAtt => _difficulty switch { AiDifficulty.Easy => 1, AiDifficulty.Normal => 2, _ => 7 };
         private int MaxLevelDef => _difficulty switch { AiDifficulty.Easy => 2, AiDifficulty.Normal => 3, _ => 7 };
 
+        /// <summary>The nation's building prefix in the unit-grade ids (<c>engbar.pikeman.1.1</c>): <c>_ai_FillUnitUpgradeList</c>.</summary>
+        private string? UnitUpgradePlace(int role) => role switch
+        {
+            AiRole.Officer17 or AiRole.Drummer17 or AiRole.Infantry17 or AiRole.Musketeer17 => "bar",
+            AiRole.Reitar or AiRole.Cuirassier or AiRole.Dragoon18 => "sta",
+            AiRole.Grenadier or AiRole.Musketeer18 => "ba2",
+            AiRole.Cannon or AiRole.Howitzer => "art",
+            AiRole.UniqInf17 => "bar",
+            AiRole.UniqInf18 => "ba2",
+            AiRole.UniqCav17 or AiRole.UniqCav18 or AiRole.Hussar or AiRole.Dragoon17 => "sta",
+            AiRole.Archer => _cid == "sco" ? "ba2" : "bar",
+            AiRole.Pikeman18 => "ba2",
+            _ => null,
+        };
+
         /// <summary><c>_ai_GetUnitCurrentUpgLevel</c>: highest done attack (node 1) or defence (node 2) grade in the nation's unit upgrade list.</summary>
         private int UnitUpgradeLevel(int role, int node)
         {
             var type = _nation.Role(role);
-            if (type == null) return 0;
-            var place = role switch
-            {
-                AiRole.Reitar or AiRole.Cuirassier or AiRole.Dragoon18 or AiRole.UniqCav17 or AiRole.UniqCav18 or AiRole.Hussar or AiRole.Dragoon17 => "sta",
-                AiRole.Grenadier or AiRole.Musketeer18 or AiRole.UniqInf18 or AiRole.Pikeman18 => "ba2",
-                AiRole.Cannon or AiRole.Howitzer => "art",
-                AiRole.Archer => _cid == "sco" ? "ba2" : "bar",
-                _ => "bar",
-            };
+            var place = UnitUpgradePlace(role);
+            if (type == null || place == null) return 0;
             var done = _world.Player(_player).UpgradesDone;
             for (var level = 6; level >= 1; level--)
                 if (done.Contains(_cid + place + "." + type.Sid + "." + node + "." + level)) return level;
             return 0;
+        }
+
+        /// <summary>Objects produced so far (stat.produced), the `<c>_ai_GetCountProduced</c>` check.</summary>
+        private int Produced(int role)
+        {
+            var type = _nation.Role(role);
+            return type != null && _world.Player(_player).Produced.TryGetValue(type.Sid, out var n) ? n : 0;
+        }
+
+        /// <summary>
+        /// <c>_ai_TryUnitUpgrade</c> / <c>_ai_TryUnitUpgradeEx</c>: researches the next attack (node 1) or defence (node 2) grade up to
+        /// <paramref name="maxLevel"/> in the nation's table, on a finished building of the role's place that is not already researching.
+        /// </summary>
+        private void TryUnitUpgrade(int role, int node, int maxLevel)
+        {
+            if (maxLevel <= 0) return;
+            var type = _nation.Role(role);
+            var place = UnitUpgradePlace(role);
+            if (type == null || place == null) return;
+            var pl = _world.Player(_player);
+            var table = pl.Upgrades;
+            if (table == null) return;
+            var ids = new List<string>();
+            for (var i = 1; i <= 6; i++)
+            {
+                var upgradeId = _cid + place + "." + type.Sid + "." + node + "." + i;
+                if (table.Get(upgradeId) == null) break;
+                ids.Add(upgradeId);
+            }
+            if (ids.Count == 0) return;
+            var current = 0;
+            for (var i = ids.Count; i >= 1; i--)
+                if (pl.UpgradesDone.Contains(ids[i - 1]) || pl.UpgradesBusy.Contains(ids[i - 1])) { current = i; break; }
+            if (current >= maxLevel || current >= ids.Count) return;
+            var id = ids[current];
+            var up = table.Get(id)!;
+            // shortcut: the shipped _ai_TryUnitUpgradeEx ANDs `not res >= cost` on all six resources (fires only when every resource is below cost);
+            // the port uses the sane reading: all resources cover the base price plus the AI reserve (+1100 food / +150 gold when that cost is non-zero), docs/ai.md
+            var cost = (int[])up.Price.Clone();
+            if (cost.Length > PlayerState.Food && cost[PlayerState.Food] > 0) cost[PlayerState.Food] += 1100;
+            if (cost.Length > PlayerState.Gold && cost[PlayerState.Gold] > 0) cost[PlayerState.Gold] += 150;
+            if (!pl.CanPay(cost)) return;
+            foreach (var b in _world.Units)
+            {
+                if (b.Player != _player || b.Dead || !b.Built || b.Type.Sid != up.Place || _world.Researching(b)) continue;
+                if (!_world.CanResearch(b, id)) continue;
+                _world.Research(b, id);
+                return;
+            }
         }
 
         /// <summary><c>_ai_TestPowderUpgradeCondition</c>: the nation's gunpowder trigger from its unit grades / 18th-century barracks.</summary>
@@ -411,7 +528,6 @@ namespace Hussars.AI
             {
                 TryUpgrade("aca.1");
                 var pikeRole = Inf17Role();
-                // shortcut: AI unit-grade research (_ai_TryUnitUpgrade/_ai_TryUnitUpgradeEx) is not ported, so non-Ukraine pike levels stay 0 and fields/wood/horse wait for unit grades to be researched
                 var pikeLevels = UnitUpgradeLevel(pikeRole, 1) >= Math.Min(3, MaxLevelAtt) && UnitUpgradeLevel(pikeRole, 2) >= Math.Min(3, MaxLevelAtt);
                 if (pikeLevels || _cid == "ukr") { TryUpgrade("aca.4"); TryUpgrade("aca.8"); TryUpgrade("bla.3"); }
                 if (UpgradeDone("bla.3"))
@@ -446,6 +562,12 @@ namespace Hussars.AI
                     }
                 }
             }
+            // AI artillery unit grades (progresseconomicai.inc 2503-2518): howitzer/cannon defence to 2 with horse and stone100/200
+            if (UpgradeDone("bla.3") && (UpgradeDone("aca.24") || UpgradeDone("aca.23")) && Count(AiRole.ArtDepot) > 0)
+            {
+                TryUnitUpgrade(AiRole.Howitzer, 2, 2);
+                TryUnitUpgrade(AiRole.Cannon, 2, 2);
+            }
             if (_cid is "ukr" or "sco") TryUpgrade("mil.2");
             // shortcut: the original repeats the AI fort try unconditionally after this block; kept behind the difficulty>Easy and non-Ukraine gate above so Easy and Ukraine do not get it
             var centres = Count(AiRole.Center);
@@ -468,6 +590,43 @@ namespace Hussars.AI
                 if (UpgradeDone("aca.15")) TryUpgrade("aca.14");
                 TryUpgrade("aca.15");
             }
+
+            // unit grades (_ai_MakeUpgrades 2589-2648)
+            var gradePikeRole = Inf17Role();
+            if (Count(AiRole.Barracks17) >= 1 && Produced(gradePikeRole) > 10)
+            {
+                TryUnitUpgrade(gradePikeRole, 1, Math.Min(MaxLevelAtt, 2));
+                TryUnitUpgrade(gradePikeRole, 2, Math.Min(MaxLevelDef, 2));
+            }
+            var testCount = _cid is "alg" or "tur" ? 20 : 40;
+            if (Count(gradePikeRole) >= testCount && _cid != "ukr")
+            {
+                if (Produced(AiRole.Officer17) > 1)
+                {
+                    TryUnitUpgrade(gradePikeRole, 1, MaxLevelAtt);
+                    TryUnitUpgrade(gradePikeRole, 2, MaxLevelDef);
+                }
+                else
+                {
+                    TryUnitUpgrade(gradePikeRole, 1, Math.Min(MaxLevelAtt, 3));
+                    TryUnitUpgrade(gradePikeRole, 2, Math.Min(MaxLevelDef, 3));
+                }
+            }
+            if ((Count(AiRole.Musketeer17) > 20 && _cid != "ukr") || _startResources == 3)
+            {
+                TryUnitUpgrade(AiRole.Musketeer17, 1, 4);
+                TryUnitUpgrade(AiRole.Musketeer17, 2, 3);
+            }
+            if (Produced(AiRole.Musketeer17) > 20 || Produced(AiRole.Musketeer18) > 20 ||
+                Produced(AiRole.Dragoon17) > 20 || Produced(AiRole.Dragoon18) > 20)
+            {
+                TryUpgrade("aca.31");
+                TryUpgrade("aca.33");
+            }
+            if (Produced(AiRole.Archer) > 35 &&
+                UnitUpgradeLevel(gradePikeRole, 1) >= Math.Min(3, MaxLevelAtt) &&
+                UnitUpgradeLevel(gradePikeRole, 2) >= Math.Min(3, MaxLevelAtt))
+                TryUnitUpgrade(AiRole.Archer, 1, MaxLevelAtt);
         }
 
         // ---- _ai_ProgressTowersUpgrades: difficulty caps, and stone200 (aca.24) opens levels above 2 ----
@@ -767,7 +926,9 @@ namespace Hussars.AI
                 else if (u.GatheringType == PlayerState.Stone) onStone++;
             }
             var free = peasants.Where(u => u.Idle).ToList();
-            var requiredFood = FoodShare(peasants.Count, _cid) + pl.FarmUsed / 350 * 5;
+            var pikeRole = Inf17Role();
+            var pikeUpgraded = Produced(pikeRole) > 20 && UnitUpgradeLevel(pikeRole, 1) >= 3 && UnitUpgradeLevel(pikeRole, 2) >= 3;
+            var requiredFood = FoodShare(peasants.Count, _cid, pikeUpgraded) + pl.FarmUsed / 350 * 5;
             var mill = _world.Units.FirstOrDefault(u => u.Player == _player && !u.Dead && u.Built && u.Type.Usage == 1);
             if (mill != null && (onFood < requiredFood || pl.Famine))
             {

@@ -20,6 +20,43 @@ namespace Hussars.Skirmish
 
         public string Nation { get; }
 
+        private bool _wallsResolved;
+        private UnitType? _wall, _gate;
+        /// <summary>The nation's wall building from the script data: stone wall (usage 12) when it has one, else the wooden wall (usage 13); null if none.</summary>
+        public UnitType? Wall { get { ResolveWalls(); return _wall; } }
+        /// <summary>The nation's gate building matching its wall (usage 12 gate when stone, else 13); null if none.</summary>
+        public UnitType? Gate { get { ResolveWalls(); return _gate; } }
+
+        private void ResolveWalls()
+        {
+            if (_wallsResolved) return;
+            _wallsResolved = true;
+            static bool Flag(ObjectData o, string key) => o.Prop != null && o.Prop.TryGetValue(key, out var v) && v is bool b && b;
+            static int Rank(ObjectData o) { var u = UsageOf(o); return u == 12 ? 0 : u == 13 ? 1 : 2; }   // gc_obj_usage_hardwall=12, weakwall=13
+            ObjectData? wall = null, gate = null;
+            foreach (var o in NationData.Objects)
+            {
+                if (!o.IsBuilding || !Flag(o, "bwall")) continue;
+                if (Flag(o, "bgate"))
+                {
+                    if (gate == null || Rank(o) < Rank(gate)) gate = o;
+                }
+                else if (wall == null || Rank(o) < Rank(wall)) wall = o;
+            }
+            if (wall == null)
+            {
+                foreach (var o in NationData.Objects)
+                    if (o.IsBuilding && Flag(o, "bgate") && (gate == null || Rank(o) < Rank(gate))) gate = o;
+            }
+            else if (gate != null && UsageOf(gate) != UsageOf(wall))
+            {
+                foreach (var o in NationData.Objects)
+                    if (o.IsBuilding && Flag(o, "bgate") && UsageOf(o) == UsageOf(wall)) { gate = o; break; }
+            }
+            _wall = wall != null ? Get(wall.Sid) : null;
+            _gate = gate != null ? Get(gate.Sid) : null;
+        }
+
         /// <summary>The English name of a unit, building or nation from the locale tables (the original shows it in the panel); the sid when there is none.</summary>
         public string DisplayName(string sid) => LocaleName(_data, sid);
 

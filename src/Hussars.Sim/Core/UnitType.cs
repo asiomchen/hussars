@@ -106,6 +106,10 @@ namespace Hussars.Sim
         public bool BProtector { get; set; }
         /// <summary>TObjProp.bmarket: a built market opens the trade panel for its human owner.</summary>
         public bool BMarket { get; set; }
+        /// <summary>TObjProp.bwall: walls and gates (building defensive structures, usages 12/13).</summary>
+        public bool BWall { get; set; }
+        /// <summary>TObjProp.bgate: a gate in a wall (BWall is true too).</summary>
+        public bool BGate { get; set; }
         /// <summary>TObjProp.bslowdeath: a built building captured from the AI can be left at 1999 hp or less instead of changing owner.</summary>
         public bool BSlowDeath { get; set; }
         /// <summary>TObjProp.bartillery: artillery checks for capture every 0.475 s instead of 1.875 s.</summary>
@@ -268,6 +272,8 @@ namespace Hussars.Sim
                 BMarket = Bool(objProp, "bmarket"),
                 BCanCapture = Bool(objProp, "bcancapture"),
                 BProtector = Bool(objProp, "bprotector"),
+                BWall = Bool(objProp, "bwall"),
+                BGate = Bool(objProp, "bgate"),
                 BSlowDeath = Bool(objProp, "bslowdeath"),
                 BArtillery = Bool(objProp, "bartillery"),
                 Water = (int)Num(objProp, "media") == 1,

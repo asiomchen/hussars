@@ -690,7 +690,7 @@ namespace Hussars.Game
             _wasMode = _input != null && _input.HasOrderMode;
         }
 
-        // scripted runs: HUSSARS_AUTO="<seconds after the game started>:<op>;..." with op gather | move=<dx>,<dz> (all own peasants, from the start) | menu | savemenu | loadmenu | save=<name> | load | exit | surrender | build=<sid|cen|mill|house> | select=<sid|cen|mill|house> | shot=<file>
+        // scripted runs: HUSSARS_AUTO="<seconds after the game started>:<op>;..." with op gather | move=<dx>,<dz> (all own peasants, from the start) | menu | savemenu | loadmenu | save=<name> | load | exit | surrender | build=<sid|cen|mill|house|wall|gate> | built=<sid|wall|gate> (finished building, debug) | ghost=<sid|wall|gate> (placement ghost fixed at a valid spot) | select=<sid|cen|mill|house|wall|gate> | shot=<file>
         // end screen debug: endstats (open Statistics, paused) | endspec (Backspace / Back to game: close the end screen to spectator) | score (log every player's score/population/stats)
         // scripted feedback checks: attack=<sid> (spawn an enemy near the start and attack it) | hurt (damage one own built building, spawning a house if none stands, and one own unit)
         // order feedback: attackground=<dx>,<dz> (attack-ground mark at start+dx,dz) | patrol=<dx>,<dz> | guard (guard the first own mobile unit with the rest) | queuedmove=<dx>,<dz> (move 35% there, Shift-queued move to start+dx,dz, two marks); all take the current selection or every own mobile unit
@@ -822,10 +822,7 @@ namespace Hussars.Game
                 }
                 else if (op.StartsWith("build=", StringComparison.Ordinal))
                 {
-                    var sid = op.Substring(6);
-                    if (sid == "cen") sid = _game.Centre.Sid;
-                    else if (sid == "mill") sid = _game.Mill.Sid;
-                    else if (sid == "house") sid = _game.House.Sid;
+                    var sid = AutoSid(op.Substring(6));
                     if (_game.Types.Has(sid))
                     {
                         var type = _game.Types.Get(sid);
@@ -837,22 +834,76 @@ namespace Hussars.Game
                             var r = 4 + 0.8 * Math.Sqrt(k);
                             var check = _game.CheckPlacement(type, sx + (float)(r * Math.Cos(angle)), sz + (float)(r * Math.Sin(angle)));
                             if (!check.Valid) continue;
-                            _game.Build(sid, check.X, check.Z, peasants);
+                            var site = _game.Build(sid, check.X, check.Z, peasants);
+                            if (site != null) Debug.Log($"[Hussars] auto: building {site.Type.Sid} at {site.X:0.0},{site.Z:0.0}");
                             break;
+                        }
+                    }
+                }
+                else if (op.StartsWith("built=", StringComparison.Ordinal))
+                {
+                    // debug hook like hurt: spawns a finished building at a valid spot near the start (screenshots of built walls/gates; eursto unlocks wall slots)
+                    var sid = AutoSid(op.Substring(6));
+                    if (_game.Types.Has(sid))
+                    {
+                        var type = _game.Types.Get(sid);
+                        if (type.IsBuilding)
+                        {
+                            var (sx, sz) = _game.Map.Starts[_game.Human];
+                            for (var k = 0; k < 900; k++)
+                            {
+                                var angle = k * 2.4;
+                                var r = 4 + 0.8 * Math.Sqrt(k);
+                                var check = _game.CheckPlacement(type, sx + (float)(r * Math.Cos(angle)), sz + (float)(r * Math.Sin(angle)));
+                                if (!check.Valid) continue;
+                                var built = _game.World.Spawn(type, _game.Human, check.X, check.Z);
+                                Debug.Log($"[Hussars] auto: built {built.Type.Sid} at {built.X:0.0},{built.Z:0.0}");
+                                break;
+                            }
+                        }
+                    }
+                }
+                else if (op.StartsWith("ghost=", StringComparison.Ordinal))
+                {
+                    // arms the placement ghost at a valid spot near the start without moving the real mouse (wall/gate ghost screenshots)
+                    var sid = AutoSid(op.Substring(6));
+                    if (_game.Types.Has(sid))
+                    {
+                        var type = _game.Types.Get(sid);
+                        if (type.IsBuilding)
+                        {
+                            var (sx, sz) = _game.Map.Starts[_game.Human];
+                            for (var k = 0; k < 900; k++)
+                            {
+                                var angle = k * 2.4;
+                                var r = 4 + 0.8 * Math.Sqrt(k);
+                                var check = _game.CheckPlacement(type, sx + (float)(r * Math.Cos(angle)), sz + (float)(r * Math.Sin(angle)));
+                                if (!check.Valid) continue;
+                                _input.ScriptGhost(type, check.X, check.Z);
+                                Debug.Log($"[Hussars] auto: ghost {type.Sid} at {check.X:0.0},{check.Z:0.0}");
+                                break;
+                            }
                         }
                     }
                 }
                 else if (op.StartsWith("select=", StringComparison.Ordinal))
                 {
-                    var sid = op.Substring(7);
-                    if (sid == "cen") sid = _game.Centre.Sid;
-                    else if (sid == "mill") sid = _game.Mill.Sid;
-                    else if (sid == "house") sid = _game.House.Sid;
-                    _input.SelectType(sid);
+                    _input.SelectType(AutoSid(op.Substring(7)));
                 }
                 else if (op.StartsWith("shot=", StringComparison.Ordinal)) ScreenCapture.CaptureScreenshot(op.Substring(5));
                 return;
             }
+        }
+
+        /// <summary>HUSSARS_AUTO sid aliases: landmarks plus wall/gate resolved from the nation's script data.</summary>
+        private string AutoSid(string sid)
+        {
+            if (sid == "cen") return _game.Centre.Sid;
+            if (sid == "mill") return _game.Mill.Sid;
+            if (sid == "house") return _game.House.Sid;
+            if (sid == "wall") return _game.Wall?.Sid ?? "";
+            if (sid == "gate") return _game.Gate?.Sid ?? "";
+            return sid;
         }
 
         /// <summary>Selected own mobile units if any, else every own mobile unit (HUSSARS_AUTO order ops).</summary>

@@ -26,7 +26,8 @@ namespace Hussars.Game
     {
         private const float UnitRadius = 20, BuildingRadius = 48, DragThreshold = 6;
         // The peasant's 6x3 build grid, row by row, 0 = empty. shortcut: the original's slot order is not in the data files; row 1 and the centre's slot are as seen
-        // in play, the rest is a guess. The mine slot stays empty; Port, Wall and Gate are drawn disabled with a reason until the sim has their rules.
+        // in play, the rest is a guess. The mine slot stays empty; Port is drawn disabled with a reason until the sim has naval rules. Wall and Gate resolve
+        // the nation's real wall/gate buildings from the script data (TypeCatalog.Wall/Gate); a nation without one gets a disabled slot.
         private const int WallSlot = -1, GateSlot = -2;
         private static readonly int[] BuildSlots =
         {
@@ -61,6 +62,14 @@ namespace Hussars.Game
         public string GhostReason { get; private set; } = "";
         public Vector2 GhostAt { get; private set; }
         private PlacementCheck _ghostCheck;
+        private Vector2? _scriptedGhost;
+
+        /// <summary>Scripted runs (HUSSARS_AUTO ghost=wall|gate): arms placement with the ghost fixed at a valid map spot, ignoring the real mouse.</summary>
+        public void ScriptGhost(UnitType type, float x, float z)
+        {
+            _placing = type;
+            _scriptedGhost = new Vector2(x, z);
+        }
 
         private UiIcons _icons = null!;
 
@@ -275,7 +284,16 @@ namespace Hussars.Game
             var ctrl = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
 
             if (Input.GetKeyDown(KeyCode.Escape)) { _placing = null; _mode = InputMode.None; }
-            if (_placing != null && !overPanel && Ground(mouse, out var gx0, out var gz0))
+            if (_placing == null) _scriptedGhost = null;
+            if (_placing != null && _scriptedGhost is Vector2 sg)
+            {
+                _ghostCheck = _game.CheckPlacement(_placing, sg.x, sg.y);
+                GhostAt = new Vector2(_ghostCheck.X, _ghostCheck.Z);
+                GhostOnMap = true;
+                GhostValid = _ghostCheck.Valid;
+                GhostReason = _ghostCheck.Reason;
+            }
+            else if (_placing != null && !overPanel && Ground(mouse, out var gx0, out var gz0))
             {
                 _ghostCheck = _game.CheckPlacement(_placing, gx0, gz0);
                 GhostAt = new Vector2(_ghostCheck.X, _ghostCheck.Z);
@@ -990,19 +1008,27 @@ namespace Hussars.Game
                 {
                     var role = BuildSlots[s];
                     var index = (s % 6) * 3 + s / 6;
-                    if (role == AiRole.Port || role == WallSlot || role == GateSlot)
+                    if (role == AiRole.Port)
                     {
                         // not in the sim yet: grey out with a reason instead of placing a building without rules
-                        var title = role == AiRole.Port ? "Port" : role == WallSlot ? "Wall" : "Gate";
-                        var reason = role == AiRole.Port ? "ports and ships are not simulated yet" : role == WallSlot ? "walls are not simulated yet" : "gates are not simulated yet";
-                        UiIcons.Icon? icon = null;
-                        if (role == AiRole.Port) { var port = _nation.Role(AiRole.Port); if (port != null && _icons.Building(port.Sid, out var portIcon)) icon = portIcon; }
-                        else if (role == WallSlot) { if (_icons.Building("eurswa", out var wIcon)) icon = wIcon; }
-                        else if (_icons.Building("eursga", out var gIcon)) icon = gIcon;
-                        slots[index] = (title, 1f, true, () => { }, icon, "", 0, $"<color=#FFFFFF>{title}</color>\n<color=#FF8080>Not available: {reason}.</color>");
+                        UiIcons.Icon? portIcon = null;
+                        var port = _nation.Role(AiRole.Port);
+                        if (port != null && _icons.Building(port.Sid, out var icon)) portIcon = icon;
+                        slots[index] = ("Port", 1f, true, () => { }, portIcon, "", 0, "<color=#FFFFFF>Port</color>\n<color=#FF8080>Not available: ports and ships are not simulated yet.</color>");
                         continue;
                     }
-                    var type = role == 0 ? null : _nation.Role(role);
+                    UnitType? type;
+                    if (role == WallSlot || role == GateSlot)
+                    {
+                        type = role == WallSlot ? _game.Types.Wall : _game.Types.Gate;
+                        if (type == null)
+                        {
+                            var title = role == WallSlot ? "Wall" : "Gate";
+                            slots[index] = (title, 1f, true, () => { }, null, "", 0, $"<color=#FFFFFF>{title}</color>\n<color=#FF8080>Not available for this nation.</color>");
+                            continue;
+                        }
+                    }
+                    else type = role == 0 ? null : _nation.Role(role);
                     if (type == null || !type.IsBuilding) { slots[index] = ("", 0, false, () => { }, null, "", 0, ""); continue; }
                     var reqs = _nation.Requires(type.Sid).All(r => _game.World.BuiltCount(Human, r) > 0);
                     var pay = pl.CanPay(_game.World.Cost(type, Human));

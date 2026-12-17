@@ -140,7 +140,8 @@ namespace Hussars.Sim
             var grid = GridFor(u);
             if (grid == null) return false;
             int cell = grid.CellOf(x, z);
-            if (cell < 0 || !grid.Blocked(cell)) return false;
+            var side = u.Type.Water ? 0 : SideOf(u.Player);
+            if (cell < 0 || !grid.BlockedFor(cell, side)) return false;
             // shortcut: a builder point inside a footprint cell can only be stood next to; allow one half-tile cell of slack
             var (cx, cz) = grid.CentreOf(cell);
             var reach = radius + PathGrid.CellSize;
@@ -305,7 +306,7 @@ namespace Hussars.Sim
             && !((MarketMode == 2 || MarketMode == 3) && type.BMarket);
 
         private static bool IsArtillery(UnitType type) => type.BArtillery || type.Usage == 9 || type.Usage == 10 || type.Usage == 18;
-        private static bool IsCannonOrTower(UnitType type) => IsArtillery(type) || (type.IsBuilding && type.Weapons.Count > 0);
+        private static bool IsCannonOrTower(UnitType type) => IsArtillery(type) || (type.IsBuilding && (type.Weapons.Count > 0 || type.BWall));
 
         private void ClearJob(Unit u)
         {
@@ -445,7 +446,7 @@ namespace Hussars.Sim
             if (b.TrainProgress < 1 - 1e-5f) return;   // float steps of Dt / buildtime fall just short of 1
             b.TrainProgress = 0;
             b.Queue.Dequeue();
-            var (ex, ez) = FreeSpot(Grid, b.X, b.Z + BuildingReach);
+            var (ex, ez) = FreeSpot(Grid, b.X, b.Z + BuildingReach, SideOf(b.Player));
             var u = Spawn(type, b.Player, ex, ez, (float)(Math.PI / 2));
             if (b.HasRally) SendToRally(u, b);
         }
@@ -593,6 +594,7 @@ namespace Hussars.Sim
             if (b.Progress < 1) return;
             b.Built = true;
             b.Hp = b.Type.MaxHp;   // building.inc/ontagstates.inc essential_none: built buildings finish at full hp
+            if (b.Type.BGate) RestampGate(b);   // a finished gate opens to its owner's side; an unfinished one blocks everyone
             Register(b, +1);
             if (b.Type.Usage == 1) SeedFields(b);   // gc_obj_usage_mill: the built-state script sows its fields
         }

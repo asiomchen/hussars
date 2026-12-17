@@ -94,6 +94,7 @@ namespace Hussars.Sim
         /// <summary>Which of the site's builder points this peasant stands at, -1 for none yet.</summary>
         internal int BuildSlot = -1;
         internal bool Stamped;   // its footprint is currently blocked in the path grid
+        internal int StampSide;  // for a gate: the side its stamped footprint is open to (0 = closed to everyone)
         internal float DeathAt;  // building death timer: game time when the footprint is un-stamped (OnDestroy equivalent)
         internal Job Job;
         internal ResourceNode? Node;
@@ -227,24 +228,58 @@ namespace Hussars.Sim
             return u;
         }
 
-        /// <summary>Blocks the building's collision mask cells (docs/behavior/buildings.md); no mask, no block.</summary>
+        /// <summary>Blocks the building's collision mask cells (docs/behavior/buildings.md); no mask, no block. Walls and gates write the wall tag 95; a finished gate's cells pass its owner's side (team or player) only, an unfinished gate blocks everyone.</summary>
         private void StampBuilding(Unit b)
         {
             if (!b.Type.IsBuilding || b.Stamped || Grid == null) return;
             var cells = b.Type.MaskCells(b.X, b.Z);
             if (cells.Length == 0) return;
-            foreach (var (cx, cz) in cells) Grid.AddBlock(Grid.CellOf(cx, cz), PathGrid.CollisionTagBuilding);
+            var tag = b.Type.BWall ? PathGrid.CollisionTagWall : PathGrid.CollisionTagBuilding;
+            if (b.Type.BGate)
+            {
+                b.StampSide = b.Built ? SideOf(b.Player) : 0;
+                foreach (var (cx, cz) in cells) Grid.AddGate(Grid.CellOf(cx, cz), b.StampSide, tag);
+            }
+            else
+            {
+                foreach (var (cx, cz) in cells) Grid.AddBlock(Grid.CellOf(cx, cz), tag);
+            }
             b.Stamped = true;
         }
 
+        /// <summary>Team/player key for gate passability: a shared team id, or a unique negative key per player in FFA. Never 0.</summary>
+        private int SideOf(int player)
+        {
+            var team = TeamOf(player);
+            return team != 0 ? team : -(player + 1);
+        }
+
         /// <summary>
-        /// Called from Died: the engine keeps a building's mask stamped through both death visual stages and clears it only in
-        /// OnDestroy; here the footprint holds until the death timer expires in <see cref="StepDeadBuildings"/>.
+        /// Re-stamps a gate's footprint when it finishes building or changes owner (opens for the new owner's side).
+        /// shortcut: the original keeps a built gate closed (collision tag 95) until its owner toggles it with the panel's open/close
+        /// gate buttons (visual_stage_0 open, visual_none closed; _misc_OpenCloseGates draws wall tag 95 or 0 for everyone). The sim has
+        /// no gate open/close command/UI yet, so a finished gate passes its owner's team/player and blocks everyone else, and an
+        /// unfinished gate blocks everyone.
+        /// </summary>
+        private void RestampGate(Unit b)
+        {
+            if (!b.Stamped || Grid == null || !b.Type.BGate) return;
+            var cells = b.Type.MaskCells(b.X, b.Z);
+            var tag = PathGrid.CollisionTagWall;
+            foreach (var (cx, cz) in cells) Grid.RemoveGate(Grid.CellOf(cx, cz), b.StampSide, tag);
+            b.StampSide = SideOf(b.Player);
+            foreach (var (cx, cz) in cells) Grid.AddGate(Grid.CellOf(cx, cz), b.StampSide, tag);
+        }
+
+        /// <summary>
+        /// Called from Died: ordinary buildings keep their mask stamped through both death visual stages and clear it only in
+        /// OnDestroy (death timer in <see cref="StepDeadBuildings"/>). Walls and gates hide at once and clear their footprint in
+        /// OnTagStates death (_misc_PrepareDestroyGameObject); only their object removal waits gc_unit_deathtime_3 = 4 s.
         /// </summary>
         private void UnstampBuilding(Unit b)
         {
             if (!b.Stamped) return;
-            if (b.Type.IsBuilding)
+            if (b.Type.IsBuilding && !b.Type.BWall)
             {
                 if (b.DeathAt <= 0) b.DeathAt = Time + BuildingDeathSeconds(b);
                 return;
@@ -257,7 +292,17 @@ namespace Hussars.Sim
             if (!b.Stamped) return;
             b.Stamped = false;
             if (Grid == null) return;
-            foreach (var (cx, cz) in b.Type.MaskCells(b.X, b.Z)) Grid.RemoveBlock(Grid.CellOf(cx, cz), PathGrid.CollisionTagBuilding);
+            var tag = b.Type.BWall ? PathGrid.CollisionTagWall : PathGrid.CollisionTagBuilding;
+            var cells = b.Type.MaskCells(b.X, b.Z);
+            if (b.Type.BGate)
+            {
+                foreach (var (cx, cz) in cells) Grid.RemoveGate(Grid.CellOf(cx, cz), b.StampSide, tag);
+                b.StampSide = 0;
+            }
+            else
+            {
+                foreach (var (cx, cz) in cells) Grid.RemoveBlock(Grid.CellOf(cx, cz), tag);
+            }
         }
 
         // gc_building_deathtime_0/1 = 30 game seconds each: finished buildings hold the footprint 60 s (_death1 + _death2),
@@ -268,7 +313,7 @@ namespace Hussars.Sim
 
         private void StepDeadBuildings()
         {
-            // shortcut: only the footprint lifetime is modelled, not death-stage meshes or the walls/gates 4 s DelayDestroy
+            // shortcut: only the footprint lifetime is modelled, not death-stage meshes; walls/gates clear at once (no 4 s DelayDestroy object wait)
             foreach (var u in _units)
             {
                 if (!u.Dead || !u.Type.IsBuilding || u.DeathAt <= 0 || Time < u.DeathAt) continue;
@@ -500,6 +545,7 @@ namespace Hussars.Sim
             }
             if (u.Type.IsBuilding)
             {
+                if (u.Type.BGate && u.Built) RestampGate(u);
                 u.Queue = null; u.TrainProgress = 0;   // shortcut: queued units/research are cleared without refund
                 u.Research = null; u.ResearchProgress = 0; u.ResearchWait = 0;   // ReleaseResearch already cleared the old owner's busy entry
                 u.Target = null; u.AttackDelay = 0;
@@ -839,30 +885,31 @@ namespace Hussars.Sim
         {
             float tx = u.GoalX, tz = u.GoalZ, destX = tx, destZ = tz;
             var grid = GridFor(u);
+            var side = u.Type.Water ? 0 : SideOf(u.Player);
             if (grid != null)
             {
-                if (grid.Blocked(u.X, u.Z))
+                if (grid.Blocked(u.X, u.Z, side))
                 {
                     // a start point can share a half-tile cell with a tree or stone: step out to the nearest free cell first
-                    var (fx, fz) = FreeSpot(grid, u.X, u.Z);
-                    if (grid.Blocked(fx, fz)) { u.HasGoal = false; return; }
+                    var (fx, fz) = FreeSpot(grid, u.X, u.Z, side);
+                    if (grid.Blocked(fx, fz, side)) { u.HasGoal = false; return; }
                     Place(u, fx, fz);
                 }
                 int cell = grid.CellOf(u.X, u.Z), goal = grid.CellOf(tx, tz);
                 if (goal < 0 || cell < 0) { u.HasGoal = false; return; }
                 int[]? field = null;
-                if (grid.Blocked(goal))
+                if (grid.BlockedFor(goal, side))
                 {
                     // the goal cell is blocked (building, tree, stone): go to the nearest free cell next to it
-                    goal = NearestOpenCell(grid, goal, cell, out field);
+                    goal = NearestOpenCell(grid, goal, cell, out field, side);
                     if (goal < 0) { u.HasGoal = false; return; }
                     (destX, destZ) = grid.CentreOf(goal);
                     tx = destX; tz = destZ;
                 }
                 if (cell != goal)
                 {
-                    field ??= grid.Field(goal, cell);
-                    var next = grid.NextCell(field, cell);
+                    field ??= grid.Field(goal, cell, side);
+                    var next = grid.NextCell(field, cell, side);
                     if (next < 0) { u.HasGoal = false; return; }   // no way there
                     (tx, tz) = grid.CentreOf(next);
                 }
@@ -880,7 +927,7 @@ namespace Hussars.Sim
         }
 
         /// <summary>First free cell in rings round <paramref name="goal"/> that is reachable from <paramref name="from"/>; -1 when none is.</summary>
-        private static int NearestOpenCell(PathGrid grid, int goal, int from, out int[]? field)
+        private static int NearestOpenCell(PathGrid grid, int goal, int from, out int[]? field, int side = 0)
         {
             field = null;
             int gx = goal % grid.Width, gz = goal / grid.Width;
@@ -888,15 +935,15 @@ namespace Hussars.Sim
             int found = -1;
             int[]? foundField = null;
             int fx = from % grid.Width, fz = from / grid.Width;
-            if (!grid.Blocked(from) && Math.Abs(fx - gx) <= 1 && Math.Abs(fz - gz) <= 1) return from;   // already beside it
+            if (!grid.BlockedFor(from, side) && Math.Abs(fx - gx) <= 1 && Math.Abs(fz - gz) <= 1) return from;   // already beside it
             bool Try(int x, int z)
             {
                 if (x < 0 || z < 0 || x >= grid.Width || z >= grid.Height) return false;
                 var c = z * grid.Width + x;
-                if (grid.Blocked(c)) return false;
+                if (grid.BlockedFor(c, side)) return false;
                 if (c == from) { found = c; return true; }
-                var f = grid.Field(c, from);
-                if (grid.NextCell(f, from) < 0) return false;
+                var f = grid.Field(c, from, side);
+                if (grid.NextCell(f, from, side) < 0) return false;
                 found = c; foundField = f;
                 return true;
             }
@@ -918,9 +965,9 @@ namespace Hussars.Sim
         }
 
         /// <summary>Nearest cell that is not blocked by terrain or an obstacle, for a unit appearing inside a footprint.</summary>
-        private static (float X, float Z) FreeSpot(PathGrid? grid, float x, float z)
+        private static (float X, float Z) FreeSpot(PathGrid? grid, float x, float z, int side = 0)
         {
-            if (grid == null || !grid.Blocked(x, z)) return (x, z);
+            if (grid == null || !grid.Blocked(x, z, side)) return (x, z);
             int cell = grid.CellOf(x, z);
             if (cell < 0) return (x, z);
             int gx = cell % grid.Width, gz = cell / grid.Width;
@@ -933,11 +980,34 @@ namespace Hussars.Sim
                         if (Math.Abs(dx) != r && Math.Abs(dz) != r) continue;
                         int nx = gx + dx, nz = gz + dz;
                         if (nx < 0 || nz < 0 || nx >= grid.Width || nz >= grid.Height) continue;
-                        if (grid.Blocked(nz * grid.Width + nx)) continue;
+                        if (grid.BlockedFor(nz * grid.Width + nx, side)) continue;
                         return grid.CentreOf(nz * grid.Width + nx);
                     }
             }
             return (x, z);
+        }
+
+        /// <summary>
+        /// True when <paramref name="player"/> has no land path from (x, z) to (tx, tz), e.g. an enemy wall line or closed gate
+        /// encloses the target. Used by the AI to fall back to attacking the blocking wall.
+        /// </summary>
+        public bool PathBlockedFor(int player, float x, float z, float tx, float tz)
+        {
+            var grid = Grid;
+            if (grid == null) return false;
+            var hasWall = false;
+            foreach (var u in _units)
+                if (!u.Dead && u.Built && u.Type.BWall) { hasWall = true; break; }
+            if (!hasWall) return false;
+            var side = SideOf(player);
+            int from = grid.CellOf(x, z), goal = grid.CellOf(tx, tz);
+            if (from < 0 || goal < 0) return false;
+            if (grid.BlockedFor(goal, side))
+            {
+                goal = NearestOpenCell(grid, goal, from, out _, side);
+                if (goal < 0) return true;
+            }
+            return grid.Field(goal, from, side)[from] == PathGrid.Unreachable;
         }
 
         /// <summary>One tick of walking towards (tx, tz), at most <paramref name="maxStep"/> far; slides along blocked cells.</summary>
@@ -964,9 +1034,10 @@ namespace Hussars.Sim
         private void Place(Unit u, float x, float z)
         {
             var grid = GridFor(u);
-            if (grid == null || !grid.Blocked(x, z)) { u.X = x; u.Z = z; }
-            else if (!grid.Blocked(x, u.Z)) u.X = x;
-            else if (!grid.Blocked(u.X, z)) u.Z = z;
+            var side = u.Type.Water ? 0 : SideOf(u.Player);
+            if (grid == null || !grid.Blocked(x, z, side)) { u.X = x; u.Z = z; }
+            else if (!grid.Blocked(x, u.Z, side)) u.X = x;
+            else if (!grid.Blocked(u.X, z, side)) u.Z = z;
         }
 
         /// <summary>Pushes overlapping living units apart, half the overlap each (units are discs of their type's radius).</summary>

@@ -163,13 +163,13 @@ One person, part-time, with AI coding help. Each phase has an exit check.
 | P5 Simulation core | Done, and grown since: towers fire, repair, priests heal, capture, market with price drift, artillery direct hits on buildings, buildings and trees block paths, population cap, peace time, teams. Missing: walls and gates, fire, garrisons, mercenaries, ports, ferries, fishing |
 | P6 Parity on Windows | `parity-run`: 64 rows inside tolerance, 1 outside (`c_pike_mirror` hp of side B: ours 2693, original 502, over 10 seeds; the 3-seed test passes); 4 combat/timing rows and all 14 map rows unmeasured. The long tail moves into the iteration loops below |
 | Rough skirmish (R1) | Every step built (bridge, input, HUD, victory, AI port) and a Windows player builds; the exit (a 20-minute game played to victory) has not been shown |
-| Make it a game (R2) | Mostly done, launcher included (`launcher-plan.md`); open: walls and gates, ports; sound, health bars, order markers, income deltas, missing order types and end-game statistics are in |
+| Make it a game (R2) | Mostly done, launcher included (`launcher-plan.md`); walls/gates are in (2026-12-16, `WallGateTests`, visual checks in `build/references/hussars-phase3-2026-12-16/`); open: ports; sound, health bars, order markers, income deltas, missing order types and end-game statistics are in |
 | World feel (R3) | M2 fog and M3 placement mostly done; M1 visuals (look pass: ground/foliage) and M4 HUD art/fonts progressing (checkboxes below) |
 | P7 | Mostly covered by R1/R2; open: playing a game through; sound, order types and end-game statistics are in |
 | P8 AI | `ProgressAi` port: economy and build order in; war AI now refills armies, screens guns with infantry, forms officer squads and targets end-game buildings; still missing towers, trade, defenders, zones, ships |
 | P9, P10 | Not started |
 
-**Health (2026-12-16, after N0):** `dotnet test Hussars.slnx` was 234 pass, 1 skipped (map statistics), 0 fail at N0; after the latest N2/N3 batches it is 296 pass, 1 skipped, 0 fail. The AI checksums below changed with the AI batches. Headless, seeds 1 to 3 at N0 (no crash, checksums repeat):
+**Health (2026-12-16, after N0):** `dotnet test Hussars.slnx` was 234 pass, 1 skipped (map statistics), 0 fail at N0; after the latest N2/N3/Phase 3A batches it is 317 pass, 1 skipped, 0 fail. The AI checksums below changed with the AI batches. Headless, seeds 1 to 3 at N0 (no crash, checksums repeat):
 - `--ai 2 --minutes 20` (England): 12 to 17 buildings and 40 to 113 soldiers a bot; food gathered about 180k a bot by 20 minutes (still the overproduction question). Seed 1 checksum `9eb38adae040d7b4`, unchanged by N0.
 - `--ai 4 --nations eng,rus,fra,random --teams 1,1,2,2 --minutes 10`: `random` gives `rus`, `ukr`, `swi` on seeds 1 to 3; every bot trains 18 to 41 soldiers; no one is eliminated.
 - Every playable nation against England, 10 minutes: every nation trains soldiers. Weakest Spain (12 to 22) and England itself (18 to 36); Poland (142 to 152), Scotland (103 to 112) and Portugal (58 to 104) far ahead of the rest (40 to 90), a balance question for N2.
@@ -425,7 +425,7 @@ Random maps (`maps.csv`, one run a setting):
 **Exit:** the AI completes land **and** island games, with at least one landing per island game.
 
 ### P9 — Naval and depth (2–3 months)
-- [ ] All ships, naval formations, shore bombardment; walls, towers; mercenaries; all 24 nations; DLC.
+- [ ] All ships, naval formations, shore bombardment; walls and gates are in (2026-12-16), towers are in the AI/player build path; mercenaries; all 24 nations; DLC.
 
 ### P10 — v1 release: single player (1 month)
 - [ ] Signed and notarized `.app` (Apple Developer account, $99/yr); first-run import flow; re-import after game updates.

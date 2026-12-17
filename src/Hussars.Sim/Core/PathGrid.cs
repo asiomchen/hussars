@@ -27,14 +27,17 @@ namespace Hussars.Sim
         public const int CollisionTagLand = 0, CollisionTagBridge = 10, CollisionTagBuilding = 80, CollisionTagStretchland = 85,
             CollisionTagWater = 87, CollisionTagWall = 95, CollisionTagTerrain = 101, CollisionTagLandBorder = 109, CollisionTagWaterBorder = 110;
         private readonly bool[] _blocked;
-        private readonly int[] _extra;    // overlap counts of dynamic obstacles: building masks (tag 80) and locally approximated tree/stone cells (no tag)
-        private readonly int[] _tagMax;   // highest engine collision tag stamped dynamically on each cell
+        private readonly int[] _extra;    // overlap counts of non-gate dynamic obstacles: building masks, walls and locally approximated tree/stone cells
+        private readonly int[] _tagMax;   // highest engine collision tag stamped dynamically on each cell (non-gate obstacles)
         private readonly Dictionary<int, List<(int Tag, int Count)>> _cellTags = new Dictionary<int, List<(int Tag, int Count)>>();
+        // Gates: a layer with Side 0 blocks every player (unfinished/closed gate); a layer with Side != 0 passes
+        // only that side (owner and team-mates, see World.SideOf) and blocks everyone else.
+        private readonly Dictionary<int, List<(int Side, int Tag, int Count)>> _gates = new Dictionary<int, List<(int Side, int Tag, int Count)>>();
         private byte[]? _tags;
         private readonly Dictionary<int, PathGrid> _water = new Dictionary<int, PathGrid>();
         private const long FieldCacheBudgetBytes = 128L * 1024 * 1024;   // 81 fields at 640x640, 20 at 1280x1280
-        private readonly Dictionary<int, FieldSearch> _fields = new Dictionary<int, FieldSearch>();
-        private readonly List<int> _staleFields = new List<int>();
+        private readonly Dictionary<long, FieldSearch> _fields = new Dictionary<long, FieldSearch>();
+        private readonly List<long> _staleFields = new List<long>();
         private readonly int _maxFields;
         private long _fieldClock;
 
@@ -140,12 +143,48 @@ namespace Hussars.Sim
             _tagMax[cell] = max;
         }
 
+        /// <summary>
+        /// Takes a gate block on <paramref name="cell"/> for <paramref name="side"/> (0 = closed to everyone):
+        /// the cell passes only players of that side and blocks all others.
+        /// </summary>
+        public void AddGate(int cell, int side, int collisionTag = CollisionTagWall)
+        {
+            if (cell < 0 || cell >= _extra.Length) return;
+            if (!_gates.TryGetValue(cell, out var layers)) _gates[cell] = layers = new List<(int Side, int Tag, int Count)>();
+            for (var i = 0; i < layers.Count; i++)
+                if (layers[i].Side == side && layers[i].Tag == collisionTag)
+                {
+                    layers[i] = (side, collisionTag, layers[i].Count + 1);
+                    return;
+                }
+            layers.Add((side, collisionTag, 1));
+            BlockChanged(cell, added: true, gatePassSide: side);
+        }
+
+        /// <summary>Releases one gate block for <paramref name="side"/>.</summary>
+        public void RemoveGate(int cell, int side, int collisionTag = CollisionTagWall)
+        {
+            if (!_gates.TryGetValue(cell, out var layers)) return;
+            for (var i = 0; i < layers.Count; i++)
+            {
+                if (layers[i].Side != side || layers[i].Tag != collisionTag) continue;
+                if (layers[i].Count > 1) layers[i] = (side, collisionTag, layers[i].Count - 1);
+                else layers.RemoveAt(i);
+                if (layers.Count == 0) _gates.Remove(cell);
+                BlockChanged(cell, added: false, gatePassSide: side);
+                return;
+            }
+        }
+
         /// <summary>Engine collision tag of a cell: base terrain/water tag plus the highest stamped layer (GetMapCollisionTag, layers included); 0 out of bounds.</summary>
         public int CollisionTagAt(int cell)
         {
             if (cell < 0 || cell >= _extra.Length) return CollisionTagLand;
             var tag = _tags != null ? CollisionTagOfMapCollision(_tags[cell]) : (_blocked[cell] ? CollisionTagTerrain : CollisionTagLand);
-            return Math.Max(tag, _tagMax[cell]);
+            tag = Math.Max(tag, _tagMax[cell]);
+            if (_gates.Count > 0 && _gates.TryGetValue(cell, out var gates))
+                foreach (var gate in gates) if (gate.Tag > tag) tag = gate.Tag;
+            return tag;
         }
 
         public int CollisionTagAt(float x, float z)
@@ -154,7 +193,17 @@ namespace Hussars.Sim
             return cell < 0 ? CollisionTagLand : CollisionTagAt(cell);
         }
 
-        private bool BlockedCell(int cell) => _blocked[cell] || _extra[cell] > 0;
+        private bool BlockedCell(int cell) => _blocked[cell] || _extra[cell] > 0 || (_gates.Count > 0 && _gates.ContainsKey(cell));
+
+        /// <summary>Like <see cref="BlockedCell(int)"/>, but gates owned by <paramref name="side"/> are open to that side; side 0 blocks every gate.</summary>
+        private bool BlockedCell(int cell, int side)
+        {
+            if (_blocked[cell] || _extra[cell] > 0) return true;
+            if (_gates.Count == 0 || !_gates.TryGetValue(cell, out var gates)) return false;
+            foreach (var gate in gates)
+                if (side == 0 || gate.Side != side) return true;
+            return false;
+        }
 
         /// <summary>
         /// Keeps cached fields whose settled region (true cost &lt;= Level) is untouched by a dynamic block change.
@@ -163,13 +212,15 @@ namespace Hussars.Sim
         /// <see cref="BlockedCell"/> live. An added block must still drop an unsettled tentative cost so Expand cannot
         /// later settle a blocked cell.
         /// </summary>
-        private void BlockChanged(int cell, bool added)
+        private void BlockChanged(int cell, bool added, int? gatePassSide = null)
         {
             int cx = cell % Width, cz = cell / Width;
             _staleFields.Clear();
             foreach (var pair in _fields)
             {
                 var search = pair.Value;
+                // A gate change does not affect paths that already pass through its owner side.
+                if (gatePassSide is int pass && pass != 0 && search.Side == pass) continue;
                 var touched = false;
                 for (var dz = -1; dz <= 1 && !touched; dz++)
                     for (var dx = -1; dx <= 1; dx++)
@@ -184,11 +235,18 @@ namespace Hussars.Sim
             foreach (var goal in _staleFields) _fields.Remove(goal);
         }
 
-        /// <summary>Outside the map counts as blocked; includes stamped buildings, trees and stones.</summary>
+        /// <summary>Outside the map counts as blocked; includes stamped buildings, trees and stones, and gates of any side.</summary>
         public bool Blocked(float x, float z)
         {
             var c = CellOf(x, z);
             return c < 0 || BlockedCell(c);
+        }
+
+        /// <summary>Like <see cref="Blocked(float, float)"/>, but gates owned by <paramref name="side"/> are open to that side; side 0 blocks every gate.</summary>
+        public bool Blocked(float x, float z, int side)
+        {
+            var c = CellOf(x, z);
+            return c < 0 || BlockedCell(c, side);
         }
 
         /// <summary>Base terrain/water collision only (no dynamic obstacles), for placement checks.</summary>
@@ -200,6 +258,8 @@ namespace Hussars.Sim
 
         /// <summary>Whether a cell index is blocked, including dynamic obstacles; out-of-range counts as blocked.</summary>
         public bool Blocked(int cell) => cell < 0 || cell >= _extra.Length || BlockedCell(cell);
+        /// <summary>Whether a cell index is blocked for <paramref name="side"/> (gates owned by that side pass); side 0 blocks every gate.</summary>
+        public bool BlockedFor(int cell, int side) => cell < 0 || cell >= _extra.Length || BlockedCell(cell, side);
 
         /// <summary>
         /// Cost to reach <paramref name="goal"/> from every cell (Dijkstra, 8 neighbours, no corner cutting); cached per goal.
@@ -207,19 +267,23 @@ namespace Hussars.Sim
         /// from its goal does not pay for the whole 640 x 640 grid. Settled cells hold their final cost; the rest must not be read
         /// (<see cref="NextCell"/> only looks at cells cheaper than the one asked about, and those are settled).
         /// </summary>
-        public int[] Field(int goal, int need = -1)
+        public int[] Field(int goal, int need = -1) => Field(goal, need, 0);
+
+        /// <summary>Like <see cref="Field(int, int)"/> for a player side: gates owned by that side are open.</summary>
+        public int[] Field(int goal, int need, int side)
         {
-            if (!_fields.TryGetValue(goal, out var search))
+            long key = ((long)side << 32) | (uint)goal;
+            if (!_fields.TryGetValue(key, out var search))
             {
                 if (_fields.Count >= _maxFields)
                 {
-                    var oldestGoal = 0;
+                    var oldestGoal = 0L;
                     var oldestUsed = long.MaxValue;
                     foreach (var pair in _fields)
                         if (pair.Value.LastUsed < oldestUsed) { oldestUsed = pair.Value.LastUsed; oldestGoal = pair.Key; }
                     _fields.Remove(oldestGoal);
                 }
-                _fields[goal] = search = new FieldSearch(_blocked.Length, goal);
+                _fields[key] = search = new FieldSearch(_blocked.Length, goal, side);
             }
             search.LastUsed = ++_fieldClock;
             Expand(search, need);
@@ -230,17 +294,19 @@ namespace Hussars.Sim
         {
             public readonly int[] Cost;
             public readonly List<int>[] Bucket = new List<int>[Diagonal + 1];   // Dial's queue: costs in the frontier differ by at most 7
+            public readonly int Side;
             public int Level = -1;   // every cell of true cost <= Level is settled
             public int Pending = 1;  // queued entries, stale ones included
             public long LastUsed;
 
-            public FieldSearch(int cells, int goal)
+            public FieldSearch(int cells, int goal, int side)
             {
                 Cost = new int[cells];
                 Array.Fill(Cost, Unreachable);
                 for (var i = 0; i < Bucket.Length; i++) Bucket[i] = new List<int>();
                 Cost[goal] = 0;
                 Bucket[0].Add(goal);
+                Side = side;
             }
 
             public bool IsSettled(int cell) => Level >= 0 && Cost[cell] <= Level;
@@ -262,7 +328,7 @@ namespace Hussars.Sim
                         int nx = cx + dx, nz = cz + dz;
                         if (nx < 0 || nz < 0 || nx >= Width || nz >= Height) continue;
                         var n = nz * Width + nx;
-                        if (BlockedCell(n) || (dx != 0 && dz != 0 && (BlockedCell(cz * Width + nx) || BlockedCell(nz * Width + cx)))) continue;
+                        if (BlockedCell(n, s.Side) || (dx != 0 && dz != 0 && (BlockedCell(cz * Width + nx, s.Side) || BlockedCell(nz * Width + cx, s.Side)))) continue;
                         var c = level + step;
                         if (c >= s.Cost[n]) continue;
                         s.Cost[n] = c;
@@ -276,7 +342,10 @@ namespace Hussars.Sim
         }
 
         /// <summary>The neighbour of <paramref name="cell"/> that is cheapest towards the goal, or -1 when none is (unreachable or already there).</summary>
-        public int NextCell(int[] field, int cell)
+        public int NextCell(int[] field, int cell) => NextCell(field, cell, 0);
+
+        /// <summary>Like <see cref="NextCell(int[], int)"/> for a field built for <paramref name="side"/>.</summary>
+        public int NextCell(int[] field, int cell, int side)
         {
             int cx = cell % Width, cz = cell / Width, best = -1, bestCost = field[cell];
             foreach (var (dx, dz, _) in Neighbours)
@@ -284,8 +353,8 @@ namespace Hussars.Sim
                 int nx = cx + dx, nz = cz + dz;
                 if (nx < 0 || nz < 0 || nx >= Width || nz >= Height) continue;
                 var n = nz * Width + nx;
-                if (BlockedCell(n) || field[n] >= bestCost) continue;
-                if (dx != 0 && dz != 0 && (BlockedCell(cz * Width + nx) || BlockedCell(nz * Width + cx))) continue;
+                if (BlockedCell(n, side) || field[n] >= bestCost) continue;
+                if (dx != 0 && dz != 0 && (BlockedCell(cz * Width + nx, side) || BlockedCell(nz * Width + cx, side))) continue;
                 best = n; bestCost = field[n];
             }
             return best;
