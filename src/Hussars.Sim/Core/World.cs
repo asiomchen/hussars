@@ -100,7 +100,7 @@ namespace Hussars.Sim
         public bool ReturningFromFishing => FishingActive && FishReturning;
         /// <summary>Ferry cargo room: the script transport value plus ferry.1's single_inside upgrade.</summary>
         public int TransportCapacity => Naval.TransportCapacity(this);
-        internal float Progress, TrainProgress, WorkLeft, JobX, JobZ;
+        internal float Progress, WorkLeft, JobX, JobZ;
         /// <summary>Which of the site's builder points this peasant stands at, -1 for none yet.</summary>
         internal int BuildSlot = -1;
         internal bool Stamped;   // its footprint is currently blocked in the path grid
@@ -110,7 +110,8 @@ namespace Hussars.Sim
         internal ResourceNode? Node;
         internal Unit? Site;
         internal Unit? SwungAt;   // the site this builder has already swung at (its first swing there starts late)
-        internal Queue<UnitType>? Queue;
+        /// <summary>Production orders (gc_obj_order_type_produce), head first: each carries remaining amount or -1 infinite and progress.</summary>
+        internal List<ProductionOrder>? Produce;
         /// <summary>Upgrades this building is researching, in order; the head has taken <see cref="ResearchProgress"/> of its time.</summary>
         internal Queue<UpgradeType>? Research;
         internal float ResearchProgress, ResearchWait;
@@ -120,17 +121,64 @@ namespace Hussars.Sim
         public Squad? Squad { get; internal set; }
         /// <summary>No job, no order, no target, not inside a building: free for new work.</summary>
         public bool Idle => Job == Job.None && !HasGoal && Target == null && Inside == null && !Type.IsBuilding;
-        public bool Training => Queue != null && Queue.Count > 0;
+        public bool Training => Produce != null && Produce.Count > 0;
+        /// <summary>The sid of the order at the head of the production queue, or null.</summary>
+        public string? TrainingHead => Training ? Produce![0].Sid : null;
         /// <summary>How far the unit at the head of the queue is made, 0 to 1.</summary>
-        public float TrainFraction => Training ? Math.Min(1, TrainProgress) : 0;
+        public float TrainFraction => Training ? Math.Min(1, Produce![0].Progress) : 0;
+        /// <summary>Head progress for a panel icon: the head order's progress when it produces <paramref name="sid"/>, else 0.</summary>
+        public float TrainFractionOf(string sid) => TrainingHead == sid ? TrainFraction : 0;
         /// <summary>The upgrade being researched at the head of the queue, or null.</summary>
         public string? ResearchHead => Research != null && Research.Count > 0 ? Research.Peek().Id : null;
         /// <summary>How far the head upgrade of the research queue is done, 0 to 1.</summary>
         public float ResearchFraction => Research != null && Research.Count > 0 ? Math.Min(1, ResearchProgress) : 0;
-        /// <summary>The unit types waiting in the queue, head first.</summary>
-        public IEnumerable<UnitType> Queued() => Queue ?? (IEnumerable<UnitType>)Array.Empty<UnitType>();
-        /// <summary>How many units of this sid wait in the training queue.</summary>
-        public int Queued(string sid) { var n = 0; if (Queue != null) foreach (var t in Queue) if (t.Sid == sid) n++; return n; }
+        /// <summary>True while an upgrade is queued or being researched here.</summary>
+        public bool IsResearching => Research != null && Research.Count > 0;
+        /// <summary>The production orders (head first): sid, remaining amount or -1 infinite, progress and the owned count paid at ordering.</summary>
+        public IReadOnlyList<ProductionOrder> ProductionOrders => Produce ?? (IReadOnlyList<ProductionOrder>)Array.Empty<ProductionOrder>();
+        /// <summary>The unit types waiting in the queue, head first (an infinite order appears once; use <see cref="Queued(string)"/> and <see cref="InfiniteQueued(string)"/> for panel totals).</summary>
+        public IEnumerable<UnitType> Queued()
+        {
+            if (Produce == null) yield break;
+            foreach (var o in Produce)
+            {
+                if (o.Amount < 0) { yield return o.Type; continue; }
+                for (var i = 0; i < o.Amount; i++) yield return o.Type;
+            }
+        }
+        /// <summary>How many finite units of this sid wait in the training queue (infinite orders are counted by <see cref="InfiniteQueued"/>).</summary>
+        public int Queued(string sid)
+        {
+            var n = 0;
+            if (Produce != null) foreach (var o in Produce) if (o.Sid == sid && o.Amount > 0) n += o.Amount;
+            return n;
+        }
+        /// <summary>How many infinite orders of this sid wait in the training queue (gc_obj_order_produce_infinite = -1).</summary>
+        public int InfiniteQueued(string sid)
+        {
+            var n = 0;
+            if (Produce != null) foreach (var o in Produce) if (o.Sid == sid && o.Amount < 0) n++;
+            return n;
+        }
+        /// <summary>True when this building has an endless order for <paramref name="sid"/>.</summary>
+        public bool IsInfinite(string sid) => InfiniteQueued(sid) > 0;
+        /// <summary>The upgrades waiting in the research queue, head first.</summary>
+        public IEnumerable<UpgradeType> QueuedResearch() => Research ?? (IEnumerable<UpgradeType>)Array.Empty<UpgradeType>();
+        /// <summary>How many queued research orders have this upgrade id (usually 0 or 1).</summary>
+        public int ResearchQueued(string upgradeId)
+        {
+            var n = 0;
+            if (Research != null) foreach (var up in Research) if (up.Id == upgradeId) n++;
+            return n;
+        }
+        /// <summary>0-based position of an upgrade in the research queue (0 is being researched), or -1 when not queued.</summary>
+        public int ResearchPosition(string upgradeId)
+        {
+            if (Research == null) return -1;
+            var i = 0;
+            foreach (var up in Research) { if (up.Id == upgradeId) return i; i++; }
+            return -1;
+        }
         /// <summary>The resource type (PlayerState.Food, Wood, ...) this unit is gathering, 0 when it is not gathering.</summary>
         public int GatheringType => Job == Job.Gather && Node != null ? Node.Type : 0;
         /// <summary>The foundation this unit is building, null when it is not.</summary>
@@ -558,7 +606,7 @@ namespace Hussars.Sim
             if (u.Type.IsBuilding)
             {
                 if (u.Type.BGate && u.Built) RestampGate(u);
-                u.Queue = null; u.TrainProgress = 0;   // shortcut: queued units/research are cleared without refund
+                u.Produce = null;   // shortcut: queued units/research are cleared without refund
                 u.Research = null; u.ResearchProgress = 0; u.ResearchWait = 0;   // ReleaseResearch already cleared the old owner's busy entry
                 u.Target = null; u.AttackDelay = 0;
             }

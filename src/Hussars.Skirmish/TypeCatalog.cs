@@ -8,6 +8,26 @@ using Hussars.Sim;
 
 namespace Hussars.Skirmish
 {
+    /// <summary>
+    /// One fixedproduce entry of a producer (building or peasant build list) in record order: the produced/built sid, its panel
+    /// control-grid cell (x, y from the country record) and the accesscontrol requirements of that sid.
+    /// </summary>
+    public readonly struct ProduceSlot
+    {
+        public ProduceSlot(string producer, string sid, int x, int y, int index, string[] requirements)
+        {
+            Producer = producer; Sid = sid; X = x; Y = y; Index = index; Requirements = requirements;
+        }
+        public string Producer { get; }
+        public string Sid { get; }
+        public int X { get; }
+        public int Y { get; }
+        /// <summary>0-based position in the producer's fixedproduce build list (the panel draws in this order).</summary>
+        public int Index { get; }
+        /// <summary>accesscontrol requirements (required building sids or done upgrade ids) for this sid.</summary>
+        public string[] Requirements { get; }
+    }
+
     /// <summary>Unit and building types of one nation, built from the imported script records and cached.</summary>
     public sealed class TypeCatalog
     {
@@ -57,6 +77,93 @@ namespace Hussars.Skirmish
                             _requires[key] = req.Cast<object?>().OfType<string>().Where(s => s.Length > 0).ToArray();
             }
             return _requires.TryGetValue(sid, out var requires) ? requires : Array.Empty<string>();
+        }
+
+        private Dictionary<string, ProduceSlot[]>? _produceSlots;
+        /// <summary>
+        /// <c>fixedproduce</c> entries of a producer sid in record order (the panel draws these in their x, y cells instead of sorting).
+        /// For a peasant this is the building list, for a town hall the peasant, for a barracks its soldiers.
+        /// </summary>
+        public IReadOnlyList<ProduceSlot> ProduceSlots(string producerSid)
+        {
+            if (_produceSlots == null)
+            {
+                var sets = new Dictionary<string, List<ProduceSlot>>();
+                if (NationData.Country.TryGetValue("fixedproduce", out var fp) && fp is IList fl)
+                    foreach (var o in fl)
+                        if (o is IDictionary<string, object?> f && f.TryGetValue("id", out var pid) && pid is string producer && producer.Length > 0
+                            && f.TryGetValue("build", out var bl) && bl is IList builds)
+                        {
+                            if (!sets.TryGetValue(producer, out var list)) sets[producer] = list = new List<ProduceSlot>();
+                            foreach (var b in builds)
+                                if (b is IDictionary<string, object?> bd && bd.TryGetValue("id", out var bid) && bid is string made && made.Length > 0)
+                                    list.Add(new ProduceSlot(producer, made, IntOf(bd, "x"), IntOf(bd, "y"), list.Count, RequirementsOf(made)));
+                        }
+                _produceSlots = sets.ToDictionary(kv => kv.Key, kv => kv.Value.ToArray());
+            }
+            return _produceSlots.TryGetValue(producerSid, out var slots) ? slots : Array.Empty<ProduceSlot>();
+        }
+
+        /// <summary>The panel grid cell of a fixedproduce entry, or null when the producer does not list it.</summary>
+        public (int X, int Y)? ProduceCell(string producerSid, string sid)
+        {
+            foreach (var s in ProduceSlots(producerSid)) if (s.Sid == sid) return (s.X, s.Y);
+            return null;
+        }
+
+        private static int IntOf(IDictionary<string, object?> d, string key) =>
+            d.TryGetValue(key, out var v) && v != null && !(v is string) && !(v is bool) ? Convert.ToInt32(v) : 0;
+
+        private UpgradeTable? _upgrades;
+        private Dictionary<string, UpgradeType[]>? _upgradeSlots;
+        /// <summary>The nation's upgrade table (same records the session passes to <c>World.SetUpgrades</c>), read lazily for panel metadata.</summary>
+        public UpgradeTable Upgrades => _upgrades ??= UpgradeTable.FromScript(NationData.Country);
+
+        /// <summary>
+        /// Upgrade records belonging to a building sid in country-record order, with their x, y panel cells, level, price, time,
+        /// links flags and accesscontrol requirements (the panel draws the building's upgradeplace list by those cells).
+        /// </summary>
+        public IReadOnlyList<UpgradeType> UpgradesOf(string buildingSid)
+        {
+            if (_upgradeSlots == null)
+            {
+                _upgradeSlots = new Dictionary<string, UpgradeType[]>();
+                var ids = new Dictionary<string, List<string>>();
+                if (NationData.Country.TryGetValue("upgradeplace", out var up) && up is IList upl)
+                    foreach (var o in upl)
+                        if (o is IDictionary<string, object?> p && p.TryGetValue("id", out var pid) && pid is string place && place.Length > 0
+                            && p.TryGetValue("upgrade", out var ul) && ul is IList upList)
+                        {
+                            if (!ids.TryGetValue(place, out var list)) ids[place] = list = new List<string>();
+                            list.AddRange(upList.OfType<string>().Where(s => s.Length > 0));
+                        }
+                if (ids.Count > 0)
+                {
+                    foreach (var kv in ids)
+                        _upgradeSlots[kv.Key] = kv.Value.Select(id => Upgrades.Get(id)).Where(u => u != null).Select(u => u!).ToArray();
+                }
+                else if (NationData.Country.TryGetValue("upgrade", out var ur) && ur is IList url)
+                {
+                    foreach (var o in url)
+                    {
+                        if (!(o is IDictionary<string, object?> d) || !(d.TryGetValue("id", out var idv) && idv is string id) || id.Length == 0) continue;
+                        var t = Upgrades.Get(id);
+                        if (t == null) continue;
+                        if (!ids.TryGetValue(t.Place, out var list)) ids[t.Place] = list = new List<string>();
+                        list.Add(id);
+                    }
+                    foreach (var kv in ids)
+                        _upgradeSlots[kv.Key] = kv.Value.Select(id => Upgrades.Get(id)).Where(u => u != null).Select(u => u!).ToArray();
+                }
+            }
+            return _upgradeSlots.TryGetValue(buildingSid, out var ups) ? ups : Array.Empty<UpgradeType>();
+        }
+
+        /// <summary>The panel grid cell (x, y) of an upgrade record, or null when the nation has no such upgrade.</summary>
+        public (int X, int Y)? UpgradeCell(string upgradeId)
+        {
+            var up = Upgrades.Get(upgradeId);
+            return up == null ? null : (up.X, up.Y);
         }
 
         private void ResolveWalls()

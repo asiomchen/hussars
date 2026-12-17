@@ -6,6 +6,7 @@ using System.Linq;
 using Hussars.AI;
 using Hussars.Formats;
 using Hussars.Game.Cameras;
+using Hussars.Game.Rendering;
 using Hussars.Importer;
 using Hussars.Sim;
 using Hussars.Skirmish;
@@ -22,19 +23,9 @@ namespace Hussars.Game
     /// S stands ground, C cancels it, Ctrl+S stops, Pause / Ctrl+Shift+P pauses, Space centres on the selection, + and - change the speed,
     /// 0-9 are control groups (Ctrl sets, Shift adds), Ctrl+P or ` (or the button under the population) selects the idle peasants. A lone officer's panel forms a squad of nearby soldiers (with a drummer); J, K and L set line, column and square; clicking a squad member selects the squad and squads move as a block. Everything goes through <see cref="SkirmishSession"/>'s commands.
     /// </summary>
-    public sealed class SkirmishInput : MonoBehaviour
+    public sealed partial class SkirmishInput : MonoBehaviour
     {
         private const float UnitRadius = 20, BuildingRadius = 48, DragThreshold = 6;
-        // The peasant's 6x3 build grid, row by row, 0 = empty. shortcut: the original's slot order is not in the data files; row 1 and the centre's slot are as seen
-        // in play, the rest is a guess. The mine slot stays empty. Port, Wall and Gate resolve the nation's real buildings from the script data
-        // (TypeCatalog.Port/Wall/Gate); a nation without one gets a disabled slot.
-        private const int WallSlot = -1, GateSlot = -2;
-        private static readonly int[] BuildSlots =
-        {
-            AiRole.House, AiRole.Mill, AiRole.Store, 0, AiRole.Temple, AiRole.Port,
-            AiRole.Smith, AiRole.Barracks17, AiRole.Stable, AiRole.Market, AiRole.Academy, AiRole.ArtDepot,
-            AiRole.DipCenter, AiRole.Tower, GateSlot, AiRole.Center, WallSlot, 0,
-        };
         private static readonly string[] ResourceLetters = { "", "F", "W", "S", "G", "I", "C" };
 
         private SkirmishSession _game = null!;
@@ -71,9 +62,20 @@ namespace Hussars.Game
             _scriptedGhost = new Vector2(x, z);
         }
 
+        /// <summary>Opening the game menu or the end screen cancels building placement and armed order modes (onshortcut.inc 904-926).</summary>
+        public void CancelInput()
+        {
+            _placing = null;
+            _scriptedGhost = null;
+            _mode = InputMode.None;
+            _dragging = false;
+        }
+
         private UiIcons _icons = null!;
 
         public SkirmishAudio? Audio;
+        /// <summary>Event-log sink wired to <see cref="Rendering.Hud.Log"/>; panel failures (not enough resources) go here.</summary>
+        public System.Action<string>? Notify;
 
         private readonly Dictionary<string, Texture2D> _cursorTextures = new Dictionary<string, Texture2D>();
         private string _cursorName = "";
@@ -157,7 +159,7 @@ namespace Hussars.Game
                     if (r.Gone) continue;
                     float dx = r.X - gx, dz = r.Z - gz, d = dx * dx + dz * dz;
                     if (d >= bestD) continue;
-                    if (r.Type == PlayerState.Wood || r.Type == PlayerState.Stone || (r.Type == PlayerState.Food && r.IsField && r.Ripe)) { best = r; bestD = d; }
+                    if (r.Type == PlayerState.Wood || r.Type == PlayerState.Stone || (r.Type == PlayerState.Food && r.Ripe)) { best = r; bestD = d; }
                 }
                 if (best != null)
                 {
@@ -200,8 +202,37 @@ namespace Hussars.Game
             if (_selected.Count > 0) Audio?.PlayAck(_selected[0].Type);
         }
 
+        /// <summary>Scripted runs (HUSSARS_AUTO selectall): the Ctrl+click / double-click select-all-of-type action for a sid; logs the resulting selection size.</summary>
+        public string ScriptSelectAllOfType(string sid, bool shift)
+        {
+            Unit? hit = null;
+            foreach (var u in _game.World.Units)
+            {
+                if (u.Player != Human || u.Dead || u.Inside != null) continue;
+                if (u.Squad == null && u.Type.Sid == sid) { hit = u; break; }
+                if (hit == null && SelectionType(u) == sid) hit = u;
+            }
+            if (hit == null) return "no " + sid;
+            SelectAllOfType(hit, shift);
+            return $"{_selected.Count} selected ({string.Join(",", _selected.GroupBy(u => SelectionType(u)).Select(g => g.Key + ":" + g.Count()))})";
+        }
+
+        /// <summary>
+        /// Scripted runs (HUSSARS_AUTO rally=dx,dz / rallyworld=x,z): the right-click rally action for the current building-only selection.
+        /// Returns a one-line result for the auto log.
+        /// </summary>
+        public string ScriptRally(float x, float z)
+        {
+            if (_game == null) return "no game";
+            if (_selected.Count == 0) return "no selection";
+            if (_selected.Any(u => !u.Type.IsBuilding)) return "units selected";
+            var rally = _selected.Where(CanRally).ToList();
+            if (rally.Count == 0) return "no rally building selected";
+            _game.SetRally(rally, x, z);
+            return $"{rally.Count} buildings at {x:0.0},{z:0.0} [{string.Join(",", rally.Select(b => b.Type.Sid))}]";
+        }
+
         private int Human => _game.Human;
-        private int _marketSell = 1, _marketBuy = 2, _marketAmount = 10;
 
         // ---- picking ----
 
@@ -276,9 +307,13 @@ namespace Hussars.Game
         {
             _selected.RemoveAll(u => u.Dead);
             DrawWorldRings();
-            var mouse = (Vector2)Input.mousePosition;
-            var overIdle = IdleRect.Contains(new Vector2(mouse.x, Screen.height - mouse.y));
-            var overPanel = overIdle || _panel.Contains(new Vector2(mouse.x, Screen.height - mouse.y));
+            var mouse = (Vector2)Input.mousePosition;   // bottom-left origin
+            // HUD rects (Hud, _panel, IdleRect) are IMGUI top-left pixels; the minimap works in bottom-left pixels like the mouse
+            var top = new Vector2(mouse.x, Screen.height - mouse.y);
+            var overIdle = IdleRect.Contains(top);
+            var overPanel = overIdle || _panel.Contains(top);
+            var overHud = overPanel || Minimap.Contains(mouse)
+                || Hud.ResourceBarRect().Contains(top) || Hud.MenuButtonRect().Contains(top) || Hud.PopulationRect().Contains(top);
             var alt = Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt);
             var shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
             var ctrl = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
@@ -293,7 +328,7 @@ namespace Hussars.Game
                 GhostValid = _ghostCheck.Valid;
                 GhostReason = _ghostCheck.Reason;
             }
-            else if (_placing != null && !overPanel && Ground(mouse, out var gx0, out var gz0))
+            else if (_placing != null && !overHud && Ground(mouse, out var gx0, out var gz0))
             {
                 _ghostCheck = _game.CheckPlacement(_placing, gx0, gz0);
                 GhostAt = new Vector2(_ghostCheck.X, _ghostCheck.Z);
@@ -339,7 +374,7 @@ namespace Hussars.Game
                 }
             }
 
-            if (Input.GetMouseButtonDown(0) && !alt && !overPanel)
+            if (Input.GetMouseButtonDown(0) && !alt && !overHud)
             {
                 if (_placing != null) { PlaceAt(mouse, shift); return; }
                 if (_mode == InputMode.AttackMove) _mode = InputMode.None;   // original: LMB down clears attack mode
@@ -350,8 +385,11 @@ namespace Hussars.Game
                 _dragging = false;
                 if ((mouse - _dragStart).magnitude < DragThreshold)
                 {
-                    if (_mode != InputMode.None) ModeClick(mouse, shift);
-                    else Click(mouse, shift);
+                    if (!overHud)
+                    {
+                        if (_mode != InputMode.None) ModeClick(mouse, shift);
+                        else Click(mouse, shift, ctrl);
+                    }
                 }
                 else
                 {
@@ -359,7 +397,7 @@ namespace Hussars.Game
                     _mode = InputMode.None;
                 }
             }
-            if (Input.GetMouseButtonDown(1) && !overPanel)
+            if (Input.GetMouseButtonDown(1) && !overHud)
             {
                 if (_placing != null) _placing = null;
                 else if (_mode == InputMode.Guard || _mode == InputMode.Patrol || _mode == InputMode.AttackGround) _mode = InputMode.None;   // original RMB cancels these modes
@@ -370,14 +408,69 @@ namespace Hussars.Game
                     Order(mouse, attackMove, shift);
                 }
             }
-            UpdateCursor(mouse, overPanel);
+            UpdateCursor(mouse, overHud);
         }
 
-        private void Click(Vector2 pixel, bool add)
+        private float _lastClickAt = -10f;
+        private Vector2 _lastClickPos;
+        private Unit? _lastClickUnit;
+
+        /// <summary>
+        /// The type a unit counts as in selection rules: a squad's officer and drummer resolve to the squad's soldier type
+        /// (_unit_GetUnitForSelectionByType / _unit_SelectSquadUnit).
+        /// </summary>
+        private static string SelectionType(Unit u)
         {
-            if (!add) _selected.Clear();
+            var sq = u.Squad;
+            if (sq != null && (u == sq.Officer || u == sq.Drummer))
+            {
+                var soldier = sq.Members.FirstOrDefault(m => !m.Dead && m != sq.Officer && m != sq.Drummer);
+                if (soldier != null) return soldier.Type.Sid;
+            }
+            return u.Type.Sid;
+        }
+
+        /// <summary>
+        /// _misc_SelectAllUnitsOfType(cid, id, True, False, Shift, squadSel): every own object of that type on the map (units and
+        /// buildings; officers/drummers count as their squad's soldiers, squads are included whole). Shift keeps the selection and adds.
+        /// </summary>
+        private void SelectAllOfType(Unit hit, bool shift)
+        {
+            var sid = SelectionType(hit);
+            var found = new List<Unit>();
+            var squads = new HashSet<Squad>();
+            foreach (var u in _game.World.Units)
+            {
+                if (u.Player != Human || u.Dead || u.Inside != null) continue;
+                var sq = u.Squad;
+                if (sq != null)
+                {
+                    if (squads.Add(sq) && sq.Members.Any(m => !m.Dead && m.Inside == null && SelectionType(m) == sid))
+                        foreach (var m in sq.Members)
+                            if (!m.Dead && m.Inside == null) found.Add(m);
+                }
+                else if (u.Type.Sid == sid) found.Add(u);
+            }
+            if (!shift) _selected.Clear();
+            foreach (var u in found) if (!_selected.Contains(u)) _selected.Add(u);
+            if (found.Count > 0) Audio?.PlayAck(hit.Type);
+        }
+
+        private void Click(Vector2 pixel, bool add, bool ctrl)
+        {
             var hit = Pick(pixel, u => u.Player == Human && !u.Type.IsBuilding) ?? Pick(pixel, u => u.Player == Human && u.Type.IsBuilding);
-            if (hit == null) return;
+            var now = Time.unscaledTime;
+            // GUI double click on the same object within 0.35 s and 8 px (engine double-click window is not in the scripts)
+            var dbl = hit != null && hit == _lastClickUnit && now - _lastClickAt <= 0.35f && (pixel - _lastClickPos).magnitude <= 8f;
+            _lastClickAt = now; _lastClickPos = pixel; _lastClickUnit = hit;
+            if (hit != null && (ctrl || dbl)) { SelectAllOfType(hit, add); return; }
+            if (hit == null)
+            {
+                // empty ground clears unless Shift/Ctrl keeps the selection (onmousedown.inc 346-357)
+                if (!add && !ctrl) _selected.Clear();
+                return;
+            }
+            if (!add) _selected.Clear();
             // a squad member selects its whole squad (TSquad.fSelected)
             foreach (var u in hit.Squad?.Members ?? new List<Unit> { hit })
                 if (!u.Dead && !_selected.Contains(u)) _selected.Add(u);
@@ -502,9 +595,9 @@ namespace Hussars.Game
 
         private GUIStyle? _idleCount;
 
-        /// <summary>CanSetRallyPointByObjBase: mines, and buildings other than the mill that the nation trains units in.</summary>
+        /// <summary>CanSetRallyPointByObjBase (unit.script 583-591): mines (peasantabsorber &gt; 0), and buildings other than the mill that have a fixedproduce record. No built check in the script.</summary>
         private bool CanRally(Unit u) =>
-            u.Type.IsBuilding && !u.Dead && (u.Type.PeasantAbsorber > 0 || (u.Type.Usage != 1 && _nation.Produces(u.Type.Sid).Any()));   // 1: gc_obj_usage_mill
+            u.Type.IsBuilding && !u.Dead && u.Player == Human && (u.Type.PeasantAbsorber > 0 || (u.Type.Usage != 1 && _nation.Produces(u.Type.Sid).Any()));   // 1: gc_obj_usage_mill
 
         /// <summary><c>_player_CheckAccessControlRequirements</c>: required buildings stand and required upgrades (e.g. frigate/battleship unlocks) are done.</summary>
         private bool RequirementsMet(string sid)
@@ -515,14 +608,30 @@ namespace Hussars.Game
 
         // ---- orders ----
 
+        /// <summary>Right-click with only buildings selected: rally-capable ones get the point (SelectedUnitsSetRallyPoint / bcansetrally).</summary>
+        private bool RallySelected(float x, float z)
+        {
+            var rally = _selected.Where(CanRally).ToList();
+            if (rally.Count == 0) return false;
+            _game.SetRally(rally, x, z);
+            return true;
+        }
+
+        /// <summary>Units of a mixed selection that cannot take a target order walk to the clicked ground (same as gather).</summary>
+        private void MoveRest(List<Unit> rest, Vector2 pixel, bool attackMove, bool queue)
+        {
+            if (rest.Count == 0 || !Ground(pixel, out var x, out var z)) return;
+            _game.Move(rest, x, z, attackMove, queue);
+            Marker(x, z, attackMove);
+        }
+
         private void Order(Vector2 pixel, bool attackMove, bool queue)
         {
             var mobile = _selected.Where(u => !u.Type.IsBuilding).ToList();
             if (mobile.Count == 0)
             {
                 // only buildings selected: the right-click sets the rally point of those that can have one (input.md "Right-click")
-                var rally = _selected.Where(CanRally).ToList();
-                if (rally.Count > 0 && Ground(pixel, out var rx, out var rz)) _game.SetRally(rally, rx, rz);
+                if (Ground(pixel, out var rx, out var rz)) RallySelected(rx, rz);
                 return;
             }
             var peasants = mobile.Where(u => u.Type.Usage == UnitType.UsagePeasant).ToList();
@@ -531,8 +640,21 @@ namespace Hussars.Game
             var own = Pick(pixel, u => u.Player == Human && u.Type.IsBuilding);
             if (own != null && peasants.Count > 0)
             {
-                if (!own.Built || own.Hp < own.Type.MaxHp) { _game.Help(peasants, own, queue); return; }
-                if (own.Type.Usage == 7) { _game.Enter(peasants, own, queue); return; }   // gc_obj_usage_mine
+                // own unfinished building: help build; built damaged: repair (Help routes to World.OrderBuild/OrderRepair)
+                if (!own.Built || own.Hp < own.Type.MaxHp)
+                {
+                    _game.Help(peasants, own, queue);
+                    Audio?.PlayAck(peasants[0].Type);
+                    MoveRest(mobile.Except(peasants).ToList(), pixel, attackMove, queue);
+                    return;
+                }
+                if (own.Type.Usage == 7)   // gc_obj_usage_mine
+                {
+                    _game.Enter(peasants, own, queue);
+                    Audio?.PlayAck(peasants[0].Type);
+                    MoveRest(mobile.Except(peasants).ToList(), pixel, attackMove, queue);
+                    return;
+                }
             }
             // ferries: right-click a friendly transport with land units selected to board; with no room/range, walk them to its shore
             var land = mobile.Where(u => !u.Type.Water && u.Player == Human && !u.Dead).ToList();
@@ -575,6 +697,8 @@ namespace Hussars.Game
                 foreach (var r in _game.World.Resources)
                 {
                     if (r.Gone) continue;
+                    // original: food only from a ripened field (TRes.brised); an unripe field is not a gather target
+                    if (r.Type == PlayerState.Food && !r.Ripe) continue;
                     float dx = r.X - x, dz = r.Z - z, d = dx * dx + dz * dz;
                     if (d < best) { best = d; node = r; }
                 }
@@ -627,7 +751,10 @@ namespace Hussars.Game
         {
             if (_placing == null || !Ground(pixel, out var x, out var z)) return;
             var check = _game.CheckPlacement(_placing, x, z);
-            if (!check.Valid) return;
+            if (!check.Valid) return;   // OnGUI shows GhostReason at the cursor
+            var pl = _game.World.Player(Human);
+            var cost = _game.World.Cost(_placing, Human);
+            if (!pl.CanPay(cost)) { NotEnoughResources(cost, pl); return; }
             var peasants = _selected.Where(u => u.Type.Usage == UnitType.UsagePeasant).ToList();
             var site = _game.Build(_placing.Sid, check.X, check.Z, peasants);
             if (site != null) Audio?.PlayAck(peasants.Count > 0 ? peasants[0].Type : site.Type);
@@ -636,24 +763,6 @@ namespace Hussars.Game
 
         // ---- drawing and the panel ----
 
-        private void Rectangle(Rect r, Color c, float w = 2)
-        {
-            var old = GUI.color;
-            GUI.color = c;
-            GUI.DrawTexture(new Rect(r.xMin, r.yMin, r.width, w), _white);
-            GUI.DrawTexture(new Rect(r.xMin, r.yMax - w, r.width, w), _white);
-            GUI.DrawTexture(new Rect(r.xMin, r.yMin, w, r.height), _white);
-            GUI.DrawTexture(new Rect(r.xMax - w, r.yMin, w, r.height), _white);
-            GUI.color = old;
-        }
-
-        private string Price(UnitType type)
-        {
-            var cost = _game.World.Cost(type, Human);
-            var parts = new List<string>();
-            for (var i = 1; i < cost.Length && i < ResourceLetters.Length; i++) if (cost[i] > 0) parts.Add(ResourceLetters[i] + cost[i]);
-            return string.Join(" ", parts);
-        }
 
         // The original marks a selection with a white circle on the ground (selectionproperty in objects/ref/refunit.prop and refbuilding.prop:
         // SelectionOption stoCircle, SelectionSize 0.5 for units and 1 for buildings with SelectionAutoScale, SelectionTerrainCollide, SelectionWidth 0.1,
@@ -830,377 +939,5 @@ namespace Hussars.Game
             DrawPanel();
         }
 
-        // ---- the unit panel, laid out like the original's (docs/ui/unitpanel.md) ----
-
-        private static readonly Color Brown = new Color(1f, 225 / 255f, 185 / 255f, 1);
-        private GUIStyle _name = null!, _num = null!, _numRight = null!, _tip = null!;
-
-        private string ResName(int i) => _game.Types.Text("gui", "restype." + i, ResourceLetters[i]);
-
-        /// <summary>Price line of a tooltip: resource names white, values orange, or red when the player cannot pay (docs/ui/unitpanel.md).</summary>
-        private string PriceLine(int[] cost, PlayerState pl)
-        {
-            var parts = new List<string>();
-            for (var i = 1; i < cost.Length && i <= 6; i++)
-                if (cost[i] > 0) parts.Add($"{ResName(i)}: <color=#{(pl.Res[i] >= cost[i] ? "FFAA00" : "FF0000")}>{cost[i]}</color>");
-            return parts.Count > 0 ? "\n  " + string.Join("   ", parts) : "";
-        }
-
-        private string TimeLine(UnitType type)
-        {
-            // shortcut: the imported buildtime rounded (the original tooltip for buildings computes it from gc_buildtime_progressperhit and constants, docs/ui/text.md)
-            var label = _game.Types.Text("gui", "unitpanel.hint.time", "Time");
-            var seconds = type.IsBuilding ? Mathf.RoundToInt(type.BuildTime).ToString() : type.BuildTime.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
-            return $"\n  {label}: <color=#FFAA00>{seconds}</color>";
-        }
-
-        /// <summary>Produce / build tooltip: name, hotkey-less price, time, description and missing prerequisites (shortcut: no build hotkey yet).</summary>
-        private string ProduceTip(UnitType type, PlayerState pl, bool reqsOk)
-        {
-            var tip = $"<size=15><color=#FFFFFF>{_game.Types.DisplayName(type.Sid)}</color></size>" + PriceLine(_game.World.Cost(type, Human), pl) + TimeLine(type);
-            var desc = _game.Types.Description(type.Sid, type.Farm);
-            if (desc.Length > 0) tip += $"\n   <color=#ACACAC>{desc}</color>";
-            if (!reqsOk) tip += "\n<color=#FF0000>Requires: " + string.Join(", ", _game.Types.RequirementsOf(type.Sid).Select(r => _game.Types.DisplayName(r))) + "</color>";
-            return tip;
-        }
-
-        private string UpgradeTip(UpgradeType up, PlayerState pl)
-        {
-            var tip = $"<size=14><color=#FFFFFF>{_game.Types.UpgradeName(up.Id, up.Value)}</color></size>" + PriceLine(up.Price, pl);
-            return tip;
-        }
-
-        private void Sprite(string name, Rect dest, float cropW = -1, float alpha = 1)
-        {
-            if (!_icons.TryGet(name, out var ic)) return;
-            var uv = ic.Uv;
-            if (cropW >= 0 && cropW < dest.width) { uv.width *= cropW / dest.width; dest.width = cropW; }
-            var old = GUI.color;
-            GUI.color = new Color(1, 1, 1, alpha);
-            GUI.DrawTextureWithTexCoords(dest, ic.Texture, uv);
-            GUI.color = old;
-        }
-
-        private void Text(Rect r, string text, GUIStyle style)
-        {
-            var old = style.normal.textColor;
-            style.normal.textColor = Color.black;
-            GUI.Label(new Rect(r.x + 1, r.y + 1, r.width, r.height), text, style);
-            style.normal.textColor = old;
-            GUI.Label(r, text, style);
-        }
-
-        private void DrawPanel()
-        {
-            var buildings = _selected.Where(u => u.Type.IsBuilding).ToList();
-            var mobile = _selected.Where(u => !u.Type.IsBuilding).ToList();
-            if (_selected.Count == 0) { _panel = default; return; }
-            _name ??= new GUIStyle(GUI.skin.label) { fontSize = 13, normal = { textColor = Brown } };
-            _num ??= new GUIStyle(_name) { fontSize = 13, alignment = TextAnchor.MiddleLeft };
-            _numRight ??= new GUIStyle(_name) { fontSize = 13, alignment = TextAnchor.LowerRight };
-            _tip ??= new GUIStyle(_name) { fontSize = 12, wordWrap = true, richText = true, alignment = TextAnchor.UpperLeft };
-            var pl = _game.World.Player(Human);
-
-            // the first selected thing is shown; more than one type shows the list instead
-            var types = _selected.GroupBy(u => u.Type.Sid).ToList();
-            var single = types.Count == 1;
-            var lead = _selected[0];
-            float top = Screen.height - 142f;
-            var controlLeft = 209f;
-
-            // the control side: icons in three rows; without a cell of their own they fill by column. A button takes the cell its country record gives (original: x, y).
-            var buttons = new List<(string Text, float Alpha, bool Dark, System.Action Click, UiIcons.Icon? Icon, string Corner, float Progress, string Tip)>();
-            var cells = new Dictionary<int, (int X, int Y)>();
-            void At(int x, int y) => cells[buttons.Count] = (x, y);
-            var peasants = mobile.Where(u => u.Type.Usage == UnitType.UsagePeasant).ToList();
-            var squads = SelectedSquads();
-            var officer = single && mobile.Count == 1 && lead.Squad == null && (SkirmishSession.IsOfficer(lead.Type) || SkirmishSession.IsCavalryLeader(lead.Type) || SkirmishSession.IsArtilleryLeader(lead.Type)) ? lead : null;
-            var cavalry = officer != null && SkirmishSession.IsCavalryLeader(officer.Type);
-            var artillery = officer != null && SkirmishSession.IsArtilleryLeader(officer.Type);
-            if ((squads.Count > 0 && !SkirmishSession.IsArtilleryLeader(lead.Type)) || (officer != null && !artillery))
-            {
-                // line, column, square in the first column; the current one (the squad's, else the officer's preset) fully lit
-                var current = squads.Count > 0 ? System.Array.FindIndex(SkirmishSession.FormationTypes, t => squads[0].Formation.Sid == t + squads[0].BaseCount) : _formType;
-                if (squads.Count > 0 && SkirmishSession.IsCavalryLeader(lead.Type))
-                    current = System.Array.FindIndex(new[] { "PRUS", "TRI", "SHER" }, t => squads[0].Formation.Sid.StartsWith(t));
-                var names = new[] { ("lineformation", "squadformline", "Assume Rank Formation", "J"), ("columnformation", "squadformcolumn", "Assume Column Formation", "K"), ("squareformation", "squadformsquare", "Assume Square Formation", "L") };
-                if (cavalry || (squads.Count > 0 && SkirmishSession.IsCavalryLeader(lead.Type)))
-                    names = new[] { ("squareformation", "cavsquadformline", "Assume Line Formation", "J"), ("columnformation", "cavsquadformwedge", "Assume Wedge Formation", "K"), ("lineformation", "cavsquadformcolumn", "Assume Column Formation", "L") };
-                for (var t = 0; t < 3; t++)
-                {
-                    var type = t;
-                    var hint = _game.Types.Text("gui", "control.btn." + names[t].Item2, names[t].Item3) + " (" + names[t].Item4 + ")";
-                    buttons.Add((hint, t == current ? 1 : 0.5f, false, () => ChooseFormation(type), ControlIcon(names[t].Item1), "", 0, "<color=#FFFFFF>" + hint + "</color>"));
-                }
-            }
-            if (squads.Count > 0)
-            {
-                // fill, disband, hold position, free (unitpanel.md "Squad and formation buttons"); the hold buttons are lit when on
-                (string icon, string key, string fallback, float alpha, System.Action click)[] cmds =
-                {
-                    ("fillformation", "fillform", "Fill formation (F)", 1, () => _game.Fill(_selected)),
-                    ("dismissformation", "squaddisband", "Disband Formation", 1, () => { _game.Disband(_selected); }),
-                };
-                foreach (var c in cmds)
-                {
-                    var hint = _game.Types.Text(c.key == "fillform" ? "misc" : "gui", "control.btn." + c.key, c.fallback);   // fill is only in the misc table
-                    buttons.Add((hint, c.alpha, false, c.click, ControlIcon(c.icon), "", 0, "<color=#FFFFFF>" + hint + "</color>"));
-                }
-            }
-            if (mobile.Any(u => u.Type.Weapons.Count > 0 && u.Type.Usage != UnitType.UsagePeasant))   // peasants carry a weapon but the original gives them only the build grid
-            {
-                var standing = mobile.All(u => u.Squad != null ? u.Squad.StandGround : u.StandGround);
-                buttons.Add(("Hold Position (S)", standing ? 1 : 0.5f, false, () => _game.StandGround(_selected, true), ControlIcon("holdposition"), "", 0, "Hold Position (S)"));
-                buttons.Add(("Cancel Hold Position (C)", standing ? 0.5f : 1, false, () => _game.StandGround(_selected, false), ControlIcon("freeposition"), "", 0, "Cancel Hold Position (C)"));
-            }
-            if (officer != null)
-            {
-                var maxSize = artillery ? SkirmishSession.ArtillerySizeCount(officer.Type) - 1 : cavalry ? 2 : SkirmishSession.FormationSizes.Length - 1;
-                _formSize = Mathf.Clamp(_formSize, 0, maxSize);
-                var formation = artillery ? _game.ArtilleryFormationFor(officer.Type, _formSize) : cavalry ? _game.CavalryFormationFor(officer.Type, _formType, _formSize) : _game.FormationFor(_formType, _formSize);
-                var size = formation == null ? 0 : SkirmishSession.SoldierSlots(formation);
-                buttons.Add(("-", _formSize > 0 ? 1 : 0.3f, false, () => _formSize = Mathf.Max(0, _formSize - 1), ControlIcon("decreaseformationsize"), "", 0,
-                    "<color=#FFFFFF>" + _game.Types.Text("gui", "control.btn.officerdecreasesize", "Decrease formation size") + $"</color> ({size})"));
-                buttons.Add(("+", _formSize < maxSize ? 1 : 0.3f, false, () => _formSize = Mathf.Min(maxSize, _formSize + 1), ControlIcon("increaseformationsize"), "", 0,
-                    "<color=#FFFFFF>" + _game.Types.Text("gui", "control.btn.officerincreasesize", "Increase formation size") + $"</color> ({size})"));
-                var need = formation == null ? 0 : SkirmishSession.SoldierSlots(formation);
-                var drummer = cavalry || artillery ? officer : _game.DrummerFor(officer);
-                foreach (var sid in cavalry || artillery ? new[] { officer.Type.Sid }.AsEnumerable() : _game.SquadUnits(officer))
-                {
-                    var have = _game.SquadCandidates(officer, sid).Count;
-                    var ok = drummer != null && formation != null && have >= need;
-                    var s = sid;
-                    var why = drummer == null ? _game.Types.Text("gui", "control.btn.createsquad.requiredrummer", "Needs a drummer nearby")
-                        : have < need ? _game.Types.Text("gui", "control.btn.createsquad.requiremoreunits", "Needs more units nearby") + $" ({have}/{need})" : "";
-                    buttons.Add((_game.Types.DisplayName(sid), ok ? 1 : 0.25f, false, () => { if (ok) FormSquadFrom(officer, s); }, _icons.Unit(sid, out var ic) ? ic : (UiIcons.Icon?)null,
-                        $"{have}/{need}", 0, $"<color=#FFFFFF>{_game.Types.DisplayName(sid)}</color>" + (why.Length > 0 ? $"\n<color=#FF0000>{why}</color>" : "")));
-                }
-            }
-            if (!single && types.Count() > 1)   // one type: the portrait count says it all (original)
-            {
-                foreach (var g in types)
-                {
-                    var first = g.First();
-                    var list = g.ToList();
-                    var tipName = _game.Types.DisplayName(g.Key);
-                    buttons.Add((tipName, 1, false, () => { _selected.RemoveAll(u => u.Type.Sid != first.Type.Sid); }, UiIconOf(first, out var ic) ? ic : (UiIcons.Icon?)null, list.Count.ToString(), 0, "<color=#FFFFFF>" + tipName + "</color>"));
-                }
-            }
-            else if (buildings.Count == 1 && mobile.Count == 0 && lead.Built)
-            {
-                var b = lead;
-                if (b.Type.BMarket)
-                {
-                    // Market: sell row (top), buy row (below), amount and accept/clear (docs/ui/unitpanel.md "Market buy/sell rows").
-                    for (var i = 1; i <= 6; i++)
-                    {
-                        var r = i;
-                        buttons.Add(($"Sell {ResName(r)}", 1, false, () => _marketSell = r, _icons.Resource(r, out var ic) ? ic : (UiIcons.Icon?)null, _marketSell == r ? "S" : "", 0,
-                            $"<color=#FFFFFF>Sell {ResName(r)}</color>"));
-                    }
-                    for (var i = 1; i <= 6; i++)
-                    {
-                        var r = i;
-                        buttons.Add(($"Buy {ResName(r)}", 1, false, () => _marketBuy = r, _icons.Resource(r, out var ic) ? ic : (UiIcons.Icon?)null, _marketBuy == r ? "B" : "", 0,
-                            $"<color=#FFFFFF>Buy {ResName(r)}</color>"));
-                    }
-                    void Amount(string icon, int delta)
-                    {
-                        var tip = delta > 0 ? $"+{delta}" : delta.ToString();
-                        _icons.TryGet("icons.market.num." + tip, out var amtIcon);
-                        buttons.Add((tip, 1, false, () => _marketAmount = Mathf.Clamp(_marketAmount + delta, 0, 100000), amtIcon.Texture != null ? amtIcon : (UiIcons.Icon?)null, "", 0, $"<color=#FFFFFF>Amount {_marketAmount} ({tip})</color>"));
-                    }
-                    Amount("10", 10); Amount("100", 100); Amount("-10", -10); Amount("-100", -100);
-                    var sellable = _marketSell != _marketBuy && _marketAmount > 0 && pl.Res[_marketSell] >= _marketAmount;
-                    var got = _game.World.MarketCalculateBuyAmount(_marketSell, _marketBuy, _marketAmount);
-                    _icons.TryGet("icons.market.accept", out var acceptIcon);
-                    _icons.TryGet("icons.market.clear", out var clearIcon);
-                    buttons.Add(("Exchange", sellable ? 1 : 0.3f, false, () => { if (sellable) _game.Trade(b, _marketSell, _marketBuy, _marketAmount); }, acceptIcon.Texture != null ? acceptIcon : (UiIcons.Icon?)null,
-                        got > 0 ? got.ToString() : "", 0,
-                        $"<color=#FFFFFF>Sell {_marketAmount} {ResName(_marketSell)} -> {got} {ResName(_marketBuy)}</color>\n<color=#ACACAC>Exchange Resources</color>"));
-                    buttons.Add(("Clear", 1, false, () => _marketAmount = 0, clearIcon.Texture != null ? clearIcon : (UiIcons.Icon?)null, "", 0, "<color=#FFFFFF>Clear amount</color>"));
-                }
-                else
-                {
-                    foreach (var sid in _nation.Produces(b.Type.Sid).OrderBy(s => s))
-                    {
-                        if (!_game.Types.Has(sid) || (pl.EnabledUnits != null && !pl.EnabledUnits.Contains(sid))) continue;
-                        var type = _game.Types.Get(sid);
-                        var reqs = RequirementsMet(sid);
-                        var pay = pl.CanPay(_game.World.Cost(type, Human));
-                        var s = sid;
-                        var queued = b.Queued(sid);
-                        var head = b.Training && b.Queued().First().Sid == sid;
-                        var (cx, cy) = _nation.CellOf(b.Type.Sid, sid);
-                        At(cx, cy);
-                        buttons.Add(($"{_game.Types.DisplayName(sid)}   {Price(type)}", pay ? 1 : 0.4f, !reqs, () => { if (reqs) _game.Train(b, s); }, _icons.Unit(sid, out var ic) ? ic : (UiIcons.Icon?)null, queued > 0 ? queued.ToString() : "", head ? b.TrainFraction : 0, ProduceTip(type, pl, reqs)));
-                    }
-                    if (pl.Upgrades != null)
-                        foreach (var up in pl.Upgrades.All.Where(u => u.Place == b.Type.Sid && pl.UpgradesEnabled.Contains(u.Id) && !pl.UpgradesDone.Contains(u.Id)).OrderBy(u => u.Id))
-                        {
-                            var ok = _game.World.CanResearch(b, up.Id);
-                            var id = up.Id;
-                            var progress = b.ResearchHead == id ? b.ResearchFraction : 0;
-                            At(up.X, up.Y);
-                            buttons.Add(($"{_game.Types.UpgradeName(id, up.Value)}   {PriceOf(up.Price)}", pl.CanPay(up.Price) ? 1 : 0.2f, !ok, () => { if (ok) _game.Research(b, id); }, _icons.Upgrade(id, out var ic) ? ic : (UiIcons.Icon?)null, "", progress, UpgradeTip(up, pl)));
-                        }
-                    if (b.Type.Usage == 3)
-                    {
-                        // town hall: idle peasants at cell (2,0) and idle mines at (3,0) (showunitcontrol.inc 1744-1786); lit only when there are some. shortcut: no idle-mine count yet
-                        var idle = IdlePeasants().Count;
-                        var peasantHint = _game.Types.Text("gui", "control.btn.idlepeasants", "Select all idle peasants") + " (Ctrl+P)";
-                        var mineHint = _game.Types.Text("gui", "control.btn.idlemines", "Select all idle mines");
-                        At(2, 0);
-                        buttons.Add((peasantHint, idle > 0 ? 1 : 0.3f, false, () => SelectIdlePeasants(), ControlIcon("idlepeasants"), idle > 0 ? idle.ToString() : "", 0, "<color=#FFFFFF>" + peasantHint + "</color>"));
-                        At(3, 0);
-                        buttons.Add((mineHint, 0.3f, false, () => { }, ControlIcon("idlemines"), "", 0, "<color=#FFFFFF>" + mineHint + "</color>"));
-                    }
-                }
-            }
-            else if (peasants.Count > 0)
-            {
-                // fixed 6x3 grid like the original (docs/reference-play-2026-12-15.md): slots go row by row, buttons column by column (i / 3 = column)
-                var slots = new (string Text, float Alpha, bool Dark, System.Action Click, UiIcons.Icon? Icon, string Corner, float Progress, string Tip)[18];
-                for (var s = 0; s < BuildSlots.Length; s++)
-                {
-                    var role = BuildSlots[s];
-                    var index = (s % 6) * 3 + s / 6;
-                    UnitType? type;
-                    if (role == AiRole.Port)
-                    {
-                        type = _game.Types.Port;
-                        if (type == null)
-                        {
-                            slots[index] = ("Port", 1f, true, () => { }, null, "", 0, "<color=#FFFFFF>Port</color>\n<color=#FF8080>Not available for this nation.</color>");
-                            continue;
-                        }
-                    }
-                    else if (role == WallSlot || role == GateSlot)
-                    {
-                        type = role == WallSlot ? _game.Types.Wall : _game.Types.Gate;
-                        if (type == null)
-                        {
-                            var title = role == WallSlot ? "Wall" : "Gate";
-                            slots[index] = (title, 1f, true, () => { }, null, "", 0, $"<color=#FFFFFF>{title}</color>\n<color=#FF8080>Not available for this nation.</color>");
-                            continue;
-                        }
-                    }
-                    else type = role == 0 ? null : _nation.Role(role);
-                    if (type == null || !type.IsBuilding) { slots[index] = ("", 0, false, () => { }, null, "", 0, ""); continue; }
-                    var reqs = RequirementsMet(type.Sid);
-                    var pay = pl.CanPay(_game.World.Cost(type, Human));
-                    var t = type;
-                    slots[index] = ($"{_game.Types.DisplayName(type.Sid)}   {Price(type)}", pay ? 1 : 0.4f, !reqs, () => { if (reqs) _placing = t; }, _icons.Building(type.Sid, out var ic) ? ic : (UiIcons.Icon?)null, "", 0, ProduceTip(type, pl, reqs));
-                }
-                buttons.AddRange(slots);
-            }
-
-            var maxColumns = Mathf.Min(Mathf.FloorToInt((Screen.width - 270 - 220 - 2) / 46f), 35);
-            (int X, int Y) CellAt(int i) => cells.TryGetValue(i, out var c) ? c : (i / 3, i % 3);
-            var maxX = -1;
-            for (var i = 0; i < buttons.Count; i++) if (CellAt(i).X <= maxColumns) maxX = Mathf.Max(maxX, CellAt(i).X);
-
-            // frame: params 209 x 142 at the bottom left; the control side is as wide as its rightmost button column needs, (columns + 1) x 46 + 11 (showunitcontrol.inc 1996-2011)
-            var controlWidth = Mathf.Min((maxX + 1) * 46 + 11, 1663);
-            var width = controlLeft + controlWidth + 11;
-            _panel = new Rect(0, top - 9, width, 151);
-            Sprite("unitpanel.leftbackground", new Rect(0, top, 209, 142));
-            Sprite("unitpanel.rightbackground", new Rect(controlLeft, top, 1663, 142), controlWidth);
-            Sprite("unitpanel.topframe", new Rect(0, top - 9, 1872, 15), width - 35);
-            Sprite("unitpanel.bottomframe", new Rect(0, top + 136, 1872, 15), width - 35);
-            Sprite("unitpanel.rightframe", new Rect(width - 36, top - 9, 35, 160));
-
-            if (single)
-            {
-                Sprite("unitpanel.unitname.background", new Rect(-16, top - 48, 380, 39));
-                GUI.Label(new Rect(-16 + 27, top - 48 + 6, 340, 24), $"{_game.Types.DisplayName(lead.Type.Sid)} - {_game.Types.DisplayName(_game.Types.Nation)}", _name);
-                if (UiIconOf(lead, out var portrait)) UiIcons.Draw(new Rect(17, top + 10, 46, 46), portrait);
-                if (_selected.Count > 1) Text(new Rect(19, top + 10, 44, 24), _selected.Count.ToString(), _num);
-                if (lead.Type.MaxHp > 0)
-                {
-                    var frac = Mathf.Clamp01(lead.Hp / (float)lead.Type.MaxHp);
-                    var perc = frac * 1.2f - 0.2f;
-                    var colour = perc >= 0.66f ? new Color(Mathf.Lerp(1, 0, (perc - 0.5f) * 2), 1, 0) : new Color(1, Mathf.Lerp(0, 1, perc * 2), 0);
-                    var old = GUI.color;
-                    GUI.color = colour;
-                    GUI.DrawTexture(new Rect(17, top + 10 + 46 - 10, Mathf.Clamp(Mathf.Round(frac * 46), 2, 46), 4), _white);
-                    GUI.color = old;
-                    GUI.Label(new Rect(17, top + 10 + 48, 46, 20), lead.Hp.ToString(), _num);
-                }
-                if (!lead.Type.IsBuilding || lead.Built) DrawStats(lead, top);
-                else GUI.Label(new Rect(75, top + 14, 130, 24), $"Building {(int)(lead.BuildProgress * 100)}%", _name);
-            }
-
-            var tip = "";
-            for (var i = 0; i < buttons.Count; i++)
-            {
-                var (cellX, cellY) = CellAt(i);
-                if (cellX > maxColumns || cellY > 2) continue;
-                var (text, alpha, dark, click, icon, corner, progress, _) = buttons[i];
-                if (text.Length == 0) continue;   // an empty build slot
-                var r = new Rect(controlLeft + 12 + cellX * 46, top + 2 + cellY * 47, 46, 46);
-                if (icon.HasValue) UiIcons.Draw(r, icon.Value, alpha);
-                else Rectangle(r, Brown, 1);
-                if (dark) { var old = GUI.color; GUI.color = new Color(0, 0, 0, 0.75f); GUI.DrawTexture(r, _white); GUI.color = old; }
-                if (corner.Length > 0) Text(new Rect(r.x + 2, r.y, r.width - 4, r.height - 1), corner, _numRight);
-                if (progress > 0)
-                {
-                    Sprite("icons.progress.frame", new Rect(r.x + 2, r.yMax - 8, 42, 6));
-                    Sprite("icons.progress.background", new Rect(r.x + 3, r.yMax - 7, 40, 4));
-                    Sprite("icons.progress.meter", new Rect(r.x + 3, r.yMax - 7, 40, 4), 40 * progress);
-                }
-                if (r.Contains(Event.current.mousePosition))
-                {
-                    tip = buttons[i].Tip;
-                    if (Event.current.type == EventType.MouseDown && Event.current.button == 0) { Audio?.PlayUi("btnclick"); click(); Event.current.Use(); }
-                }
-            }
-            if (tip.Length > 0)
-            {
-                var m = Event.current.mousePosition;
-                const float tipW = 330f;
-                var tipH = _tip.CalcHeight(new GUIContent(tip), tipW - 16f) + 10f;
-                var box = new Rect(Mathf.Clamp(m.x + 14, 0, Mathf.Max(0, Screen.width - tipW)), Mathf.Clamp(m.y - tipH - 6, 0, Mathf.Max(0, Screen.height - tipH)), tipW, tipH);
-                var old = GUI.color;
-                GUI.color = new Color(0.1f, 0.075f, 0.05f, 0.95f); GUI.DrawTexture(box, _white); GUI.color = old;
-                Rectangle(box, new Color(0.45f, 0.36f, 0.24f), 1);
-                GUI.Label(new Rect(box.x + 8, box.y + 5, box.width - 16, box.height - 10), tip, _tip);
-            }
-        }
-
-        private bool UiIconOf(Unit u, out UiIcons.Icon icon) => u.Type.IsBuilding ? _icons.Building(u.Type.Sid, out icon) : _icons.Unit(u.Type.Sid, out icon);
-
-        /// <summary>Weapons, shield and protection icons beside the portrait (docs/ui/unitpanel.md).</summary>
-        private void DrawStats(Unit u, float top)
-        {
-            var shown = 0;
-            foreach (var w in u.Type.Weapons)
-            {
-                if (shown >= 2 || w.Damage == 0) continue;
-                var x = shown * 66 + 66 + 15;
-                Sprite("icons.weapon." + w.Kind, new Rect(x, top + 12, 24, 24));
-                GUI.Label(new Rect(x + 29, top + 12, 40, 24), w.Damage.ToString(), _num);
-                shown++;
-            }
-            Sprite("icons.defence.0", new Rect(81, top + 41, 24, 24), -1, u.Type.Shield == 0 ? 0.125f : 1);
-            if (u.Type.Shield != 0) GUI.Label(new Rect(110, top + 41, 40, 24), u.Type.Shield.ToString(), _num);
-            var row = 0;
-            for (var kind = 1; kind < u.Type.Protection.Length; kind++)
-            {
-                if (u.Type.Protection[kind] == 0) continue;
-                var x = 15 + (row % 3) * 66 + 14;
-                var y = top + 70 + (row / 3) * 29;
-                Sprite("icons.defence." + kind, new Rect(x, y, 24, 24));
-                GUI.Label(new Rect(x + 29, y, 40, 24), u.Type.Protection[kind].ToString(), _num);
-                row++;
-            }
-        }
-
-        private static string PriceOf(int[] price)
-        {
-            var parts = new List<string>();
-            for (var i = 1; i < price.Length && i < ResourceLetters.Length; i++) if (price[i] > 0) parts.Add(ResourceLetters[i] + price[i]);
-            return string.Join(" ", parts);
-        }
     }
 }

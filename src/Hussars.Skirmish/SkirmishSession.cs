@@ -8,6 +8,30 @@ using Hussars.Sim.MapGen;
 
 namespace Hussars.Skirmish
 {
+    /// <summary>
+    /// Production panel click modifiers (eventunitcontrol.inc 517-530): Ctrl+Alt 100, Ctrl+Shift endless x5 (-5), Shift 5,
+    /// Ctrl (or no Ctrl when the profile's binfiniteonleftclick is true) endless (-1), otherwise 1. The same value drives
+    /// right-click cancel in the script, where _unit_ProduceUnit takes abs(amount) iterations.
+    /// </summary>
+    public static class ProductionAmount
+    {
+        public const int Infinite = ProductionOrder.Infinite;   // gc_obj_order_produce_infinite = -1
+
+        /// <summary>The amount the original panel passes to _unit_ProduceUnit (profile default binfiniteonleftclick is false).</summary>
+        public static int FromModifiers(bool shift, bool ctrl, bool alt, bool infiniteOnLeftClick = false)
+        {
+            if (ctrl && alt) return 100;
+            if (ctrl && shift) return Infinite * 5;
+            if (shift) return 5;
+            if (ctrl != infiniteOnLeftClick) return Infinite;
+            return 1;
+        }
+
+        /// <summary>How many units right-click cancel attempts: _unit_ProduceUnit loops abs(amount) times (Ctrl alone still cancels 1).</summary>
+        public static int CancelCount(bool shift, bool ctrl, bool alt, bool infiniteOnLeftClick = false) =>
+            Math.Abs(FromModifiers(shift, ctrl, alt, infiniteOnLeftClick));
+    }
+
     /// <summary>One row of the Custom Game player table. Slot 0 is the human; slots 1..7 are empty or a computer player.</summary>
     public sealed class PlayerSlot
     {
@@ -741,6 +765,35 @@ namespace Hussars.Skirmish
             return World.Train(building, Types.Get(sid));
         }
 
+        /// <summary>
+        /// Ordered production: <paramref name="amount"/> finite units (5, 100, ...) or negative for endless (use
+        /// <see cref="ProductionAmount.Infinite"/> / <see cref="ProductionAmount.FromModifiers"/>). Returns how many were queued
+        /// (partial affordability) or 1/0 for an endless order. Requirements are checked once per click as the panel does.
+        /// </summary>
+        public int Train(Unit building, string sid, int amount)
+        {
+            if (building.Player != Human) return 0;
+            Record('T', new[] { building }, sid + "|" + amount);
+            if (!RequirementsMet(Human, sid)) return 0;
+            return World.Train(building, Types.Get(sid), amount);
+        }
+
+        /// <summary>Right-click cancel production: cancels up to <paramref name="count"/> units (or the endless order) of a sid.</summary>
+        public int CancelTrain(Unit building, string sid, int count = 1)
+        {
+            if (building.Player != Human) return 0;
+            Record('C', new[] { building }, sid + "|" + count);
+            return World.CancelTrain(building, Types.Get(sid), count);
+        }
+
+        /// <summary>Right-click cancel research: removes the queued/active upgrade order and refunds its price.</summary>
+        public bool CancelResearch(Unit building, string upgradeId)
+        {
+            if (building.Player != Human) return false;
+            Record('U', new[] { building }, upgradeId);
+            return World.CancelResearch(building, upgradeId);
+        }
+
         /// <summary><c>_player_CheckAccessControlRequirements</c>: required buildings stand (built) and required upgrades are done.</summary>
         private bool RequirementsMet(int player, string sid)
         {
@@ -846,7 +899,9 @@ namespace Hussars.Skirmish
                 case 'D': StandGround(units, f[3] == "1"); break;
                 case 'K': Disband(units); break;
                 case 'F': Fill(units); break;
-                case 'T': Train(units[0], f[3]); break;
+                case 'T': if (f.Length > 4) Train(units[0], f[3], int.Parse(f[4], System.Globalization.CultureInfo.InvariantCulture)); else Train(units[0], f[3]); break;
+                case 'C': CancelTrain(units[0], f[3], int.Parse(f[4], System.Globalization.CultureInfo.InvariantCulture)); break;
+                case 'U': CancelResearch(units[0], f[3]); break;
                 case 'R': Research(units[0], f[3]); break;
                 case 'W': Trade(units[0], int.Parse(f[3]), int.Parse(f[4]), int.Parse(f[5])); break;
                 case 'S': Stop(units); break;

@@ -96,6 +96,25 @@ namespace Hussars.Sim
         public bool Gone => IsField ? !Ripe : Hp <= 0;
     }
 
+    /// <summary>
+    /// One building production order (<c>gc_obj_order_type_produce</c>): a finite remaining count or -1 infinite
+    /// (<c>gc_obj_order_produce_infinite</c>), a progress 0..1 (only the head order advances) and the owned count snapshotted
+    /// when it was ordered (<c>TOrderInfo.restype</c>, used for the cost-percent refund modifier).
+    /// </summary>
+    public sealed class ProductionOrder
+    {
+        public const int Infinite = -1;
+        public UnitType Type { get; internal set; } = null!;
+        public string Sid => Type.Sid;
+        /// <summary>Remaining finite units, or <see cref="Infinite"/> (-1) for endless production.</summary>
+        public int Amount { get; internal set; }
+        public bool IsInfinite => Amount < 0;
+        /// <summary>Head progress 0..1; orders behind the head never advance.</summary>
+        public float Progress { get; internal set; }
+        /// <summary>Owned count of this sid when the order was placed (the script's restype for costpercent refunds).</summary>
+        public int OwnedAtOrder { get; internal set; }
+    }
+
     internal enum Job { None, Gather, Build, Mine, Repair }
 
     /// <summary>
@@ -262,19 +281,216 @@ namespace Hussars.Sim
         }
 
         /// <summary>Orders one unit from a built building and charges it now; false when the player can't pay.</summary>
-        public bool Train(Unit building, UnitType type)
+        public bool Train(Unit building, UnitType type) => Train(building, type, 1) > 0;
+
+        /// <summary>
+        /// <c>_unit_ProduceUnit</c>/<c>_unit_OrderProduce</c>: orders up to <paramref name="amount"/> units (or endless when
+        /// <paramref name="amount"/> is negative, <see cref="ProductionOrder.Infinite"/> = -1) from a built building. Each finite unit
+        /// checks the lobby/enabled/population gates, is charged now with the current owned-count costpercent and returns how many were
+        /// queued (partial affordability stops at the first unit the player cannot pay). Endless needs to afford one unit now, charges
+        /// nothing at ordering and pays per unit when each one starts; returns 1 when the endless order was placed/converted.
+        /// </summary>
+        public int Train(Unit building, UnitType type, int amount)
         {
+            if (amount == 0) return 0;
+            if (amount < 0) return TryOrderInfinite(building, type) ? 1 : 0;
+            var queued = 0;
+            for (var i = 0; i < amount; i++)
+            {
+                if (!TryOrderFinite(building, type)) break;
+                queued++;
+            }
+            return queued;
+        }
+
+        private bool TrainGates(Unit building, UnitType type, out PlayerState pl)
+        {
+            pl = Player(building.Player);
             if (!building.Built || building.Dead) return false;
-            var pl = Player(building.Player);
             if (!RuleAllows(type)) return false;
             if (pl.EnabledUnits != null && !pl.EnabledUnits.Contains(type.Sid)) return false;   // not yet unlocked by an enableunit upgrade
             if (pl.UnitLimit > 0 && pl.FarmUsed >= Math.Min(pl.Farm, pl.UnitLimit)) return false;
+            return true;
+        }
+
+        private bool TryOrderFinite(Unit building, UnitType type)
+        {
+            if (!TrainGates(building, type, out var pl)) return false;
+            // _unit_ProduceUnit skips a building that already holds an endless order for this sid
+            if (building.Produce != null)
+                foreach (var o in building.Produce)
+                    if (o.Sid == type.Sid && o.Amount < 0) return false;
             var cost = Cost(type, building.Player);
             if (!pl.CanPay(cost)) return false;
             pl.Pay(cost);
             AddSpent(pl.SpentOnUnits, cost);
-            (building.Queue ??= new Queue<UnitType>()).Enqueue(type);
+            var resolved = TypeFor(type, building.Player);
+            var owned = OwnedCount(resolved, building.Player);
+            ProductionOrder? target = null;
+            if (building.Produce != null)
+                for (var i = building.Produce.Count - 1; i >= 0; i--)
+                {
+                    var o = building.Produce[i];
+                    if (o.Sid != type.Sid) continue;
+                    // _unit_OrderProduce merges only when costpercent is fixed or the owned count equals restype
+                    if (resolved.CostPercent == 100 || resolved.CostPercent == 0 || o.OwnedAtOrder == owned) { target = o; break; }
+                }
+            if (target != null) target.Amount++;
+            else
+            {
+                building.Produce ??= new List<ProductionOrder>();
+                building.Produce.Add(new ProductionOrder { Type = type, Amount = 1, OwnedAtOrder = owned });
+            }
             return true;
+        }
+
+        private bool TryOrderInfinite(Unit building, UnitType type)
+        {
+            if (!TrainGates(building, type, out var pl)) return false;
+            if (building.Produce != null)
+                foreach (var o in building.Produce)
+                    if (o.Sid == type.Sid && o.Amount < 0) return false;
+            // _unit_ProduceUnit still requires one unit's cost to be affordable before ordering endless production
+            var cost = Cost(type, building.Player);
+            if (!pl.CanPay(cost)) return false;
+            ProductionOrder? finite = null;
+            if (building.Produce != null)
+                for (var i = building.Produce.Count - 1; i >= 0; i--)
+                    if (building.Produce[i].Sid == type.Sid && building.Produce[i].Amount > 0) { finite = building.Produce[i]; break; }
+            if (finite != null)
+            {
+                // _unit_OrderProduce -> _unit_CancelUnitProduction(..., bConvertToInfinite): refund every unit not yet started
+                // (the started head unit keeps its cost and progress), then turn the order endless
+                var refundUnits = finite.Amount - (finite.Progress > 0 ? 1 : 0);
+                if (refundUnits > 0)
+                {
+                    var refund = RefundCost(type, building.Player, finite.OwnedAtOrder);
+                    for (var k = 0; k < refundUnits; k++) RefundUnits(pl, refund);
+                }
+                finite.Amount = ProductionOrder.Infinite;
+                return true;
+            }
+            building.Produce ??= new List<ProductionOrder>();
+            building.Produce.Add(new ProductionOrder { Type = type, Amount = ProductionOrder.Infinite, OwnedAtOrder = OwnedCount(TypeFor(type, building.Player), building.Player) });
+            return true;
+        }
+
+        /// <summary>
+        /// Right-click cancel (<c>_unit_CancelUnitProduction</c> for one building): cancels up to <paramref name="count"/> units of
+        /// <paramref name="type"/>. Finite orders are cancelled first (one unit at a time; the last unit resets progress and removes
+        /// the order), then an endless order (removing it entirely; it refunds the started unit only when progress &gt; 0).
+        /// Refunds use the owned count stored at ordering. script quirk: the script adds the refund to stat.resonunits too.
+        /// shortcut: multiple orders of one sid only arise after a costpercent owned-count change; they cancel newest first rather than
+        /// decrementing every matching order per script iteration; merge them when costpercent orders matter.
+        /// </summary>
+        public int CancelTrain(Unit building, UnitType type, int count = 1)
+        {
+            if (building.Dead || building.Produce == null || building.Produce.Count == 0 || count == 0) return 0;
+            var remaining = Math.Abs(count);
+            var cancelled = 0;
+            var pl = Player(building.Player);
+            while (remaining > 0)
+            {
+                var order = FindOrder(building, type.Sid, finite: true);
+                if (order == null) break;
+                RefundUnits(pl, RefundCost(type, building.Player, order.OwnedAtOrder));
+                order.Amount--;
+                if (order.Amount <= 0)
+                {
+                    order.Amount = 0;
+                    order.Progress = 0;
+                    building.Produce.Remove(order);
+                }
+                cancelled++;
+                remaining--;
+            }
+            while (remaining > 0)
+            {
+                var order = FindOrder(building, type.Sid, finite: false);
+                if (order == null) break;
+                if (order.Progress > 0) RefundUnits(pl, RefundCost(type, building.Player, order.OwnedAtOrder));
+                building.Produce.Remove(order);
+                cancelled++;
+                remaining--;
+            }
+            if (building.Produce.Count == 0) building.Produce = null;
+            return cancelled;
+        }
+
+        /// <summary>
+        /// Right-click cancel of a queued or in-progress research order (<c>_unit_MakeUpgrade</c> bState=false ->
+        /// <c>_unit_CancelUpgradePerform</c>): removes the order, clears the busy flag, refunds the full price and subtracts it from
+        /// the spent stat. The next queued upgrade becomes the head and restarts with the research start delay.
+        /// </summary>
+        public bool CancelResearch(Unit building, string upgradeId)
+        {
+            if (building.Dead || building.Research == null || building.Research.Count == 0) return false;
+            var list = new List<UpgradeType>(building.Research);
+            var index = list.FindLastIndex(up => up.Id == upgradeId);
+            if (index < 0) return false;
+            var up = list[index];
+            list.RemoveAt(index);
+            building.Research.Clear();
+            foreach (var item in list) building.Research.Enqueue(item);
+            var pl = Player(building.Player);
+            if (!up.Individual) pl.UpgradesBusy.Remove(up.Id);
+            var stat = up.Kind == UpgradeType.SingleInsideMine ? pl.SpentOnMines : pl.SpentOnUpgrades;
+            for (var i = 0; i < Math.Min(up.Price.Length, PlayerState.Count); i++)
+            {
+                if (up.Price[i] == 0) continue;
+                pl.Res[i] += up.Price[i];
+                stat[i] -= up.Price[i];
+            }
+            if (index == 0)
+            {
+                building.ResearchProgress = 0;
+                building.ResearchWait = building.Research.Count > 0 ? ResearchStartDelay : 0;
+            }
+            if (building.Research.Count == 0) building.Research = null;
+            return true;
+        }
+
+        private static ProductionOrder? FindOrder(Unit building, string sid, bool finite)
+        {
+            if (building.Produce == null) return null;
+            for (var i = building.Produce.Count - 1; i >= 0; i--)
+            {
+                var o = building.Produce[i];
+                if (o.Sid != sid) continue;
+                if (finite ? o.Amount > 0 : o.Amount < 0) return o;
+            }
+            return null;
+        }
+
+        private int[] RefundCost(UnitType type, int player, int ownedAtOrder)
+        {
+            // _unit_CancelUnitProduction: floor(price * pow(costpercent/100, restype)); cannon mode scales like Cost
+            var resolved = TypeFor(type, player);
+            var mult = 1.0;
+            if (resolved.CostPercent != 100 && resolved.CostPercent != 0)
+                mult = Math.Min(20000, Math.Pow(resolved.CostPercent / 100, ownedAtOrder));
+            var cannon = CannonMode == 2 && IsArtillery(resolved);
+            var cost = new int[PlayerState.Count];
+            for (var i = 0; i < Math.Min(resolved.Price.Length, cost.Length); i++) cost[i] = (int)Math.Floor(resolved.Price[i] * mult * (cannon ? 10 : 1));
+            return cost;
+        }
+
+        /// <summary>Adds a cancellation refund and updates the spent stat as the script does (production adds, research subtracts).</summary>
+        private static void RefundUnits(PlayerState pl, int[] refund)
+        {
+            for (var i = 0; i < Math.Min(refund.Length, PlayerState.Count); i++)
+            {
+                if (refund[i] == 0) continue;
+                pl.Res[i] += refund[i];
+                pl.SpentOnUnits[i] += refund[i];   // script _unit_CancelUnitProduction 5971-5976 adds the refund to stat.resonunits
+            }
+        }
+
+        private int OwnedCount(UnitType resolvedType, int player)
+        {
+            var count = 0;
+            foreach (var v in _units) if (v.Player == player && SameType(v.Type, resolvedType) && !v.Dead) count++;
+            return count;
         }
 
         private static void AddSpent(int[] spent, int[] cost)
@@ -288,11 +504,7 @@ namespace Hussars.Sim
             type = TypeFor(type, player);
             var mult = 1.0;
             if (type.CostPercent != 100 && type.CostPercent != 0)
-            {
-                var count = 0;
-                foreach (var v in _units) if (v.Player == player && SameType(v.Type, type) && !v.Dead) count++;
-                mult = Math.Min(20000, Math.Pow(type.CostPercent / 100, count));
-            }
+                mult = Math.Min(20000, Math.Pow(type.CostPercent / 100, OwnedCount(type, player)));
             var cannon = CannonMode == 2 && IsArtillery(type);
             var cost = new int[PlayerState.Count];
             for (var i = 0; i < Math.Min(type.Price.Length, cost.Length); i++) cost[i] = (int)Math.Floor(type.Price[i] * mult * (cannon ? 10 : 1));
@@ -438,21 +650,37 @@ namespace Hussars.Sim
             Hit(b, t, dist);
         }
 
-        /// <summary>Building Nothing → DoProgressOrders: one queued unit at a time, while a living place is free; towers shoot on their own.</summary>
+        /// <summary>
+        /// Building Nothing → DoProgressOrders: the head production order advances while a living place is free; towers shoot on their own.
+        /// Finite orders were paid at ordering. An endless order (<c>gc_obj_order_produce_infinite</c>) is paid for one unit when its
+        /// progress starts from 0 (so it stalls at 0 when the player cannot pay and resumes when they can); completing a unit of an
+        /// endless order resets progress and moves that order to the back of the list (<c>doprogressorders.inc</c> 295-313).
+        /// shortcut: the script's bEnoughResInfinite block at food &gt;= 500 for food-priced units (doprogressorders.inc 199-200) is
+        /// omitted as an apparent inversion; revisit if parity tests show endless food-costing units stall above 500 food.
+        /// </summary>
         private void StepBuilding(Unit b)
         {
             if (b.Type.BCapture && CheckCapture(b)) return;
             if (!b.Built) return;
             StepDefend(b);
             StepResearch(b);
-            if (b.Queue == null || b.Queue.Count == 0) return;
+            if (b.Produce == null || b.Produce.Count == 0) return;
             var pl = Player(b.Player);
             var cap = pl.Farm;
             if (pl.UnitLimit > 0) cap = Math.Min(cap, pl.UnitLimit);
             if (pl.FarmUsed >= cap) return;   // bFarmOk (with the lobby's population limit)
-            var type = TypeFor(b.Queue.Peek(), b.Player);   // train times and prices follow the player's upgrades
-            b.TrainProgress += type.BuildTime > 0 ? Dt / type.BuildTime * pl.ProductionFactor : 1;
-            if (b.TrainProgress < 1 - 1e-5f) return;   // float steps of Dt / buildtime fall just short of 1
+            var order = b.Produce[0];
+            var type = TypeFor(order.Type, b.Player);   // train times and prices follow the player's upgrades
+            if (order.Amount < 0 && order.Progress == 0)
+            {
+                // bStart: an endless order buys the unit it is about to start; cannot pay -> stay at progress 0 until it can
+                var cost = Cost(type, b.Player);
+                if (!pl.CanPay(cost)) return;
+                pl.Pay(cost);
+                AddSpent(pl.SpentOnUnits, cost);
+            }
+            order.Progress += type.BuildTime > 0 ? Dt / type.BuildTime * pl.ProductionFactor : 1;
+            if (order.Progress < 1 - 1e-5f) return;   // float steps of Dt / buildtime fall just short of 1
             if (type.Water)
             {
                 // DoProgressOrders port branch: the ship appears at _misc_GetPortResourcePoint on water (never on the land exit spot)
@@ -460,22 +688,37 @@ namespace Hussars.Sim
                 // waits at 100% until a free water cell near the dock opens instead of stalling production from its first tick
                 if (Grid == null)
                 {
-                    b.TrainProgress = 0; b.Queue.Dequeue();
+                    CompleteOrder(b);
                     var far = Spawn(type, b.Player, b.X + 2, b.Z, 0);
                     if (b.HasRally) SendToRally(far, b);
                     return;
                 }
-                if (!TryPortSpawn(b, type, out var sx, out var sz)) { b.TrainProgress = 1; return; }
-                b.TrainProgress = 0; b.Queue.Dequeue();
+                if (!TryPortSpawn(b, type, out var sx, out var sz)) { order.Progress = 1; return; }
+                CompleteOrder(b);
                 var ship = Spawn(type, b.Player, sx, sz, (float)Math.Atan2(sz - b.Z, sx - b.X));
                 if (b.HasRally) SendToRally(ship, b);
                 return;
             }
-            b.TrainProgress = 0;
-            b.Queue.Dequeue();
+            CompleteOrder(b);
             var (ex, ez) = FreeSpot(Grid, b.X, b.Z + BuildingReach, SideOf(b.Player));
             var u = Spawn(type, b.Player, ex, ez, (float)(Math.PI / 2));
             if (b.HasRally) SendToRally(u, b);
+        }
+
+        /// <summary>One finished unit: progress resets, finite amounts count down (order removed at 0), endless orders move to the back.</summary>
+        private static void CompleteOrder(Unit b)
+        {
+            var list = b.Produce!;
+            var order = list[0];
+            order.Progress = 0;
+            if (order.Amount < 0)
+            {
+                if (list.Count > 1) { list.RemoveAt(0); list.Add(order); }
+                return;
+            }
+            order.Amount--;
+            if (order.Amount <= 0) list.RemoveAt(0);
+            if (list.Count == 0) b.Produce = null;
         }
 
         /// <summary><c>_unit_SetRallyPoint</c>: set where this building's new units go (blocked ground is not refused for buildings).</summary>

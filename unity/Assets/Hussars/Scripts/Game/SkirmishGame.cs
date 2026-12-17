@@ -208,6 +208,7 @@ namespace Hussars.Game
             _input = go.AddComponent<SkirmishInput>();
             var icons = UiIcons.Load(_install);
             _input.Init(_game, cam, icons, _install);
+            _input.Notify = text => { _hud.Log(text); Debug.Log("[Hussars] panel: " + text); };
             _audio = gameObject.AddComponent<SkirmishAudio>();
             _audio.Init(_install, transform);
             _input.Audio = _audio;
@@ -717,6 +718,8 @@ namespace Hussars.Game
         // end screen debug: endstats (open Statistics, paused) | endspec (Backspace / Back to game: close the end screen to spectator) | score (log every player's score/population/stats)
         // scripted feedback checks: attack=<sid> (spawn an enemy near the start and attack it) | hurt (damage one own built building, spawning a house if none stands, and one own unit)
         // order feedback: attackground=<dx>,<dz> (attack-ground mark at start+dx,dz) | patrol=<dx>,<dz> | guard (guard the first own mobile unit with the rest) | queuedmove=<dx>,<dz> (move 35% there, Shift-queued move to start+dx,dz, two marks); all take the current selection or every own mobile unit
+        // panel feedback: clickpanel=<sid>[:shift|ctrl|ctrlshift|ctrlalt|right...] (the unit panel click for the selected built building, with modifiers; logs the action result and queue state)
+        // Wave 3: clickbuild=<sid>[:shift] (peasant build-list click; arms placement and pins a scripted ghost at a valid spot) | rally=<dx>,<dz> / rallyworld=<x>,<z> (right-click rally for the selected buildings relative to the map start / absolute) | selectall=<sid>[:shift] (Ctrl+click select-all-of-type) | unitpos=<sid> (log own units of a sid relative to the start)
         private static readonly HashSet<string> AutoDone = new HashSet<string>();   // each step runs once per process, also across scene reloads
         private string[]? _auto;
         private float _autoStart;
@@ -1030,6 +1033,71 @@ namespace Hussars.Game
                 {
                     _input.SelectType(AutoSid(op.Substring(7)));
                 }
+                else if (op.StartsWith("clickpanel=", StringComparison.Ordinal))
+                {
+                    var rest = op.Substring(11);
+                    var c = rest.IndexOf(':');
+                    var sid = AutoSid(c < 0 ? rest : rest.Substring(0, c));
+                    var mods = c < 0 ? "" : rest.Substring(c + 1).ToLowerInvariant();
+                    var shift = mods.Contains("shift");
+                    var ctrl = mods.Contains("ctrl");
+                    var alt = mods.Contains("alt");
+                    var right = mods.Contains("right");
+                    var result = _input.ScriptPanelClick(sid, shift, ctrl, alt, right);
+                    var b = _input.Selected.FirstOrDefault(u => !u.Dead && u.Type.IsBuilding);
+                    var state = b == null ? "no building" : $"queued {b.Queued(sid)} infinite {b.InfiniteQueued(sid)} research {b.ResearchHead ?? "-"} pos {b.ResearchPosition(sid)}";
+                    Debug.Log($"[Hussars] auto: clickpanel {sid} {(right ? "right" : "left")}{(shift ? "+shift" : "")}{(ctrl ? "+ctrl" : "")}{(alt ? "+alt" : "")} -> {result}; {state}");
+                }
+                else if (op.StartsWith("clickbuild=", StringComparison.Ordinal))
+                {
+                    var rest = op.Substring(11);
+                    var c = rest.IndexOf(':');
+                    var sid = AutoSid(c < 0 ? rest : rest.Substring(0, c));
+                    var mods = c < 0 ? "" : rest.Substring(c + 1).ToLowerInvariant();
+                    var result = _input.ScriptBuildClick(sid, mods.Contains("shift"));
+                    var extra = "";
+                    if (result.StartsWith("armed", StringComparison.Ordinal) && _input.Placing is UnitType placed)
+                    {
+                        // scripted shots have no live mouse: pin the ghost at the first valid spot near the start like ghost=
+                        var (sx, sz) = _game.Map.Starts[_game.Human];
+                        for (var k = 0; k < 2500; k++)
+                        {
+                            var angle = k * 2.4;
+                            var r = 4 + 0.8 * Math.Sqrt(k);
+                            var check = _game.CheckPlacement(placed, sx + (float)(r * Math.Cos(angle)), sz + (float)(r * Math.Sin(angle)));
+                            if (!check.Valid) continue;
+                            _input.ScriptGhost(placed, check.X, check.Z);
+                            extra = $"; ghost at {check.X:0.0},{check.Z:0.0}";
+                            break;
+                        }
+                    }
+                    Debug.Log($"[Hussars] auto: clickbuild {sid}{(c < 0 ? "" : ":" + mods)} -> {result}{extra}");
+                }
+                else if (op.StartsWith("rally=", StringComparison.Ordinal) || op.StartsWith("rallyworld=", StringComparison.Ordinal))
+                {
+                    var d = op.Substring(op.IndexOf('=') + 1).Split(',');
+                    var (sx, sz) = _game.Map.Starts[_game.Human];
+                    float dx = float.Parse(d[0], System.Globalization.CultureInfo.InvariantCulture), dz = float.Parse(d[1], System.Globalization.CultureInfo.InvariantCulture);
+                    var world = op.StartsWith("rallyworld=", StringComparison.Ordinal);
+                    var result = _input.ScriptRally(world ? dx : sx + dx, world ? dz : sz + dz);
+                    Debug.Log($"[Hussars] auto: rally -> {result}");
+                }
+                else if (op.StartsWith("selectall=", StringComparison.Ordinal))
+                {
+                    var rest = op.Substring(10);
+                    var c = rest.IndexOf(':');
+                    var sid = AutoSid(c < 0 ? rest : rest.Substring(0, c));
+                    var shift = c >= 0 && rest.Substring(c + 1).ToLowerInvariant().Contains("shift");
+                    var result = _input.ScriptSelectAllOfType(sid, shift);
+                    Debug.Log($"[Hussars] auto: selectall {sid}{(shift ? ":shift" : "")} -> {result}");
+                }
+                else if (op.StartsWith("unitpos=", StringComparison.Ordinal))
+                {
+                    var sid = AutoSid(op.Substring(8));
+                    var (sx, sz) = _game.Map.Starts[_game.Human];
+                    var list = _game.World.Units.Where(u => u.Player == _game.Human && !u.Dead && u.Type.Sid == sid).ToList();
+                    Debug.Log($"[Hussars] auto: unitpos {sid} count {list.Count}: " + string.Join("; ", list.Select(u => $"at {u.X - sx:0.0},{u.Z - sz:0.0} rel start")));
+                }
                 else if (op.StartsWith("shot=", StringComparison.Ordinal)) ScreenCapture.CaptureScreenshot(op.Substring(5));
                 return;
             }
@@ -1146,6 +1214,7 @@ namespace Hussars.Game
         private void ShowEndDialog()
         {
             if (_endMode == EndMode.None && !_menu) _pausedBefore = _game.Paused;
+            _input.CancelInput();
             _endMode = EndMode.Dialog;
             _game.Paused = true;
             _input.enabled = false;
@@ -1156,6 +1225,7 @@ namespace Hussars.Game
         private void ShowEndStatistics(bool fromMenu = false)
         {
             if (!fromMenu && _endMode == EndMode.None) _pausedBefore = _game.Paused;
+            _input.CancelInput();
             _endMode = EndMode.Statistics;
             _game.Paused = true;
             _input.enabled = false;
@@ -1176,6 +1246,7 @@ namespace Hussars.Game
         private void ToggleMenu()
         {
             if (_menu) { CloseMenu(); return; }
+            _input.CancelInput();
             _menu = true; _pausedBefore = _game.Paused; _game.Paused = true;
             _menuPage = 0; _confirmExit = false; _confirmSurrender = false; _confirmSave = false; _menuNote = "";
             _saveName = "Game " + DateTime.Now.ToString("yyyy-MM-dd HH-mm");

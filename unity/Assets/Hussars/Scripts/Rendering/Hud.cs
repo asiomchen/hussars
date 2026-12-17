@@ -74,6 +74,38 @@ namespace Hussars.Game.Rendering
         private static Rect MenuRect(float sc, float viewWidth) =>
             new Rect(RoundPx((viewWidth - 204 - 1) * sc), RoundPx(1 * sc), RoundPx(204 * sc), RoundPx(41 * sc));
 
+        /// <summary>
+        /// Hit rectangles of the top HUD in IMGUI pixels (origin top-left), for input blocking (docs/ui/hud.md): the Game Menu button,
+        /// the resource bar (union of the textured bar and the flat fallback), and the top-left population/idle column.
+        /// </summary>
+        public static Rect MenuButtonRect()
+        {
+            var sc = HudScale(out var viewWidth, out _);
+            return MenuRect(sc, viewWidth);
+        }
+
+        /// <summary>Top-centre resource bar area (texture 1159x58 at y=-7, unioned with the flat fallback bar), top-left origin.</summary>
+        public static Rect ResourceBarRect()
+        {
+            var sc = HudScale(out var viewWidth, out var xoff);
+            var s = Screen.height / 1080f;
+            var artX = RoundPx((viewWidth * 0.5f - 579.5f + xoff) * sc);
+            var artTop = RoundPx(-7 * sc);
+            var art = Rect.MinMaxRect(artX, Mathf.Max(0, artTop), artX + RoundPx(1159 * sc), Mathf.Max(0, artTop + RoundPx(58 * sc)));
+            var flat = new Rect(Screen.width / 2f - 540 * s, 0, 1080 * s, 32 * s);
+            return Rect.MinMaxRect(Mathf.Min(art.xMin, flat.xMin), Mathf.Min(art.yMin, flat.yMin), Mathf.Max(art.xMax, flat.xMax), Mathf.Max(art.yMax, flat.yMax));
+        }
+
+        /// <summary>Top-left population counter block (nofarm icon + text; unioned with the flat fallback box); the idle button at (3,64) is separate.</summary>
+        public static Rect PopulationRect()
+        {
+            var sc = HudScale(out _, out _);
+            var s = Screen.height / 1080f;
+            var art = new Rect(0, 0, RoundPx(300 * sc), RoundPx(58 * sc));
+            var flat = new Rect(8 * s, 8 * s, 190 * s, 30 * s);
+            return Rect.MinMaxRect(Mathf.Min(art.xMin, flat.xMin), Mathf.Min(art.yMin, flat.yMin), Mathf.Max(art.xMax, flat.xMax), Mathf.Max(art.yMax, flat.yMax));
+        }
+
         private void EnsureArt()
         {
             if (_artTried) return;
