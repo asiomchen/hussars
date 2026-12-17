@@ -32,7 +32,7 @@ namespace Hussars.Game
             public Unit Unit = null!;
             public Entity[] Entities = Array.Empty<Entity>();
             public GpuActor Actor = null!;
-            public UnitActivity Last = (UnitActivity)(-1);
+            public int LastKey = -1;
             public float RemoveAt;
             public float Scale = 1;
             public float BaseYaw;
@@ -48,7 +48,8 @@ namespace Hussars.Game
         }
 
         private const float CorpseSeconds = 6;
-        private static readonly float MineLift = float.TryParse(Environment.GetEnvironmentVariable("HUSSARS_MINELIFT"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var ml) ? ml : 1f;
+        // The mine pit floor lies ~1.55 mesh units below the plate (z -1.55..-0.5); lift the actor so the flat terrain does not hide it.
+        private static readonly float MineLift = float.TryParse(Environment.GetEnvironmentVariable("HUSSARS_MINELIFT"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var ml) ? ml : 1.6f;
         // gKeyColor table (docs/formats/materials.md): index 0 is red, so the human slot (colour = slot index) plays red.
         private static readonly float4[] PlayerColours =
         {
@@ -73,11 +74,15 @@ namespace Hussars.Game
         private readonly Dictionary<(int, int), List<Entity>> _scenery = new Dictionary<(int, int), List<Entity>>();
         private readonly Dictionary<ResourceNode, (Entity[] Entities, int Stage)> _fieldVisuals = new Dictionary<ResourceNode, (Entity[], int)>();
         private readonly HashSet<ResourceNode> _gone = new HashSet<ResourceNode>();
+        private readonly HashSet<ResourceNode> _fieldsSeen = new HashSet<ResourceNode>();
         private readonly List<Unit> _drop = new List<Unit>();
         private RtsCameraController _rig = null!;
         private Hud _hud = null!;
         private SkirmishInput _input = null!;
         private SkirmishAudio _audio = null!;
+        private UiIcons _icons = null!;
+        private readonly UiIcons.Icon?[] _oreIcons = new UiIcons.Icon?[PlayerState.Count];
+        private (int Resource, float X, float Y, float Z)[] _oreMarkers = Array.Empty<(int, float, float, float)>();
         private readonly Dictionary<Unit, int> _hitsSeen = new Dictionary<Unit, int>();
         private readonly HashSet<Unit> _deathsSeen = new HashSet<Unit>();
         private FogOfWar _fog = null!;
@@ -170,7 +175,7 @@ namespace Hussars.Game
             _progress = 1f;
             _loading = "";
             Debug.Log($"[Hussars] skirmish drawn: {_scenery.Sum(s => s.Value.Count)} scenery entities");
-            { var (hx, hz) = _game.Map.Starts[_game.Human]; Debug.Log("[Hussars] mines: " + _game.Map.Objects.Count(o => o.Type.StartsWith("mine", StringComparison.OrdinalIgnoreCase) && !o.Type.EndsWith("s")) + " total, nearest to the start: " + string.Join(", ", _game.Map.Objects.Where(o => o.Type.StartsWith("mine", StringComparison.OrdinalIgnoreCase)).OrderBy(o => (o.X - hx) * (o.X - hx) + (o.Z - hz) * (o.Z - hz)).Take(6).Select(o => $"{o.Type}@{o.X - hx:0},{o.Z - hz:0}"))); }
+            { var (hx, hz) = _game.Map.Starts[_game.Human]; Debug.Log("[Hussars] mines: " + _game.Map.Objects.Count(o => o.Type.StartsWith("mine", StringComparison.OrdinalIgnoreCase)) + " total, nearest to the start: " + string.Join(", ", _game.Map.Objects.Where(o => o.Type.StartsWith("mine", StringComparison.OrdinalIgnoreCase)).OrderBy(o => (o.X - hx) * (o.X - hx) + (o.Z - hz) * (o.Z - hz)).Take(6).Select(o => $"{o.Type}@{o.X - hx:0},{o.Z - hz:0}"))); }
             _hud.enabled = _input.enabled = _minimap.enabled = true;
             _ready = true;
             _audio.PlayMusic(_game.Nations[_game.Human]);
@@ -206,15 +211,32 @@ namespace Hussars.Game
             GameLook.AddPostProcessing(cam, false);
             _hud = go.AddComponent<Hud>();
             _input = go.AddComponent<SkirmishInput>();
-            var icons = UiIcons.Load(_install);
-            _input.Init(_game, cam, icons, _install);
+            _icons = UiIcons.Load(_install);
+            InitOreMarkers();
+            _input.Init(_game, cam, _icons, _install);
             _input.Notify = text => { _hud.Log(text); Debug.Log("[Hussars] panel: " + text); };
             _audio = gameObject.AddComponent<SkirmishAudio>();
             _audio.Init(_install, transform);
             _input.Audio = _audio;
-            _hud.ResourceIcon = t => icons.Resource(t, out var ic) ? ic : (UiIcons.Icon?)null;
+            _hud.ResourceIcon = t => _icons.Resource(t, out var ic) ? ic : (UiIcons.Icon?)null;
             _hud.MenuClicked = ToggleMenu;
             _hud.enabled = _input.enabled = false;   // off while loading, so the loading screen is not drawn over the HUD
+        }
+
+        private void InitOreMarkers()
+        {
+            for (var r = PlayerState.Gold; r <= PlayerState.Coal; r++)
+                if (_icons.TryGet("hud.res." + r, out var icon) || _icons.Resource(r, out icon)) _oreIcons[r] = icon;
+            var list = new List<(int Resource, float X, float Y, float Z)>();
+            var terrain = _game.Map.Terrain;
+            foreach (var o in _game.Map.Objects)
+            {
+                var t = o.Type.ToLowerInvariant();
+                if (t.EndsWith("s", StringComparison.Ordinal)) t = t.Substring(0, t.Length - 1);
+                var resource = t == "minegold" ? PlayerState.Gold : t == "mineiron" ? PlayerState.Iron : t == "minecoal" ? PlayerState.Coal : 0;
+                if (resource != 0) list.Add((resource, o.X, terrain.HeightAt(o.X, o.Z), o.Z));
+            }
+            _oreMarkers = list.ToArray();
         }
 
         // ---- what to draw ----
@@ -296,7 +318,7 @@ namespace Hussars.Game
                     var rotation = math.normalizesafe(new quaternion(0, item.RotationY, 0, item.RotationW));
                     var scale = math.max(0.01f, item.ScaleX);
                     var colour = item.Category == "env" ? new float4(1, 1, 1, 1) : ColourOf(OwnerPlayer(item.Owner));
-                    // The ore mesh is a plate with a pit: the rock pile lies about 1.0 mesh units below the plate, which our flat terrain would hide. Lift it by the pit depth.
+                    // The ore mesh is a plate with a pit: the rock pile lies up to ~1.55 mesh units below the plate, which our flat terrain hides. Lift it so the pit shows above the ground.
                     var lift = group.Key.StartsWith("mine", StringComparison.OrdinalIgnoreCase) ? MineLift * scale : 0f;
                     var entities = new List<Entity>();
                     for (var i = 0; i < p.Entities.Length; i++)
@@ -331,7 +353,7 @@ namespace Hussars.Game
         private void Update()
         {
             if (!_ready) return;
-            _game.Advance(Time.deltaTime);
+            _game.AdvanceRealtime(Time.deltaTime);
             PlayCombatSounds();
             UpdateFog();
             SyncVisuals();
@@ -446,14 +468,15 @@ namespace Hussars.Game
                 if (v.Entities.Length == 0) continue;
                 if (u.Dead && v.RemoveAt == 0) v.RemoveAt = Time.time + CorpseSeconds;
                 var activity = u.Activity;
+                var key = (int)activity * 8 + (activity == UnitActivity.Work ? (u.BuildSite != null || u.RepairSite != null ? 7 : u.GatheringType) : 0);
                 Smooth(v);
                 for (var i = 0; i < v.Entities.Length; i++)
                 {
                     var mesh = i == 0 ? v.Actor : v.Actor.Attached[i - 1];
                     _em.SetComponentData(v.Entities[i], new LocalToWorld { Value = float4x4.TRS(Position(map, u), quaternion.RotateY(math.radians(v.Yaw)), v.Scale) });
-                    if (activity != v.Last) _em.SetComponentData(v.Entities[i], new AnimParams { Value = UnitInstancing.Anim(mesh, ClipFor(mesh, u, activity), UnityEngine.Random.value * mesh.FrameCount) });
+                    if (key != v.LastKey) _em.SetComponentData(v.Entities[i], new AnimParams { Value = UnitInstancing.Anim(mesh, ClipFor(mesh, u, activity), UnityEngine.Random.value * mesh.FrameCount) });
                 }
-                v.Last = activity;
+                v.LastKey = key;
             }
             _drop.Clear();
             foreach (var kv in _visuals) if (kv.Value.RemoveAt > 0 && Time.time >= kv.Value.RemoveAt) _drop.Add(kv.Key);
@@ -483,13 +506,14 @@ namespace Hussars.Game
             {
                 UnitActivity.Walk => "walk",
                 UnitActivity.Attack => "attack",
-                UnitActivity.Work => "work",
+                UnitActivity.Work => u.BuildSite != null || u.RepairSite != null ? "construct"
+                    : u.GatheringType switch { PlayerState.Food => "workfood", PlayerState.Stone => "workstone", _ => "workwood" },
                 UnitActivity.Dead => "death",
                 _ => "idle",
             };
             if (mesh.Clips.ContainsKey(want)) return want;
             if (activity == UnitActivity.Attack) { foreach (var name in new[] { "attack0", "attack1", "attack2" }) if (mesh.Clips.ContainsKey(name)) return name; }
-            if (activity == UnitActivity.Work) { foreach (var name in new[] { "workwood", "work1", "construct" }) if (mesh.Clips.ContainsKey(name)) return name; }
+            if (activity == UnitActivity.Work) { foreach (var name in new[] { "work", "workwood", "work1", "construct" }) if (name != want && mesh.Clips.ContainsKey(name)) return name; }
             return "idle";
         }
 
@@ -555,11 +579,11 @@ namespace Hussars.Game
         private void SyncFields()
         {
             var terrain = _game.Map.Terrain;
-            var seen = new HashSet<ResourceNode>();
+            _fieldsSeen.Clear();
             foreach (var r in _game.World.Resources)
             {
                 if (!r.IsField) continue;
-                seen.Add(r);
+                _fieldsSeen.Add(r);
                 var stage = r.Stage;
                 if (_fieldVisuals.TryGetValue(r, out var v) && v.Stage == stage && v.Entities.Length > 0) continue;
                 if (v.Entities != null) foreach (var e in v.Entities) _em.DestroyEntity(e);
@@ -571,9 +595,9 @@ namespace Hussars.Game
                     : Array.Empty<Entity>();
                 _fieldVisuals[r] = (entities, stage);
             }
-            if (_fieldVisuals.Count > seen.Count)
+            if (_fieldVisuals.Count > _fieldsSeen.Count)
             {
-                foreach (var r in _fieldVisuals.Keys.Where(k => !seen.Contains(k)).ToList())
+                foreach (var r in _fieldVisuals.Keys.Where(k => !_fieldsSeen.Contains(k)).ToList())
                 {
                     var v = _fieldVisuals[r];
                     if (v.Entities != null) foreach (var e in v.Entities) _em.DestroyEntity(e);
@@ -607,9 +631,7 @@ namespace Hussars.Game
             }
         }
 
-        private readonly int[] _gatheredLast = new int[6];
-        private readonly float[] _rate = new float[6];
-        private float _rateTime = -1;
+        private readonly int[] _workerCounts = new int[PlayerState.Count];
 
         private void UpdateHud()
         {
@@ -623,32 +645,10 @@ namespace Hussars.Game
             _hud.PopulationCap = pl.UnitLimit > 0 ? Math.Min(pl.Farm, pl.UnitLimit) : pl.Farm;
             _hud.GameSeconds = _game.World.Time;
             // shortcut: peasants working inside mines are not counted as workers yet
-            var workers = new int[PlayerState.Count];
-            foreach (var u in _game.World.Units) if (u.Player == _game.Human && !u.Dead) workers[u.GatheringType]++;
+            Array.Clear(_workerCounts, 0, _workerCounts.Length);
+            foreach (var u in _game.World.Units) if (u.Player == _game.Human && !u.Dead) _workerCounts[u.GatheringType]++;
             _hud.Workers ??= new int[6];
-            for (var i = 0; i < 6; i++) _hud.Workers[i] = workers[BarOrder[i]];
-            // Net income per game minute: observed gathering/mine deposits (Gathered) minus upkeep (Consume * 32 / 20000 per second,
-            // economy.md), smoothed over ~2.5 s. The first sample only seeds the baseline (after a load included), so it never flashes a fake jump.
-            var now = _game.World.Time;
-            if (_rateTime < 0)
-            {
-                for (var i = 0; i < 6; i++) { _gatheredLast[i] = pl.Gathered[BarOrder[i]]; _rate[i] = 0; }
-                _rateTime = now;
-            }
-            else if (now > _rateTime)
-            {
-                var dt = now - _rateTime;
-                for (var i = 0; i < 6; i++)
-                {
-                    var r = BarOrder[i];
-                    var net = (pl.Gathered[r] - _gatheredLast[i]) / dt * 60f - pl.Consume[r] * 32f / 20000f * 60f;
-                    _rate[i] = Mathf.Lerp(_rate[i], net, 1f - Mathf.Exp(-dt / 2.5f));
-                    _gatheredLast[i] = pl.Gathered[r];
-                }
-                _rateTime = now;
-            }
-            _hud.IncomeDelta ??= new int[6];
-            for (var i = 0; i < 6; i++) _hud.IncomeDelta[i] = Mathf.RoundToInt(_rate[i]);
+            for (var i = 0; i < 6; i++) _hud.Workers[i] = _workerCounts[BarOrder[i]];
             LogNews(pl);
             var alive = _game.World.Units.Count(u => u.Player == _game.Human && !u.Dead && !u.Type.IsBuilding);
             _status = $"{(int)(_game.World.Time / 60):00}:{(int)(_game.World.Time % 60):00}  x{_game.Speed:0.#}  {alive} units  {_game.State}";
@@ -1369,8 +1369,38 @@ namespace Hussars.Game
                 else _endScreen.DrawStatistics(_game, EndEndOverlay, () => GameShell.ToMenu());
                 return;
             }
-            if (Event.current.type == EventType.Repaint) DrawWorldHealthBars();
+            if (Event.current.type == EventType.Repaint)
+            {
+                DrawWorldHealthBars();
+                DrawOreMarkers();
+            }
             GUI.Label(new Rect(Screen.width - 330, Screen.height - 28, 320, 24), _status);
+        }
+
+        /// <summary>Floating resource icons over ore deposits (ShowHUD hud.res.&lt;type&gt;), hidden by fog and once any built mine covers the deposit.</summary>
+        private void DrawOreMarkers()
+        {
+            var cam = Camera.main;
+            if (cam == null || _game == null) return;
+            var s = Screen.height / 1080f;
+            var size = Mathf.Max(16f, Mathf.Round(32 * s));
+            foreach (var m in _oreMarkers)
+            {
+                if (_fog != null && !_fog.IsVisibleAt(m.X, m.Z)) continue;
+                var slot = _oreIcons[m.Resource];
+                if (!slot.HasValue) continue;
+                var occupied = false;
+                foreach (var u in _game.World.Units)
+                    if (!u.Dead && u.Built && u.Type.IsBuilding && u.Type.Usage == 7)
+                    {
+                        var dx = u.X - m.X; var dz = u.Z - m.Z;
+                        if (dx * dx + dz * dz <= 2.5f * 2.5f) { occupied = true; break; }
+                    }
+                if (occupied) continue;
+                var p = cam.WorldToScreenPoint(new Vector3(m.X, m.Y + 3f, m.Z));
+                if (p.z <= 0 || p.x < -size || p.x > Screen.width + size || p.y < -size || p.y > Screen.height + size) continue;
+                UiIcons.Draw(new Rect(Mathf.Round(p.x - size * 0.5f), Mathf.Round(Screen.height - p.y - size), size, size), slot.Value);
+            }
         }
 
 

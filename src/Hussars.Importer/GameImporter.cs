@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading.Tasks;
 using Hussars.Formats;
 using Hussars.Formats.Script;
 
@@ -39,15 +40,23 @@ namespace Hussars.Importer
                 if (w is RecordValue weapon && ((string)weapon["sid"]!).Length > 0)
                     data.Weapons.Add(ScriptExport.ToPlain(weapon));
 
-            // 2. locale (names are attached below)
+            // 2. locale (names are attached below); languages parse in parallel, problems merged in directory order
             var localeDir = Path.Combine(install.DataDir, "locale");
             if (Directory.Exists(localeDir))
             {
-                foreach (var dir in Directory.GetDirectories(localeDir).OrderBy(d => d, StringComparer.Ordinal))
+                var dirs = Directory.GetDirectories(localeDir).OrderBy(d => d, StringComparer.Ordinal).ToArray();
+                var tablesByDir = new Dictionary<string, Dictionary<string, string>>[dirs.Length];
+                var problemsByDir = new List<string>[dirs.Length];
+                Parallel.For(0, dirs.Length, i =>
                 {
-                    var tables = LocaleReader.ReadLanguage(dir, data.Problems);
-                    if (tables.Count == 0) continue;
-                    data.Locale[Path.GetFileName(dir)] = tables;
+                    problemsByDir[i] = new List<string>();
+                    tablesByDir[i] = LocaleReader.ReadLanguage(dirs[i], problemsByDir[i]);
+                });
+                for (var i = 0; i < dirs.Length; i++)
+                {
+                    data.Problems.AddRange(problemsByDir[i]);
+                    if (tablesByDir[i].Count == 0) continue;
+                    data.Locale[Path.GetFileName(dirs[i])] = tablesByDir[i];
                 }
             }
             string? EnglishUnitName(string sid) =>
@@ -97,14 +106,22 @@ namespace Hussars.Importer
             }
             data.Problems.AddRange(vm.Log.Where(l => l.StartsWith("error:", StringComparison.Ordinal)).Distinct());
 
-            // 4. animation tracks
+            // 4. animation tracks (parsed in parallel, stored and merged in file order)
             var aafDir = Path.Combine(install.DataDir, "animations", "aaf");
             if (Directory.Exists(aafDir))
             {
-                foreach (var file in Directory.GetFiles(aafDir, "*.aaf").OrderBy(f => f, StringComparer.Ordinal))
+                var files = Directory.GetFiles(aafDir, "*.aaf").OrderBy(f => f, StringComparer.Ordinal).ToArray();
+                var clips = new List<AnimationClip>[files.Length];
+                var problems = new List<string>[files.Length];
+                Parallel.For(0, files.Length, i =>
                 {
-                    data.Animations[Path.GetFileNameWithoutExtension(file)] =
-                        AafReader.Parse(GameEncoding.ReadText(file), Path.GetFileName(file), data.Problems);
+                    problems[i] = new List<string>();
+                    clips[i] = AafReader.Parse(GameEncoding.ReadText(files[i]), Path.GetFileName(files[i]), problems[i]);
+                });
+                for (var i = 0; i < files.Length; i++)
+                {
+                    data.Animations[Path.GetFileNameWithoutExtension(files[i])] = clips[i];
+                    data.Problems.AddRange(problems[i]);
                 }
             }
 

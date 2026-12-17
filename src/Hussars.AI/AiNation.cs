@@ -9,13 +9,14 @@ namespace Hussars.AI
     /// <summary>The original's <c>gc_ai_unit_*</c> roles (dmscript.global): what a nation's unit or building does for the AI.</summary>
     public static class OreSpots
     {
-        /// <summary>The ore deposits of a generated map: objects named minegold, mineiron and minecoal.</summary>
+        /// <summary>The ore deposits of a generated map: objects named minegold, mineiron and minecoal (desert maps use the plural minegolds, mineirons, minecoals).</summary>
         public static System.Collections.Generic.List<OreSpot> From(System.Collections.Generic.IEnumerable<(string Type, float X, float Z)> objects)
         {
             var list = new System.Collections.Generic.List<OreSpot>();
             foreach (var (type, x, z) in objects)
             {
                 var t = type.ToLowerInvariant();
+                if (t.EndsWith("s", StringComparison.Ordinal)) t = t.Substring(0, t.Length - 1);
                 if (t == "minegold") list.Add(new OreSpot(x, z, Hussars.Sim.PlayerState.Gold));
                 else if (t == "mineiron") list.Add(new OreSpot(x, z, Hussars.Sim.PlayerState.Iron));
                 else if (t == "minecoal") list.Add(new OreSpot(x, z, Hussars.Sim.PlayerState.Coal));
@@ -86,7 +87,7 @@ namespace Hussars.AI
             Hussar = 48, Dragoon17 = 49, Officer18 = 50, Drummer18 = 51, LightDip = 52, RoundDip = 53, Pikeman18 = 54;
     }
 
-    /// <summary>An ore deposit on the map (the generator's minegold, mineiron and minecoal objects): a mine is built on it.</summary>
+    /// <summary>An ore deposit on the map (the generator's minegold/minegolds, mineiron/mineirons and minecoal/minecoals objects): a mine is built on it.</summary>
     public sealed class OreSpot
     {
         public OreSpot(float x, float z, int type) { X = x; Z = z; Type = type; }

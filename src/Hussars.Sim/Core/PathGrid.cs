@@ -37,12 +37,14 @@ namespace Hussars.Sim
         private readonly Dictionary<int, PathGrid> _water = new Dictionary<int, PathGrid>();
         private const long FieldCacheBudgetBytes = 128L * 1024 * 1024;   // 81 fields at 640x640, 20 at 1280x1280
         private readonly Dictionary<long, FieldSearch> _fields = new Dictionary<long, FieldSearch>();
+        private readonly Stack<FieldSearch> _fieldPool = new Stack<FieldSearch>();
         private readonly List<long> _staleFields = new List<long>();
         private readonly int _maxFields;
         private long _fieldClock;
         private int _version;
         private readonly Dictionary<int, int[]> _components = new Dictionary<int, int[]>();
         private readonly Dictionary<int, int> _componentVersion = new Dictionary<int, int>();
+        private int[]? _componentStack;
 
         /// <param name="blocked">Row-major by z: index cz * width + cx, cell (0,0) at world (-width/4, -height/4).</param>
         public PathGrid(int width, int height, bool[] blocked)
@@ -153,30 +155,44 @@ namespace Hussars.Sim
         public void AddGate(int cell, int side, int collisionTag = CollisionTagWall)
         {
             if (cell < 0 || cell >= _extra.Length) return;
-            if (!_gates.TryGetValue(cell, out var layers)) _gates[cell] = layers = new List<(int Side, int Tag, int Count)>();
-            for (var i = 0; i < layers.Count; i++)
+            var had = _gates.TryGetValue(cell, out var layers);
+            var before = GateState(had ? layers : null);
+            if (!had) _gates[cell] = layers = new List<(int Side, int Tag, int Count)>();
+            for (var i = 0; i < layers!.Count; i++)
                 if (layers[i].Side == side && layers[i].Tag == collisionTag)
                 {
                     layers[i] = (side, collisionTag, layers[i].Count + 1);
                     return;
                 }
             layers.Add((side, collisionTag, 1));
-            BlockChanged(cell, added: true, gatePassSide: side);
+            if (GateState(layers) != before) BlockChanged(cell, added: true, gatePassSide: side);
         }
 
         /// <summary>Releases one gate block for <paramref name="side"/>.</summary>
         public void RemoveGate(int cell, int side, int collisionTag = CollisionTagWall)
         {
             if (!_gates.TryGetValue(cell, out var layers)) return;
+            var before = GateState(layers);
             for (var i = 0; i < layers.Count; i++)
             {
                 if (layers[i].Side != side || layers[i].Tag != collisionTag) continue;
                 if (layers[i].Count > 1) layers[i] = (side, collisionTag, layers[i].Count - 1);
                 else layers.RemoveAt(i);
-                if (layers.Count == 0) _gates.Remove(cell);
-                BlockChanged(cell, added: false, gatePassSide: side);
+                List<(int Side, int Tag, int Count)>? after = layers;
+                if (layers.Count == 0) { _gates.Remove(cell); after = null; }
+                if (GateState(after) != before) BlockChanged(cell, added: false, gatePassSide: side);
                 return;
             }
+        }
+
+        /// <summary>Who a gate cell passes: no layers = open to everyone; else open only for the common non-zero side, or nobody (0).</summary>
+        private static (bool Has, int Open) GateState(List<(int Side, int Tag, int Count)>? layers)
+        {
+            if (layers == null || layers.Count == 0) return (false, 0);
+            var open = layers[0].Side;
+            if (open == 0) return (true, 0);
+            for (var i = 1; i < layers.Count; i++) if (layers[i].Side != open) return (true, 0);
+            return (true, open);
         }
 
         /// <summary>Engine collision tag of a cell: base terrain/water tag plus the highest stamped layer (GetMapCollisionTag, layers included); 0 out of bounds.</summary>
@@ -236,7 +252,12 @@ namespace Hussars.Sim
                 if (touched) { _staleFields.Add(pair.Key); continue; }
                 if (added && search.Cost[cell] != Unreachable) search.Cost[cell] = Unreachable;
             }
-            foreach (var goal in _staleFields) _fields.Remove(goal);
+            foreach (var goal in _staleFields)
+                if (_fields.TryGetValue(goal, out var removed))
+                {
+                    _fields.Remove(goal);
+                    _fieldPool.Push(removed);
+                }
         }
 
         /// <summary>
@@ -246,8 +267,9 @@ namespace Hussars.Sim
         private void EnsureComponents(int side)
         {
             if (_componentVersion.TryGetValue(side, out var version) && version == _version) return;
-            var labels = new int[_blocked.Length];
-            var stack = new int[_blocked.Length];
+            if (!_components.TryGetValue(side, out var labels)) _components[side] = labels = new int[_blocked.Length];
+            else Array.Clear(labels, 0, labels.Length);
+            var stack = _componentStack ??= new int[_blocked.Length];
             var label = 0;
             for (var start = 0; start < labels.Length; start++)
             {
@@ -279,16 +301,21 @@ namespace Hussars.Sim
         /// <summary>Connected passable region label of <paramref name="cell"/> for <paramref name="side"/>; 0 when blocked or outside the grid.</summary>
         public int ComponentOf(int cell, int side)
         {
-            EnsureComponents(side);
-            var labels = _components[side];
+            var labels = ComponentsFor(side);
             return cell < 0 || cell >= labels.Length ? 0 : labels[cell];
+        }
+
+        /// <summary>Region label array for <paramref name="side"/> (indexed by cell, 0 blocked), built once per change; do not mutate.</summary>
+        internal int[] ComponentsFor(int side)
+        {
+            EnsureComponents(side);
+            return _components[side];
         }
 
         /// <summary>Whether two cells are passable and in the same connected region for <paramref name="side"/>.</summary>
         public bool SameComponent(int a, int b, int side)
         {
-            EnsureComponents(side);
-            var labels = _components[side];
+            var labels = ComponentsFor(side);
             return a >= 0 && b >= 0 && a < labels.Length && b < labels.Length && labels[a] != 0 && labels[a] == labels[b];
         }
 
@@ -327,6 +354,7 @@ namespace Hussars.Sim
         public int[] Field(int goal, int need = -1) => Field(goal, need, 0);
 
         /// <summary>Like <see cref="Field(int, int)"/> for a player side: gates owned by that side are open.</summary>
+        /// <remarks>shortcut: returned Cost arrays are pooled and reset after eviction or stale invalidation; do not hold one across another Field call.</remarks>
         public int[] Field(int goal, int need, int side)
         {
             long key = ((long)side << 32) | (uint)goal;
@@ -338,9 +366,19 @@ namespace Hussars.Sim
                     var oldestUsed = long.MaxValue;
                     foreach (var pair in _fields)
                         if (pair.Value.LastUsed < oldestUsed) { oldestUsed = pair.Value.LastUsed; oldestGoal = pair.Key; }
-                    _fields.Remove(oldestGoal);
+                    if (_fields.TryGetValue(oldestGoal, out var evicted))
+                    {
+                        _fields.Remove(oldestGoal);
+                        _fieldPool.Push(evicted);
+                    }
                 }
-                _fields[key] = search = new FieldSearch(_blocked.Length, goal, side);
+                if (_fieldPool.Count > 0)
+                {
+                    search = _fieldPool.Pop();
+                    search.Reset(goal, side);
+                }
+                else search = new FieldSearch(_blocked.Length, goal, side);
+                _fields[key] = search;
             }
             search.LastUsed = ++_fieldClock;
             Expand(search, need);
@@ -351,7 +389,7 @@ namespace Hussars.Sim
         {
             public readonly int[] Cost;
             public readonly List<int>[] Bucket = new List<int>[Diagonal + 1];   // Dial's queue: costs in the frontier differ by at most 7
-            public readonly int Side;
+            public int Side;
             public int Level = -1;   // every cell of true cost <= Level is settled
             public int Pending = 1;  // queued entries, stale ones included
             public long LastUsed;
@@ -359,11 +397,19 @@ namespace Hussars.Sim
             public FieldSearch(int cells, int goal, int side)
             {
                 Cost = new int[cells];
-                Array.Fill(Cost, Unreachable);
                 for (var i = 0; i < Bucket.Length; i++) Bucket[i] = new List<int>();
+                Reset(goal, side);
+            }
+
+            public void Reset(int goal, int side)
+            {
+                Array.Fill(Cost, Unreachable);
+                for (var i = 0; i < Bucket.Length; i++) Bucket[i].Clear();
+                Side = side;
+                Level = -1;
+                Pending = 1;
                 Cost[goal] = 0;
                 Bucket[0].Add(goal);
-                Side = side;
             }
 
             public bool IsSettled(int cell) => Level >= 0 && Cost[cell] <= Level;

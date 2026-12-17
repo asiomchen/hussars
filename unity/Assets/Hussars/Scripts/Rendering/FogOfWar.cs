@@ -18,9 +18,12 @@ namespace Hussars.Game.Rendering
         private FogGrid _grid = null!;
         private Texture2D _texture = null!;
         private byte[] _pixels = null!;
+        private const float FadeInterval = 0.05f;
         private Vector4 _rect;
         private float _next;
+        private float _nextFade;
         private bool _built;
+        private readonly List<FogSource> _sources = new List<FogSource>();
 
         private bool _enabled;
 
@@ -72,12 +75,13 @@ namespace Hussars.Game.Rendering
         public void Refresh()
         {
             if (_grid == null) return;
-            var sources = new FogSource[Sources.Count];
+            _sources.Clear();
             for (var i = 0; i < Sources.Count; i++)
             {
                 var source = Sources[i];
-                sources[i] = new FogSource(source.Position.x, source.Position.z, source.Radius);
+                _sources.Add(new FogSource(source.Position.x, source.Position.z, source.Radius));
             }
+            var sources = _sources;
             if (!_built)
             {
                 _grid.BuildFull(sources);
@@ -89,6 +93,7 @@ namespace Hussars.Game.Rendering
             }
             _grid.UpdateFade(Time.time, LerpFactor);
             Publish();
+            _nextFade = Time.realtimeSinceStartup + FadeInterval;
         }
 
         private void Publish()
@@ -107,10 +112,19 @@ namespace Hussars.Game.Rendering
         private void Update()
         {
             if (Input.GetKeyDown(KeyCode.F) && (Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt))) Enabled = !Enabled;   // debug toggle; plain F fills squads
-            if (_enabled && _built && _grid != null && _grid.UpdateFade(Time.time, LerpFactor)) Publish();
-            if (!AutoRefresh || Time.realtimeSinceStartup < _next) return;
-            _next = Time.realtimeSinceStartup + 0.1f;
-            Refresh();
+            var now = Time.realtimeSinceStartup;
+            if (AutoRefresh && now >= _next)
+            {
+                _next = now + 0.1f;
+                Refresh();
+                return;
+            }
+            // Between refreshes fade at a fixed 20 Hz instead of scanning the grid every frame.
+            if (_enabled && _built && _grid != null && now >= _nextFade)
+            {
+                _nextFade = now + FadeInterval;
+                if (_grid.UpdateFade(Time.time, LerpFactor)) Publish();
+            }
         }
 
         private void OnDestroy() => Shader.SetGlobalVector(FogRect, Vector4.zero);

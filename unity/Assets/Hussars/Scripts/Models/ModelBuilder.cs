@@ -202,8 +202,15 @@ namespace Hussars.Game.Models
                 }
                 material.SetFloat("_Cull", reference?.DoubleSided == true ? (float)CullMode.Off : (float)CullMode.Back);
                 // not applied: scaling ambient by the data value (0.157 buildings, 0.25 units/trees) darkened trees to black and left the hall flat (2026-12-15); _LightMul stays at its default 1
-                // diffuse 0 + emission (the fields): unlit, texture x emission (alpha 1 switches the shader's lighting off)
-                if (reference?.EmissionOnly == true) material.SetColor("_Emission", new Color(reference.Emission[0], reference.Emission[1], reference.Emission[2], 1));
+                // diffuse 0 + emission (the fields): unlit, texture x emission (alpha 1 switches the shader's lighting off).
+                // The original multiplies raw sRGB texels by the emission; Unity decodes the texture first, so convert the
+                // emission to linear to keep the same product, and cut fields hard at 0.5 instead of the foliage 0.44.
+                if (reference?.EmissionOnly == true)
+                {
+                    static float Linear(float v) => v <= 0.04045f ? v / 12.92f : (float)Math.Pow((v + 0.055f) / 1.055f, 2.4f);
+                    material.SetColor("_Emission", new Color(Linear(reference.Emission[0]), Linear(reference.Emission[1]), Linear(reference.Emission[2]), 1));
+                    material.SetFloat("_Cutoff", 0.5f);
+                }
             }
             var texture = reference?.Texture != null ? Texture(reference.Texture) : null;
             if (texture != null)

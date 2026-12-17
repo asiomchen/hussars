@@ -39,16 +39,17 @@ namespace Hussars.Game.Models
                     break;
                 }
             if (chosen == null && mesh.Material != null && string.Equals(mesh.Material.Name, materialName, StringComparison.OrdinalIgnoreCase)) chosen = SeasonMaterial(mesh);
-            return BuildGpu(sid, chosen ?? SeasonMaterial(mesh));
+            return BuildGpu(sid, chosen ?? SeasonMaterial(mesh), meshName: mesh.Name);
         }
 
         /// <summary>
         /// Like <see cref="Build"/> without GameObjects: .oss uses a bone texture, while .osm uses its first static frame.
         /// </summary>
-        public GpuActor? BuildGpu(string sid, MaterialRef? materialOverride = null, int constructionStage = 0)
+        public GpuActor? BuildGpu(string sid, MaterialRef? materialOverride = null, int constructionStage = 0, string? meshName = null)
         {
             if (!_catalog.TryGetValue(sid, out var visual) || visual.Meshes.Count == 0) return null;
-            var mesh = (constructionStage > 0 ? visual.Meshes.FirstOrDefault(m => m.Role == MeshRole.Construction && m.Stage == constructionStage) : null)
+            var mesh = (meshName == null ? null : visual.Meshes.FirstOrDefault(m => string.Equals(m.Name, meshName, StringComparison.OrdinalIgnoreCase)))
+                ?? (constructionStage > 0 ? visual.Meshes.FirstOrDefault(m => m.Role == MeshRole.Construction && m.Stage == constructionStage) : null)
                 ?? visual.Meshes.FirstOrDefault(m => string.Equals(m.Name, visual.DefaultMeshName, StringComparison.OrdinalIgnoreCase))
                 ?? visual.Meshes.FirstOrDefault(m => m.Role == MeshRole.Finished) ?? visual.Meshes[0];
             var file = BestLod(mesh);

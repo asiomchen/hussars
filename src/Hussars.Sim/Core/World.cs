@@ -234,6 +234,21 @@ namespace Hussars.Sim
         private readonly List<Unit> _units = new List<Unit>();
         private readonly Dictionary<long, List<Unit>> _buckets = new Dictionary<long, List<Unit>>();
         private readonly List<List<Unit>> _bucketPool = new List<List<Unit>>();
+        private readonly Dictionary<long, ScanCellData> _scanCells = new Dictionary<long, ScanCellData>();
+        private readonly List<ScanCellData> _scanCellPool = new List<ScanCellData>();
+
+        private sealed class ScanCellData
+        {
+            public readonly List<Unit> ById = new List<Unit>();
+            public readonly List<Unit> ByPlayerId = new List<Unit>();
+            public ulong PlayerMask;
+            public bool Overflow;
+
+            public void Reset()
+            {
+                ById.Clear(); ByPlayerId.Clear(); PlayerMask = 0; Overflow = false;
+            }
+        }
 
         public World(int seed, PathGrid? grid = null)
         {
@@ -394,7 +409,7 @@ namespace Hussars.Sim
         {
             if (Tick % (5 * TicksPerSecond) == 0) SampleStats();
             Tick++;
-            FillBuckets();
+            FillBuckets(scanCells: true);
             for (int i = 0, n = _units.Count; i < n; i++)   // units trained this tick start next tick
                 if (!_units[i].Dead) Update(_units[i]);
             StepDeadBuildings();
@@ -621,13 +636,15 @@ namespace Hussars.Sim
         /// <summary>One living unit of the scan cell that fits, starting at a random one in id order.</summary>
         private Unit? PickInCell(int cellX, int cellZ, Func<Unit, bool> fits)
         {
+            if (!_scanCells.TryGetValue(Key(cellX, cellZ), out var scan)) return null;
             _cell.Clear();
-            for (var bx = cellX * 2; bx < cellX * 2 + 2; bx++)
-                for (var bz = cellZ * 2; bz < cellZ * 2 + 2; bz++)
-                    if (_buckets.TryGetValue(Key(bx, bz), out var list))
-                        foreach (var t in list) if (!t.Dead) _cell.Add(t);
+            var byId = scan.ById;
+            for (var i = 0; i < byId.Count; i++)
+            {
+                var t = byId[i];
+                if (!t.Dead) _cell.Add(t);
+            }
             if (_cell.Count == 0) return null;
-            _cell.Sort((a, b) => a.Id.CompareTo(b.Id));
             var first = (int)Math.Floor(_random.NextFloat() * _cell.Count);
             for (var k = 0; k < _cell.Count; k++)
             {
@@ -861,10 +878,11 @@ namespace Hussars.Sim
             float min2 = min * min, max2 = max * max, bestDist = float.MaxValue, bestRel = float.MaxValue;
             Unit? best = null;
             int rx = (int)Math.Floor(search / ScanCell) + 1, cx = (int)Math.Floor(u.X / ScanCell), cz = (int)Math.Floor(u.Z / ScanCell);
+            var allyMask = AllyMask(u.Player);
             for (var i = cx - rx; i <= cx + rx; i++)
                 for (var j = cz - rx; j <= cz + rx; j++)
                 {
-                    var t = ship ? ShipCellCandidate(u, i, j) : CellCandidate(u, i, j);
+                    var t = ship ? ShipCellCandidate(u, i, j) : CellCandidate(u, i, j, allyMask);
                     if (t == null) continue;
                     float dx = t.X - u.X, dz = t.Z - u.Z, d2 = dx * dx + dz * dz;
                     if (d2 <= min2 || (!ship && d2 >= max2)) continue;
@@ -896,16 +914,30 @@ namespace Hussars.Sim
 
         private readonly List<Unit> _cell = new List<Unit>();
 
-        /// <summary><c>_unit_SearchEnemyInCell</c>: per enemy player in order, a random start in its units of the cell, the first that qualifies.</summary>
-        private Unit? CellCandidate(Unit u, int cellX, int cellZ)
+        private ulong AllyMask(int player)
         {
+            var mask = player >= 0 && player < 64 ? 1UL << player : 0UL;
+            var team = TeamOf(player);
+            if (team == 0) return mask;
+            var count = Math.Min(_team.Length, 64);
+            for (var p = 0; p < count; p++)
+                if (_team[p] == team) mask |= 1UL << p;
+            return mask;
+        }
+
+        /// <summary><c>_unit_SearchEnemyInCell</c>: per enemy player in order, a random start in its units of the cell, the first that qualifies.</summary>
+        private Unit? CellCandidate(Unit u, int cellX, int cellZ, ulong allyMask)
+        {
+            if (!_scanCells.TryGetValue(Key(cellX, cellZ), out var scan)) return null;
+            if (!scan.Overflow && (scan.PlayerMask & ~allyMask) == 0) return null;
             _cell.Clear();
-            for (var bx = cellX * 2; bx < cellX * 2 + 2; bx++)
-                for (var bz = cellZ * 2; bz < cellZ * 2 + 2; bz++)
-                    if (_buckets.TryGetValue(Key(bx, bz), out var list))
-                        foreach (var t in list) if (!AreAllies(t.Player, u.Player) && !t.Dead) _cell.Add(t);
+            var source = scan.ByPlayerId;
+            for (var i = 0; i < source.Count; i++)
+            {
+                var t = source[i];
+                if (!t.Dead && !AreAllies(t.Player, u.Player)) _cell.Add(t);
+            }
             if (_cell.Count == 0) return null;
-            _cell.Sort((a, b) => a.Player != b.Player ? a.Player.CompareTo(b.Player) : a.Id.CompareTo(b.Id));
             for (var start = 0; start < _cell.Count;)
             {
                 var end = start;
@@ -925,13 +957,15 @@ namespace Hussars.Sim
         private Unit? ShipCellCandidate(Unit u, int cellX, int cellZ)
         {
             // shortcut: AI ships also take buildings (bsearchbuilding); buildings aren't targets yet
+            if (!_scanCells.TryGetValue(Key(cellX, cellZ), out var scan)) return null;
             _cell.Clear();
-            for (var bx = cellX * 2; bx < cellX * 2 + 2; bx++)
-                for (var bz = cellZ * 2; bz < cellZ * 2 + 2; bz++)
-                    if (_buckets.TryGetValue(Key(bx, bz), out var list))
-                        foreach (var t in list) if (t != u && !t.Dead) _cell.Add(t);
+            var byId = scan.ById;
+            for (var i = 0; i < byId.Count; i++)
+            {
+                var t = byId[i];
+                if (t != u && !t.Dead) _cell.Add(t);
+            }
             if (_cell.Count == 0) return null;
-            _cell.Sort((a, b) => a.Id.CompareTo(b.Id));
             var first = (int)Math.Floor(_random.NextFloat() * _cell.Count);
             for (var k = 0; k < _cell.Count; k++)
             {
@@ -995,20 +1029,23 @@ namespace Hussars.Sim
             field = null;
             if (from < 0 || goal < 0 || from >= grid.Width * grid.Height || goal >= grid.Width * grid.Height) return -1;
             int gx = goal % grid.Width, gz = goal / grid.Width;
-            var max = Math.Max(grid.Width, grid.Height);
             int fx = from % grid.Width, fz = from / grid.Width;
             if (!grid.BlockedFor(from, side) && Math.Abs(fx - gx) <= 1 && Math.Abs(fz - gz) <= 1) return from;   // already beside it
             if (grid.BlockedFor(from, side)) return -1;
+            var labels = grid.ComponentsFor(side);
+            var fromLabel = labels[from];
+            if (fromLabel == 0) return -1;
+            var limit = Math.Max(Math.Max(gx, grid.Width - 1 - gx), Math.Max(gz, grid.Height - 1 - gz));
             int found = -1;
             bool Try(int x, int z)
             {
                 if (x < 0 || z < 0 || x >= grid.Width || z >= grid.Height) return false;
                 var c = z * grid.Width + x;
-                if (grid.BlockedFor(c, side) || !grid.SameComponent(c, from, side)) return false;
+                if (labels[c] != fromLabel) return false;
                 found = c;
                 return true;
             }
-            for (var r = 1; r <= max; r++)
+            for (var r = 1; r <= limit; r++)
             {
                 if (Try(gx, gz - r) || Try(gx, gz + r) || Try(gx - r, gz) || Try(gx + r, gz)) return found;
                 for (var dx = -r; dx <= r; dx++)
@@ -1060,11 +1097,12 @@ namespace Hussars.Sim
             var side = SideOf(player);
             int from = grid.CellOf(x, z), goal = grid.CellOf(tx, tz);
             if (from < 0 || goal < 0) return false;
-            var comp = grid.ComponentOf(from, side);
+            var labels = grid.ComponentsFor(side);
+            var comp = labels[from];
             if (comp == 0) return true;
-            if (!grid.BlockedFor(goal, side)) return grid.ComponentOf(goal, side) == comp;
+            if (labels[goal] != 0) return labels[goal] == comp;
             int gx = goal % grid.Width, gz = goal / grid.Width;
-            var max = Math.Max(grid.Width, grid.Height);
+            var limit = Math.Max(Math.Max(gx, grid.Width - 1 - gx), Math.Max(gz, grid.Height - 1 - gz));
             var freeRing = -1;
             bool RingHasFree(int r, out bool inComp)
             {
@@ -1073,10 +1111,10 @@ namespace Hussars.Sim
                 bool Check(int x, int z)
                 {
                     if (x < 0 || z < 0 || x >= grid.Width || z >= grid.Height) return false;
-                    var c = z * grid.Width + x;
-                    if (grid.BlockedFor(c, side)) return false;
+                    var label = labels[z * grid.Width + x];
+                    if (label == 0) return false;
                     free = true;
-                    return grid.ComponentOf(c, side) == comp;
+                    return label == comp;
                 }
                 if (Check(gx, gz - r) || Check(gx, gz + r) || Check(gx - r, gz) || Check(gx + r, gz)) { inComp = true; }
                 else
@@ -1095,7 +1133,7 @@ namespace Hussars.Sim
                 return free;
             }
             // the first free ring settles it; a few extra rings cover a footprint split by a wall or a building corner
-            for (var r = 1; r <= max; r++)
+            for (var r = 1; r <= limit; r++)
             {
                 if (RingHasFree(r, out var inComp))
                 {
@@ -1122,12 +1160,10 @@ namespace Hussars.Sim
             var side = SideOf(player);
             int from = grid.CellOf(x, z), goal = grid.CellOf(tx, tz);
             if (from < 0 || goal < 0) return false;
-            if (grid.BlockedFor(goal, side))
-            {
-                goal = NearestOpenCell(grid, goal, from, out _, side);
-                if (goal < 0) return true;
-            }
-            return grid.Field(goal, from, side)[from] == PathGrid.Unreachable;
+            var labels = grid.ComponentsFor(side);
+            if (labels[from] == 0) return true;
+            if (labels[goal] == 0) return false;   // a blocked goal is reachable from any free start cell (its own cell is the nearest open one)
+            return labels[goal] != labels[from];
         }
 
         /// <summary>One tick of walking towards (tx, tz), at most <paramref name="maxStep"/> far; slides along blocked cells.</summary>
@@ -1167,23 +1203,31 @@ namespace Hussars.Sim
             foreach (var a in _units)
             {
                 if (a.Dead || a.Type.IsBuilding) continue;
-                ForNear(a.X, a.Z, a.Type.Radius * 2, b =>
-                {
-                    if (b.Id <= a.Id || b.Dead || b.Type.IsBuilding || b.Type.Water != a.Type.Water) return;   // ships and men at a shore don't shove
-                    float dx = b.X - a.X, dz = b.Z - a.Z, d2 = dx * dx + dz * dz, min = a.Type.Radius + b.Type.Radius;
-                    // shortcut: the engine's soft collision between men on the move or in a fight, measured as a smaller disc per type;
-                    // units standing about keep the whole radius (they sit 0.55 apart in the original too); enemies always keep the whole radius:
-                    // with the smaller disc the two armies of a mirror fight walked through each other and one side won every run (c_pike_mirror)
-                    if ((a.Walking || b.Walking || a.Target != null || b.Target != null) && a.Player == b.Player)
-                        min = SeparationRadius(a.Type) + SeparationRadius(b.Type);
-                    if (d2 >= min * min) return;
-                    var d = (float)Math.Sqrt(d2);
-                    float nx = 1, nz = 0;   // same spot: split along x, lower id to the left
-                    if (d > 1e-6f) { nx = dx / d; nz = dz / d; }
-                    var push = (min - d) / 2;
-                    Place(a, a.X - nx * push, a.Z - nz * push);
-                    Place(b, b.X + nx * push, b.Z + nz * push);
-                });
+                var radius = a.Type.Radius * 2;
+                int x0 = (int)Math.Floor((a.X - radius) / BucketSize), x1 = (int)Math.Floor((a.X + radius) / BucketSize);
+                int z0 = (int)Math.Floor((a.Z - radius) / BucketSize), z1 = (int)Math.Floor((a.Z + radius) / BucketSize);
+                for (var bz = z0; bz <= z1; bz++)
+                    for (var bx = x0; bx <= x1; bx++)
+                    {
+                        if (!_buckets.TryGetValue(Key(bx, bz), out var list)) continue;
+                        foreach (var b in list)
+                        {
+                            if (b.Id <= a.Id || b.Dead || b.Type.IsBuilding || b.Type.Water != a.Type.Water) continue;   // ships and men at a shore don't shove
+                            float dx = b.X - a.X, dz = b.Z - a.Z, d2 = dx * dx + dz * dz, min = a.Type.Radius + b.Type.Radius;
+                            // shortcut: the engine's soft collision between men on the move or in a fight, measured as a smaller disc per type;
+                            // units standing about keep the whole radius (they sit 0.55 apart in the original too); enemies always keep the whole radius:
+                            // with the smaller disc the two armies of a mirror fight walked through each other and one side won every run (c_pike_mirror)
+                            if ((a.Walking || b.Walking || a.Target != null || b.Target != null) && a.Player == b.Player)
+                                min = SeparationRadius(a.Type) + SeparationRadius(b.Type);
+                            if (d2 >= min * min) continue;
+                            var d = (float)Math.Sqrt(d2);
+                            float nx = 1, nz = 0;   // same spot: split along x, lower id to the left
+                            if (d > 1e-6f) { nx = dx / d; nz = dz / d; }
+                            var push = (min - d) / 2;
+                            Place(a, a.X - nx * push, a.Z - nz * push);
+                            Place(b, b.X + nx * push, b.Z + nz * push);
+                        }
+                    }
             }
         }
 
@@ -1195,10 +1239,15 @@ namespace Hussars.Sim
 
         private static long Key(int bx, int bz) => ((long)bx << 32) ^ (uint)bz;
 
-        private void FillBuckets()
+        private void FillBuckets(bool scanCells = false)
         {
             foreach (var list in _buckets.Values) { list.Clear(); _bucketPool.Add(list); }
             _buckets.Clear();
+            if (scanCells)
+            {
+                foreach (var scan in _scanCells.Values) { scan.Reset(); _scanCellPool.Add(scan); }
+                _scanCells.Clear();
+            }
             foreach (var u in _units)
             {
                 if (u.Dead || u.Inside != null) continue;
@@ -1210,7 +1259,22 @@ namespace Hussars.Sim
                     _buckets[key] = list;
                 }
                 list.Add(u);
+                if (!scanCells) continue;
+                var scanKey = Key((int)Math.Floor(u.X / ScanCell), (int)Math.Floor(u.Z / ScanCell));
+                if (!_scanCells.TryGetValue(scanKey, out var scan))
+                {
+                    if (_scanCellPool.Count > 0) { scan = _scanCellPool[_scanCellPool.Count - 1]; _scanCellPool.RemoveAt(_scanCellPool.Count - 1); }
+                    else scan = new ScanCellData();
+                    _scanCells[scanKey] = scan;
+                }
+                scan.ById.Add(u);
+                scan.ByPlayerId.Add(u);
+                if (u.Player >= 0 && u.Player < 64) scan.PlayerMask |= 1UL << u.Player;
+                else scan.Overflow = true;
             }
+            if (!scanCells) return;
+            foreach (var scan in _scanCells.Values)
+                scan.ByPlayerId.Sort((a, b) => a.Player != b.Player ? a.Player.CompareTo(b.Player) : a.Id.CompareTo(b.Id));
         }
 
         /// <summary>Calls <paramref name="visit"/> for units in the buckets touching the square of half-size r around (x, z), in bucket then id order.</summary>

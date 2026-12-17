@@ -85,7 +85,7 @@ namespace Hussars.Skirmish
         public int Relief { get; set; } = 5;
         /// <summary>Mine richness 0..2, or 3 for random (lobby "Minerals").</summary>
         public int Mines { get; set; } = 3;
-        /// <summary>Lobby "Starting Resources" 0..3: 1000, 4000, 5000, 1,000,000 of every resource.</summary>
+        /// <summary>Lobby "Starting Resources" 0..3: 1000, 4000, 5000, 1,000,000 of every resource. The fresh-profile lobby defaults to 2 (Thousands); this property's default stays 0 for direct callers/tests.</summary>
         public int Resources { get; set; }
         /// <summary>Internal AI difficulty (0..4, <see cref="Hussars.AI.AiDifficulty"/>) by player; the human's entry is unused, missing players play
         /// Easy, the lobby's "Normal" and the original's fresh default.</summary>
@@ -350,6 +350,11 @@ namespace Hussars.Skirmish
             return session;
         }
 
+        /// <summary>Longest real-time frame step a single <see cref="AdvanceRealtime"/> call simulates; a longer hitch is dropped, not replayed.</summary>
+        public const float MaxRealtimeStep = 0.1f;
+        /// <summary>Most ticks one <see cref="AdvanceRealtime"/> call runs; excess backlog is discarded so a slow frame cannot spiral.</summary>
+        public const int MaxRealtimeTicks = 32;
+
         /// <summary>Plays <paramref name="seconds"/> of real time: whole ticks at the game speed, each bot thinking on its 2.4 s game-time schedule. Returns the ticks run.</summary>
         public int Advance(float seconds)
         {
@@ -357,6 +362,23 @@ namespace Hussars.Skirmish
             _carry += seconds * Speed * World.TicksPerSecond;
             var ticks = (int)_carry;
             _carry -= ticks;
+            for (var i = 0; i < ticks; i++) Tick();
+            return ticks;
+        }
+
+        /// <summary>
+        /// Frame step for real time (Unity <c>Time.deltaTime</c>): clamps a long hitch to <see cref="MaxRealtimeStep"/>,
+        /// runs at most <see cref="MaxRealtimeTicks"/> ticks and discards any excess accumulator instead of letting the
+        /// backlog spiral at high speed. <see cref="Advance"/> stays the uncapped batch API for tests and headless runs.
+        /// </summary>
+        public int AdvanceRealtime(float realSeconds)
+        {
+            if (Paused || State != SkirmishState.Playing) return 0;
+            if (realSeconds < 0) realSeconds = 0;
+            _carry += Math.Min(realSeconds, MaxRealtimeStep) * Speed * World.TicksPerSecond;
+            var whole = (int)_carry;
+            _carry -= whole;
+            var ticks = Math.Min(whole, MaxRealtimeTicks);
             for (var i = 0; i < ticks; i++) Tick();
             return ticks;
         }

@@ -85,6 +85,9 @@ namespace Hussars.Game.Rendering
             _rig.Apply(default, 0);
         }
 
+        private static readonly Vector2[] Corners = { new Vector2(0, 0), new Vector2(0, 1), new Vector2(1, 1), new Vector2(1, 0) };
+        private static readonly Plane GroundPlane = new Plane(Vector3.up, Vector3.zero);
+
         private void OnGUI()
         {
             if (Event.current.type != EventType.Repaint) return;
@@ -104,17 +107,14 @@ namespace Hussars.Game.Rendering
             GUI.color = Color.white;
             if (view != null)
             {
-                var plane = new Plane(Vector3.up, Vector3.zero);
-                var corners = new Vector2[4];
-                var k = 0;
-                foreach (var c in new[] { new Vector2(0, 0), new Vector2(0, 1), new Vector2(1, 1), new Vector2(1, 0) })
+                for (var k = 0; k < 4; k++)
                 {
-                    var ray = view.ViewportPointToRay(c);
-                    var hit = plane.Raycast(ray, out var d) ? ray.GetPoint(d) : ray.GetPoint(Mathf.Max(_width, _height));
+                    var ray = view.ViewportPointToRay(Corners[k]);
+                    var hit = GroundPlane.Raycast(ray, out var d) ? ray.GetPoint(d) : ray.GetPoint(Mathf.Max(_width, _height));
                     var px = ToPixel(hit);
-                    corners[k++] = new Vector2(Mathf.Clamp(px.x, r.xMin, r.xMax), height - Mathf.Clamp(px.y, r.yMin, r.yMax));
+                    Corners[k] = new Vector2(Mathf.Clamp(px.x, r.xMin, r.xMax), height - Mathf.Clamp(px.y, r.yMin, r.yMax));
                 }
-                for (var i = 0; i < 4; i++) DrawLine(corners[i], corners[(i + 1) % 4]);
+                for (var i = 0; i < 4; i++) DrawLine(Corners[i], Corners[(i + 1) % 4]);
             }
             GUI.color = FrameColor;
             DrawFrame(new Rect(r.x - 2, height - r.yMax - 2, r.width + 4, r.height + 4), 2);

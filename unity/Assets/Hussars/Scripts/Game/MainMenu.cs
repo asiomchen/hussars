@@ -89,8 +89,8 @@ namespace Hussars.Game
             var fresh = (options.Slots == null || options.Slots.Length == 0) && (options.Difficulty == null || options.Difficulty.Length == 0);
             if (fresh)
             {
-                // docs/ui/lobby.md fresh profile: you + one Normal AI, Plain, Poor, Land, Normal size, Summer, Fast.
-                options.Relief = 0; options.Mines = 0; options.Resources = 0; options.Terrain = "Land"; options.MapSize = 0;
+                // docs/ui/lobby.md fresh profile: you + one Normal AI, Plain, Poor, Land, Normal size, Thousands (5000), Summer, Fast.
+                options.Relief = 0; options.Mines = 0; options.Resources = 2; options.Terrain = "Land"; options.MapSize = 0;
                 options.Nation = "eng"; options.Winter = false; options.Desert = false;
                 options.Rules = new SkirmishRules();
                 _slots = DefaultSlots();

@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 
 namespace Hussars.Formats.Script
 {
@@ -27,9 +28,11 @@ namespace Hussars.Formats.Script
             LoadGlobalFile(vm, GameEncoding.ReadText(Path.Combine(scriptsDir, "dmscript.global")), "dmscript.global", project.Problems);
 
             var source = GameEncoding.ReadText(Path.Combine(scriptsDir, "dmscript.source"));
-            foreach (var path in SourceFiles(scriptsDir))
+            var files = SourceFiles(scriptsDir);
+            var parsed = new ScriptUnit[files.Count];
+            Parallel.For(0, files.Count, i => parsed[i] = Parser.ParseUnit(GameEncoding.ReadText(files[i]), Path.GetFileName(files[i])));
+            foreach (var unit in parsed)
             {
-                var unit = Parser.ParseUnit(GameEncoding.ReadText(path), Path.GetFileName(path));
                 project.Problems.AddRange(unit.Errors);
                 vm.Load(unit);
                 project.Units.Add(unit);

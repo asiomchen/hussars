@@ -109,8 +109,22 @@ namespace Hussars.Game
 
         public bool Unit(string sid, out Icon icon) => TryGet("icons.unit." + sid, out icon);
 
-        public bool Upgrade(string id, out Icon icon) =>
-            id.Length > 3 && (TryGet("icons.upg.%nat%" + id.Substring(3), out icon) || TryGet("icons.upg.%com%" + id.Substring(3), out icon)) || TryGet("icons.upg." + id, out icon);
+        public bool Upgrade(string id, out Icon icon)
+        {
+            if (id.Length <= 3) return TryGet("icons.upg." + id, out icon);
+            var tail = id.Substring(3);
+            var num = tail.Substring(0, tail.Length - 1) + "%num%";
+            var last4 = id.Substring(id.Length - 4);
+            // _misc_GetUpgradeIconNameBySID: %num% variants first, then the plain names
+            return TryGet("icons.upg." + id + "%num%", out icon)
+                || TryGet("icons.upg.%nat%" + num, out icon)
+                || TryGet("icons.upg.%com%" + num, out icon)
+                || TryGet("icons.upg.%member%" + last4 + "%num%", out icon)
+                || TryGet("icons.upg." + id, out icon)
+                || TryGet("icons.upg.%nat%" + tail, out icon)
+                || TryGet("icons.upg.%com%" + tail, out icon)
+                || TryGet("icons.upg.%member%" + last4, out icon);
+        }
 
         public bool Resource(int type, out Icon icon) => TryGet("icons.res." + type, out icon);
 

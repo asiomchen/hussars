@@ -27,8 +27,6 @@ namespace Hussars.Game.Rendering
         public int Population;
         /// <summary>Peasants gathering each resource, in the bar's order (counter.workersonres); null hides the counts.</summary>
         public int[]? Workers;
-        /// <summary>Net income per game minute, in the bar's order; null hides the deltas.</summary>
-        public int[]? IncomeDelta;
         /// <summary>Match time from the simulation; null falls back to the time since the scene loaded.</summary>
         public float? GameSeconds;
         private readonly List<(string Text, float Until)> _log = new List<(string, float)>();
@@ -51,8 +49,6 @@ namespace Hussars.Game.Rendering
         private static readonly Color Warm = new Color(0.921875f * 0.94f, 0.75f * 0.98f, 0.59375f * 0.98f);
         private static readonly Color DarkGrey = new Color(112 / 255f, 112 / 255f, 112 / 255f);
         private static readonly Color Red = new Color(1, 0, 0);
-        private static readonly Color DeltaUp = new Color32(140, 214, 122, 255);
-        private static readonly Color DeltaDown = new Color32(255, 90, 74, 255);
         // resource text boxes, centres relative to the resource panel middle in the bar's order (showresourcepanel.inc)
         private static readonly float[] ResourceBoxCentres = { -321, -159, 3, 164, 326, 488 };
         private GUIStyle _text = null!;
@@ -182,26 +178,12 @@ namespace Hussars.Game.Rendering
                         var x = boxLeft;
                         x = DrawSpan(font, x, lineTop, sc, value, Warm);
                         // shortcut: no "-upkeep" term after the gold, iron and coal workers (hud.md "Income / upkeep")
-                        if (Workers != null) x = DrawSpan(font, x, lineTop, sc, "  (" + Workers[i].ToString(CultureInfo.InvariantCulture) + ")", DarkGrey);
-                        // Net income per game minute (gathering and mines minus upkeep), as sampled by SkirmishGame.UpdateHud.
-                        if (IncomeDelta != null)
-                        {
-                            var d = IncomeDelta[i];
-                            var colour = d > 0 ? DeltaUp : d < 0 ? DeltaDown : DarkGrey;
-                            DrawSpan(font, x, lineTop, sc, "  " + (d > 0 ? "+" : "") + d.ToString(CultureInfo.InvariantCulture) + "/m", colour);
-                        }
+                        if (Workers != null) DrawSpan(font, x, lineTop, sc, "  (" + Workers[i].ToString(CultureInfo.InvariantCulture) + ")", DarkGrey);
                     }
                     else
                     {
                         var workers = Workers == null ? "" : $"  <color=#707070>({Workers[i]})</color>";
-                        var delta = "";
-                        if (IncomeDelta != null)
-                        {
-                            var d = IncomeDelta[i];
-                            var colour = d > 0 ? "#8CD67A" : d < 0 ? "#FF5A4A" : "#707070";
-                            delta = $"  <size={Mathf.Max(9, Mathf.RoundToInt(11 * s))}><color={colour}>{(d > 0 ? "+" : "")}{d}/m</color></size>";
-                        }
-                        GUI.Label(new Rect(boxLeft, RoundPx(-11 * sc), RoundPx(162 * sc), RoundPx(58 * sc)), value + workers + delta, _text);
+                        GUI.Label(new Rect(boxLeft, RoundPx(-11 * sc), RoundPx(162 * sc), RoundPx(58 * sc)), value + workers, _text);
                     }
                 }
                 return;
@@ -219,15 +201,7 @@ namespace Hussars.Game.Rendering
                 else Fill(new Rect(x + 14 * s, 7 * s, 18 * s, 18 * s), ResourceColours[i]);
                 // shortcut: no "-upkeep" term after the gold, iron and coal workers (hud.md "Income / upkeep")
                 var workers = Workers == null ? "" : $"  <color=#707070>({Workers[i]})</color>";
-                // Net income per game minute (gathering and mines minus upkeep), as sampled by SkirmishGame.UpdateHud.
-                var delta = "";
-                if (IncomeDelta != null)
-                {
-                    var d = IncomeDelta[i];
-                    var colour = d > 0 ? "#8CD67A" : d < 0 ? "#FF5A4A" : "#707070";
-                    delta = $"  <size={Mathf.Max(9, Mathf.RoundToInt(11 * s))}><color={colour}>{(d > 0 ? "+" : "")}{d}/m</color></size>";
-                }
-                GUI.Label(new Rect(x + 40 * s, 0, cell - 44 * s, flat.height), Resources[i] + workers + delta, _text);
+                GUI.Label(new Rect(x + 40 * s, 0, cell - 44 * s, flat.height), Resources[i] + workers, _text);
             }
         }
 

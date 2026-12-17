@@ -35,7 +35,8 @@ namespace Hussars.Game.Rendering
             var e = em.CreateEntity();
             RenderMeshUtility.AddComponents(e, em, new RenderMeshDescription(ShadowCastingMode.On, receiveShadows: true),
                 array, MaterialMeshInfo.FromRenderMeshArrayIndices(0, 0));
-            em.SetComponentData(e, new LocalToWorld { Value = float4x4.identity });
+            // Park prototype templates far underground: they are live renderable entities, and identity drew them at map centre.
+            em.SetComponentData(e, new LocalToWorld { Value = float4x4.TRS(new float3(0, -10000, 0), quaternion.identity, 1f) });
             em.AddComponentData(e, new AnimParams { Value = new float4(0, 1, 0, 1) });
             em.AddComponentData(e, new PlayerColorParam { Value = new float4(1, 1, 1, actor.Material.GetColor("_PlayerColor").a) });
             return e;
