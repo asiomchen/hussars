@@ -85,7 +85,14 @@ namespace Hussars.Game.Models
             {
                 var osm = OsmReader.Read(file);
                 var corners = MeshCorners.Build(osm.TrianglePositions, osm.TriangleUvs);
-                unityMesh = NewMesh(sid, corners, i => ToUnity(osm.Frames[0][corners.PositionOf[i]]), osm.Uvs, flipWinding: false);
+                var ore = visual.Category == "env" && visual.Sid.StartsWith("mine", StringComparison.OrdinalIgnoreCase);
+                Func<int, Vector3> orePoint = i =>
+                {
+                    var p = osm.Frames[0][corners.PositionOf[i]];
+                    if (p.Z < 0) p = new System.Numerics.Vector3(p.X, p.Y, -p.Z * 0.45f);
+                    return ToUnity(p);
+                };
+                unityMesh = NewMesh(sid, corners, ore ? orePoint : i => ToUnity(osm.Frames[0][corners.PositionOf[i]]), osm.Uvs, flipWinding: false);
                 if (osm.Frames.Length > 1) Problems.Add($"{sid}: morph animation frozen at its first frame in GPU scene");
             }
             else

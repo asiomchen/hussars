@@ -48,8 +48,8 @@ namespace Hussars.Game
         }
 
         private const float CorpseSeconds = 6;
-        // The mine pit floor lies ~1.55 mesh units below the plate (z -1.55..-0.5); lift the actor so the flat terrain does not hide it.
-        private static readonly float MineLift = float.TryParse(Environment.GetEnvironmentVariable("HUSSARS_MINELIFT"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var ml) ? ml : 1.6f;
+        // Ore deposits are reshaped in ModelBuilder to hug the ground, so the old whole-actor lift stays off by default (HUSSARS_MINELIFT still overrides).
+        private static readonly float MineLift = float.TryParse(Environment.GetEnvironmentVariable("HUSSARS_MINELIFT"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var ml) ? ml : 0f;
         // gKeyColor table (docs/formats/materials.md): index 0 is red, so the human slot (colour = slot index) plays red.
         private static readonly float4[] PlayerColours =
         {
@@ -318,7 +318,7 @@ namespace Hussars.Game
                     var rotation = math.normalizesafe(new quaternion(0, item.RotationY, 0, item.RotationW));
                     var scale = math.max(0.01f, item.ScaleX);
                     var colour = item.Category == "env" ? new float4(1, 1, 1, 1) : ColourOf(OwnerPlayer(item.Owner));
-                    // The ore mesh is a plate with a pit: the rock pile lies up to ~1.55 mesh units below the plate, which our flat terrain hides. Lift it so the pit shows above the ground.
+                    // Ore deposits are reshaped in ModelBuilder to hug the ground; this lift is only an optional debug offset (HUSSARS_MINELIFT).
                     var lift = group.Key.StartsWith("mine", StringComparison.OrdinalIgnoreCase) ? MineLift * scale : 0f;
                     var entities = new List<Entity>();
                     for (var i = 0; i < p.Entities.Length; i++)

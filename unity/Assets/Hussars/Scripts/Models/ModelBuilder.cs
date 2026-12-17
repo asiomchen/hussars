@@ -86,7 +86,18 @@ namespace Hussars.Game.Models
         private static void BuildStatic(GameObject go, OsmMesh osm, Material material, ObjectVisual visual)
         {
             var corners = MeshCorners.Build(osm.TrianglePositions, osm.TriangleUvs);
-            var mesh = NewMesh(go.name, corners, i => ToUnity(osm.Frames[0][corners.PositionOf[i]]), osm.Uvs, flipWinding: false);
+            // Ore deposits (minegold/mineiron/minecoal): the mesh is a crater bowl below the ground plate. Flat terrain would hide the
+            // pit, and lifting the whole mesh raised the plate into a floating disk; instead fold the negative depth up into a low,
+            // ground-hugging rubble/cracked patch and keep the outer plate flush with the terrain (SkirmishGame.MineLift = 0).
+            var ore = visual.Category == "env" && visual.Sid.StartsWith("mine", StringComparison.OrdinalIgnoreCase);
+            Vector3 MinePoint(int i)
+            {
+                var p = osm.Frames[0][corners.PositionOf[i]];
+                if (ore && p.Z < 0) p = new System.Numerics.Vector3(p.X, p.Y, -p.Z * 0.45f);
+                return ToUnity(p);
+            }
+            Func<int, Vector3> point = ore ? MinePoint : i => ToUnity(osm.Frames[0][corners.PositionOf[i]]);
+            var mesh = NewMesh(go.name, corners, point, osm.Uvs, flipWinding: false);
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             go.AddComponent<MeshRenderer>().sharedMaterial = material;
             // More than one frame: a vertex-morph mesh (sail, banner, balloon); the clips come from the object's .aaf.
@@ -201,6 +212,10 @@ namespace Hussars.Game.Models
                     material.SetFloat("_Cutoff", 0.44f);   // fuller crowns: the default 0.5 left conifers and leaf cards thin and spiky at gameplay distance
                 }
                 material.SetFloat("_Cull", reference?.DoubleSided == true ? (float)CullMode.Off : (float)CullMode.Back);
+                // Ore plates are alpha-tested cut-outs like foliage, but must keep their raw texture colours (no foliage mip boost, grade or tint).
+                var plainCutout = reference?.Name != null && reference.Name.StartsWith("mine", StringComparison.OrdinalIgnoreCase);
+                if (material.HasProperty("_Foliage")) material.SetFloat("_Foliage", reference?.EmissionOnly == true || plainCutout ? 0f : 1f);
+                if (plainCutout && material.HasProperty("_Cutoff")) material.SetFloat("_Cutoff", 0.5f);
                 // not applied: scaling ambient by the data value (0.157 buildings, 0.25 units/trees) darkened trees to black and left the hall flat (2026-12-15); _LightMul stays at its default 1
                 // diffuse 0 + emission (the fields): unlit, texture x emission (alpha 1 switches the shader's lighting off).
                 // The original multiplies raw sRGB texels by the emission; Unity decodes the texture first, so convert the

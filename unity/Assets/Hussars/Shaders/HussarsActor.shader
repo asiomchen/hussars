@@ -17,6 +17,8 @@ Shader "Hussars/Actor"
         [Enum(UnityEngine.Rendering.CullMode)] _Cull("Cull (Back = fcCull, Off = fcNoCull)", Float) = 2
         // emission-only material (.mat Diffuse 0 + Emission, the fields): a > 0 draws albedo * rgb * main-light shadow with no sun or ambient
         _Emission("Emission (rgb), a = 1 for unlit", Color) = (0, 0, 0, 0)
+        // 1 = foliage look (mip alpha boost, unpremultiply, grade and per-object tint); 0 = plain alpha cut-out (ore plates)
+        _Foliage("Foliage look (1) or plain cut-out (0)", Float) = 1
         // x = the materials Ambient (buildings 0.157, units and trees 0.25 in the data): light = ambient x x + sun x N.L. The data Diffuse (0.643 / 0.78) is not applied: measured on the Poland hall, the originals lit white walls reach ~0.8 of their albedo, i.e. an unscaled sun (with Diffuse they came out at ~0.5 and flat).
         _LightMul("Ambient, Diffuse factors", Vector) = (1, 1, 0, 0)
         // placement ghost (_GHOST): the building drawn translucent, its alpha pulsing between x and y every z seconds; rgb = colour multiplier, emission added (original: miscext2/unit.script blink modes)
@@ -51,6 +53,7 @@ Shader "Hussars/Actor"
             float4 _LightMul;
             float4 _Anim; // _GPUSKIN: x = clip first frame, y = frame count, z = phase (frames), w = speed multiplier
             float _Cutoff;
+            float _Foliage;
             float4 _GhostMul;
             float4 _GhostEmit;
             float4 _GhostAlpha;
@@ -160,7 +163,7 @@ Shader "Hussars/Actor"
                     clip(tex.a - 0.5h);
                     albedo = tex.rgb;
                 }
-                else
+                else if (_Foliage > 0.5h)
                 {
                     // Cut-out textures have black RGB under their transparent texels, so mip levels darken (the crops went black at
                     // distance) and lose coverage (sprites thin out). Undo the darkening and boost alpha as the mip level rises.
@@ -178,6 +181,12 @@ Shader "Hussars/Actor"
                     half warm = (i.foliageSeed.y - 0.5h) * 0.10h * _FoliageTintVar;
                     albedo *= half3(value * (1.0h + warm), value, value * (1.0h - warm * 0.8h));
                 }
+                else
+                {
+                    // Plain cut-out (ore plates): hard cut at 0.5, raw texture colour, no foliage mip boost, unpremultiply, grade or tint.
+                    clip(tex.a - 0.5h);
+                    albedo = tex.rgb;
+                }
             #else
                 half3 albedo = lerp(tex.rgb, tex.rgb * i.playerColor.rgb, tex.a * i.playerColor.a);
             #endif
@@ -187,7 +196,7 @@ Shader "Hussars/Actor"
             #ifdef _ALPHATEST_ON
                 // Leaf cards are thin and lit from both sides: blend towards |N.L| so the card seen from behind is not black (the original shows even muted foliage).
                 half ndl = lerp(saturate(dot(n, l.direction)), abs(dot(n, l.direction)), 0.7h);
-                half shadow = lerp(_FoliageShadowMin, 1.0h, l.shadowAttenuation);
+                half shadow = _Foliage > 0.5h ? lerp(_FoliageShadowMin, 1.0h, l.shadowAttenuation) : l.shadowAttenuation;
                 half3 light = l.color * (ndl * shadow) + unity_AmbientSky.rgb * _LightMul.x;
             #else
                 half ndl = saturate(dot(n, l.direction));
